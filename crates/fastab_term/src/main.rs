@@ -346,8 +346,26 @@ async fn process_pty_bytes(
 ) -> Result<()> {
     let old_delayed_count = term.get_delayed_events_count();
     let mut forwarded = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        processor.advance(term, *byte);
+    let mut index = 0;
+    while index < bytes.len() {
+        // Fast path: when at an output boundary with no pending controls,
+        // batch contiguous plain ASCII runs through `vte::Parser::advance` in
+        // a single slice. Plain ASCII (`0x20..=0x7e`, `\t`, `\n`, `\r`) cannot
+        // emit OSC/CSI events, change terminal modes, or break output
+        // boundaries.
+        if processor.is_output_boundary() && !events.has_pending() && !control.csi_u_pending() {
+            let run_end = bytes[index..]
+                .iter()
+                .position(|&b| !matches!(b, 0x20..=0x7e | b'\r' | b'\n' | b'\t'))
+                .map_or(bytes.len(), |offset| index + offset);
+            if run_end > index {
+                processor.advance_plain_ascii(term, &bytes[index..run_end]);
+                index = run_end;
+                continue;
+            }
+        }
+
+        processor.advance(term, bytes[index]);
         let boundary = processor.is_output_boundary();
         if events.has_pending() || (boundary && control.csi_u_pending()) {
             // The real terminal must see all output up to this OSC before
@@ -366,6 +384,7 @@ async fn process_pty_bytes(
                 control.flush_csi_u().await?;
             }
         }
+        index += 1;
     }
     control.stdout.write_all(&bytes[forwarded..]).await?;
 

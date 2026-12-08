@@ -1,17 +1,15 @@
 //! Defines the Row type which makes up lines in the grid.
 
 use std::cmp::{max, min};
-use std::ops::{Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
-use std::{ptr, slice};
-
-use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::{Index, IndexMut, Range, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
+use std::slice;
 
 use crate::grid::GridCell;
 use crate::index::Column;
-use crate::term::cell::ResetDiscriminant;
 
 /// A row in the grid.
-#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct Row<T> {
     inner: Vec<T>,
 
@@ -20,37 +18,28 @@ pub struct Row<T> {
     /// This is the upper bound on the number of elements in the row, which have been modified
     /// since the last reset. All cells after this point are guaranteed to be equal.
     pub(crate) occ: usize,
+
+    /// Combining marks for cells in this row, stored sparsely per row rather
+    /// than adding an 8-byte pointer to every cell.
+    zerowidth: Option<Box<HashMap<usize, Vec<char>>>>,
 }
 
 impl<T: PartialEq> PartialEq for Row<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.inner == other.inner
+        self.inner == other.inner && self.zerowidth == other.zerowidth
     }
 }
 
 impl<T: Clone + Default> Row<T> {
     /// Create a new terminal row.
-    ///
-    /// Ideally the `template` should be `Copy` in all performance sensitive scenarios.
     pub fn new(columns: usize) -> Row<T> {
         debug_assert!(columns >= 1);
 
-        let mut inner: Vec<T> = Vec::with_capacity(columns);
-
-        // This is a slightly optimized version of `std::vec::Vec::resize`.
-        unsafe {
-            let mut ptr = inner.as_mut_ptr();
-
-            for _ in 1..columns {
-                ptr::write(ptr, T::default());
-                ptr = ptr.offset(1);
-            }
-            ptr::write(ptr, T::default());
-
-            inner.set_len(columns);
+        Row {
+            inner: vec![T::default(); columns],
+            occ: 0,
+            zerowidth: None,
         }
-
-        Row { inner, occ: 0 }
     }
 
     /// Increase the number of columns in the row.
@@ -74,6 +63,13 @@ impl<T: Clone + Default> Row<T> {
             return None;
         }
 
+        if let Some(map) = self.zerowidth.as_mut() {
+            map.retain(|&col, _| col < columns);
+            if map.is_empty() {
+                self.zerowidth = None;
+            }
+        }
+
         // Split off cells for a new row.
         let mut new_row = self.inner.split_off(columns);
         let index = new_row.iter().rposition(|c| !c.is_empty()).map_or(0, |i| i + 1);
@@ -86,18 +82,11 @@ impl<T: Clone + Default> Row<T> {
 
     /// Reset all cells in the row to the `template` cell.
     #[inline]
-    pub fn reset<D>(&mut self, template: &T)
+    pub fn reset(&mut self, template: &T)
     where
-        T: ResetDiscriminant<D> + GridCell,
-        D: PartialEq,
+        T: GridCell,
     {
         debug_assert!(!self.inner.is_empty());
-
-        // Mark all cells as dirty if template cell changed.
-        let len = self.inner.len();
-        if self.inner[len - 1].discriminant() != template.discriminant() {
-            self.occ = len;
-        }
 
         // Reset every dirty cell in the row.
         for item in &mut self.inner[0..self.occ] {
@@ -105,10 +94,10 @@ impl<T: Clone + Default> Row<T> {
         }
 
         self.occ = 0;
+        self.zerowidth = None;
     }
 }
 
-#[allow(clippy::len_without_is_empty)]
 impl<T> Row<T> {
     /// Reclaim a former wide row only after reflow has finished. Keep some
     /// headroom so ordinary resize oscillation does not reallocate each row.
@@ -125,7 +114,67 @@ impl<T> Row<T> {
 
     #[inline]
     pub fn from_vec(vec: Vec<T>, occ: usize) -> Row<T> {
-        Row { inner: vec, occ }
+        Row {
+            inner: vec,
+            occ,
+            zerowidth: None,
+        }
+    }
+
+    #[inline]
+    pub fn zerowidth(&self, col: Column) -> Option<&[char]> {
+        self.zerowidth
+            .as_deref()
+            .and_then(|map| map.get(&col.0))
+            .map(Vec::as_slice)
+    }
+
+    #[inline]
+    pub fn has_zerowidth(&self, col: Column) -> bool {
+        self.zerowidth
+            .as_deref()
+            .and_then(|map| map.get(&col.0))
+            .is_some_and(|chars| !chars.is_empty())
+    }
+
+    #[inline]
+    pub fn push_zerowidth(&mut self, col: Column, c: char) {
+        self.occ = max(self.occ, col.0 + 1);
+        self.zerowidth
+            .get_or_insert_with(|| Box::new(HashMap::new()))
+            .entry(col.0)
+            .or_default()
+            .push(c);
+    }
+
+    #[inline]
+    pub fn clear_zerowidth(&mut self, col: Column) {
+        if let Some(map) = self.zerowidth.as_mut() {
+            map.remove(&col.0);
+            if map.is_empty() {
+                self.zerowidth = None;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn clear_zerowidth_range<R: RangeBounds<usize>>(&mut self, range: R) {
+        if let Some(map) = self.zerowidth.as_mut() {
+            map.retain(|col, _| !range.contains(col));
+            if map.is_empty() {
+                self.zerowidth = None;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn clear_all_zerowidth(&mut self) {
+        self.zerowidth = None;
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
     }
 
     #[inline]
@@ -302,7 +351,7 @@ impl<T> IndexMut<RangeToInclusive<Column>> for Row<T> {
 mod tests {
     use crate::grid::{Dimensions, Grid};
     use crate::index::{Column, Line, Point};
-    use crate::term::cell::{Cell, ShellFlags};
+    use crate::term::cell::Cell;
 
     #[test]
     fn shrink_columns_reclaims_moderately_wide_surviving_rows() {
@@ -311,10 +360,8 @@ mod tests {
             grid.scroll_up(&(Line(0)..Line(2)), 1);
             let lines = [Line(-1), Line(0), Line(1)];
             for (line, character) in lines.into_iter().zip(['h', 'a', 'b']) {
-                let cell = &mut grid[line][Column(0)];
-                cell.c = character;
-                cell.flags = ShellFlags::BOLD;
-                cell.push_zerowidth('\u{301}');
+                grid[line][Column(0)].c = character;
+                grid[line].push_zerowidth(Column(0), '\u{301}');
             }
             grid.cursor.point = Point::new(Line(1), Column(2));
             grid.saved_cursor.point = Point::new(Line(0), Column(3));

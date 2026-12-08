@@ -4,7 +4,7 @@ use std::cmp::{max, min};
 use std::ops::{Index, IndexMut, Range};
 use std::path::PathBuf;
 use std::time::SystemTime;
-use std::{env, mem, ptr, str};
+use std::{env, mem};
 
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
@@ -15,9 +15,8 @@ use self::cell::FigFlags;
 use crate::ansi::{self, Attr, CharsetIndex, Color, Handler, NamedColor, StandardCharset};
 use crate::event::{DelayedEvent, Event, EventListener};
 use crate::grid::{Cursor, Dimensions, Grid, Scroll};
-use crate::index::{self, Boundary, Column, Direction, Line, Point, Rect};
-use crate::term::cell::{Cell, LineLength, ShellFlags};
-use crate::term::color::Rgb;
+use crate::index::{self, Column, Line, Point, Rect};
+use crate::term::cell::{Cell, ShellFlags};
 
 pub mod cell;
 pub mod color;
@@ -29,9 +28,6 @@ pub const MIN_COLUMNS: usize = 2;
 
 /// Minimum number of visible lines.
 pub const MIN_SCREEN_LINES: usize = 1;
-
-/// Max size of the window title stack.
-const TITLE_STACK_MAX_DEPTH: usize = 4096;
 
 /// Default tab interval, corresponding to terminfo `it` value.
 const INITIAL_TABSTOPS: usize = 8;
@@ -238,12 +234,11 @@ pub struct Term<T> {
     /// Proxy for sending events to the event loop.
     event_proxy: T,
 
-    /// Current title of the window.
-    title: Option<String>,
+    /// Current SGR foreground color (used solely to detect shell autosuggestions).
+    pen_fg: Color,
 
-    /// Stack of saved window titles. When a title is popped from this stack, the `title` for the
-    /// term is set.
-    title_stack: Vec<Option<String>>,
+    /// Current SGR background color (used solely to detect shell autosuggestions).
+    pen_bg: Color,
 
     /// State tracked by figterm to determine the current state of the shell
     shell_state: ShellState,
@@ -288,8 +283,8 @@ impl<T> Term<T> {
             mode: Default::default(),
             scroll_region,
             event_proxy,
-            title: None,
-            title_stack: Vec::new(),
+            pen_fg: Color::Named(NamedColor::Foreground),
+            pen_bg: Color::Named(NamedColor::Background),
             shell_state,
             windows_delay_end_prompt: false,
             delayed_events: Vec::new(),
@@ -301,91 +296,7 @@ impl<T> Term<T> {
         Self::new(size, event_proxy, max_scroll_limit, session_id)
     }
 
-    /// Convert range between two points to a String.
-    pub fn bounds_to_string(&self, start: Point, end: Point) -> String {
-        let mut res = String::new();
-
-        for line in (start.line.0..=end.line.0).map(Line::from) {
-            let start_col = if line == start.line { start.column } else { Column(0) };
-            let end_col = if line == end.line {
-                end.column
-            } else {
-                self.last_column()
-            };
-
-            res += &self.line_to_string(line, start_col..end_col, line == end.line);
-        }
-
-        res
-    }
-
-    /// Convert a single line in the grid to a String.
-    fn line_to_string(&self, line: Line, mut cols: Range<Column>, include_wrapped_wide: bool) -> String {
-        let mut text = String::new();
-
-        let grid_line = &self.grid[line];
-        let line_length = min(grid_line.line_length(), cols.end + 1);
-
-        // Include wide char when trailing spacer is selected.
-        if grid_line[cols.start].flags.contains(ShellFlags::WIDE_CHAR_SPACER) {
-            cols.start -= 1;
-        }
-
-        let mut tab_mode = false;
-        for column in (cols.start.0..line_length.0).map(Column::from) {
-            let cell = &grid_line[column];
-
-            // Skip over cells until next tab-stop once a tab was found.
-            if tab_mode {
-                if self.tabs[column] || cell.c != ' ' {
-                    tab_mode = false;
-                } else {
-                    continue;
-                }
-            }
-
-            if cell.c == '\t' {
-                tab_mode = true;
-            }
-
-            if !cell
-                .flags
-                .intersects(ShellFlags::WIDE_CHAR_SPACER | ShellFlags::LEADING_WIDE_CHAR_SPACER)
-            {
-                // Push cells primary character.
-                text.push(cell.c);
-
-                // Push zero-width characters.
-                for c in cell.zerowidth().into_iter().flatten() {
-                    text.push(*c);
-                }
-            }
-        }
-
-        if cols.end >= self.columns() - 1
-            && (line_length.0 == 0 || !self.grid[line][line_length - 1].flags.contains(ShellFlags::WRAPLINE))
-        {
-            text.push('\n');
-        }
-
-        // If wide char is not part of the selection, but leading spacer is, include it.
-        if line_length == self.columns()
-            && line_length.0 >= 2
-            && grid_line[line_length - 1]
-                .flags
-                .contains(ShellFlags::LEADING_WIDE_CHAR_SPACER)
-            && include_wrapped_wide
-        {
-            text.push(self.grid[line - 1i32][Column(0)].c);
-        }
-
-        text
-    }
-
     /// Access to the raw grid data structure.
-    ///
-    /// This is a bit of a hack; when the window is closed, the event processor
-    /// serializes the grid state to a file.
     pub fn grid(&self) -> &Grid<Cell> {
         &self.grid
     }
@@ -427,8 +338,10 @@ impl<T> Term<T> {
         self.scroll_region = Line(0)..Line(self.screen_lines() as i32);
 
         let max_col = self.last_column();
+        let bottom_line = self.bottommost_line();
         if let Some(cmd_cursor) = &mut self.shell_state.cmd_cursor {
             cmd_cursor.column = cmd_cursor.column.min(max_col);
+            cmd_cursor.line = cmd_cursor.line.min(bottom_line);
         }
     }
 
@@ -530,50 +443,6 @@ impl<T> Term<T> {
         trace!("Exit");
     }
 
-    pub fn scroll_to_point(&mut self, point: Point)
-    where
-        T: EventListener,
-    {
-        let display_offset = self.grid.display_offset() as i32;
-        let screen_lines = self.grid.screen_lines() as i32;
-
-        if point.line < -display_offset {
-            let lines = point.line + display_offset;
-            self.scroll_display(Scroll::Delta(-lines.0));
-        } else if point.line >= (screen_lines - display_offset) {
-            let lines = point.line + display_offset - screen_lines + 1i32;
-            self.scroll_display(Scroll::Delta(-lines.0));
-        }
-    }
-
-    /// Jump to the end of a wide cell.
-    pub fn expand_wide(&self, mut point: Point, direction: Direction) -> Point {
-        let flags = self.grid[point.line][point.column].flags;
-
-        match direction {
-            Direction::Right if flags.contains(ShellFlags::LEADING_WIDE_CHAR_SPACER) => {
-                point.column = Column(1);
-                point.line += 1;
-            },
-            Direction::Right if flags.contains(ShellFlags::WIDE_CHAR) => {
-                point.column = min(point.column + 1, self.last_column());
-            },
-            Direction::Left if flags.intersects(ShellFlags::WIDE_CHAR | ShellFlags::WIDE_CHAR_SPACER) => {
-                if flags.contains(ShellFlags::WIDE_CHAR_SPACER) {
-                    point.column -= 1;
-                }
-
-                let prev = point.sub(self, Boundary::Grid, 1);
-                if self.grid[prev].flags.contains(ShellFlags::LEADING_WIDE_CHAR_SPACER) {
-                    point = prev;
-                }
-            },
-            _ => (),
-        }
-
-        point
-    }
-
     /// Insert a linebreak at the current cursor position.
     #[inline]
     fn wrapline(&mut self)
@@ -602,10 +471,9 @@ impl<T> Term<T> {
     #[inline(always)]
     fn write_at_cursor(&mut self, c: char) {
         let c = self.grid.cursor.charsets[self.active_charset].map(c);
-        let fg = self.grid.cursor.template.fg;
-        let bg = self.grid.cursor.template.bg;
         let shell_flags = self.grid.cursor.template.flags;
         let fig_flags = self.grid.cursor.template.fig_flags;
+        let point = self.grid.cursor.point;
 
         let mut cursor_cell = self.grid.cursor_cell();
 
@@ -616,13 +484,13 @@ impl<T> Term<T> {
         {
             // Remove wide char and spacer.
             let wide = cursor_cell.flags.contains(ShellFlags::WIDE_CHAR);
-            let point = self.grid.cursor.point;
             if wide && point.column < self.last_column() {
                 self.grid[point.line][point.column + 1]
                     .flags
                     .remove(ShellFlags::WIDE_CHAR_SPACER);
             } else if point.column > 0 {
                 self.grid[point.line][point.column - 1].clear_wide();
+                self.grid[point.line].clear_zerowidth(point.column - 1);
             }
 
             // Remove leading spacers.
@@ -636,13 +504,11 @@ impl<T> Term<T> {
             cursor_cell = self.grid.cursor_cell();
         }
 
-        cursor_cell.drop_extra();
-
         cursor_cell.c = c;
-        cursor_cell.fg = fg;
-        cursor_cell.bg = bg;
         cursor_cell.flags = shell_flags;
         cursor_cell.fig_flags = fig_flags;
+
+        self.grid[point.line].clear_zerowidth(point.column);
     }
 
     /// Get the current [`ShellState`]
@@ -674,7 +540,11 @@ impl<T> Term<T> {
             false => None,
         };
 
+        let mut next_point = start;
         for cell in self.grid().iter_from_to_post_increment(start, end) {
+            let cell_point = next_point;
+            next_point = cell.point;
+
             if last_char_width > 0 {
                 last_char_width = last_char_width.saturating_sub(1);
                 continue;
@@ -685,22 +555,17 @@ impl<T> Term<T> {
                 || cell.fig_flags.contains(FigFlags::IN_SUGGESTION)
             {
                 padding = padding.saturating_add(1);
-            } else if cell.c as u32 != u32::MAX {
+            } else {
                 while padding > 0 {
                     buffer.push(' ');
                     padding = padding.saturating_sub(1);
                 }
 
-                match cell.zerowidth() {
-                    Some(zero_width) => {
-                        buffer.push(cell.c);
-                        for c in zero_width {
-                            buffer.push(*c);
-                        }
-                    },
-                    None => {
-                        buffer.push(cell.c);
-                    },
+                buffer.push(cell.c);
+                if let Some(zero_width) = self.grid()[cell_point.line].zerowidth(cell_point.column) {
+                    for &c in zero_width {
+                        buffer.push(c);
+                    }
                 }
 
                 last_char_width = cell.c.width().unwrap_or(1).saturating_sub(1);
@@ -885,21 +750,22 @@ impl<T> Dimensions for Term<T> {
 }
 
 impl<T: EventListener> Handler for Term<T> {
-    #[inline]
-    fn set_title(&mut self, title: Option<String>) {
-        trace!("Setting title to '{:?}'", title);
-        self.title = title;
-    }
-
     /// A character to be displayed.
     #[inline(never)]
     fn input(&mut self, c: char) {
         trace!("Input: {}", c);
 
         // Number of cells the char will occupy.
-        let width = match c.width() {
-            Some(width) => width,
-            None => return,
+        let width = if c.is_ascii() {
+            if c.is_ascii_control() {
+                return;
+            }
+            1
+        } else {
+            match c.width() {
+                Some(width) => width,
+                None => return,
+            }
         };
 
         // Handle zero-width characters.
@@ -916,7 +782,7 @@ impl<T: EventListener> Handler for Term<T> {
                 column.0 = column.saturating_sub(1);
             }
 
-            self.grid[line][column].push_zerowidth(c);
+            self.grid[line].push_zerowidth(column, c);
             return;
         }
 
@@ -1012,7 +878,6 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn insert_blank(&mut self, count: usize) {
         let cursor = &self.grid.cursor;
-        let bg = cursor.template.bg;
 
         // Ensure inserting within terminal bounds
         let count = min(count, self.columns() - cursor.point.column.0);
@@ -1022,17 +887,17 @@ impl<T: EventListener> Handler for Term<T> {
         let num_cells = self.columns() - destination;
 
         let line = cursor.point.line;
-        let row = &mut self.grid[line][..];
+        let row = &mut self.grid[line];
+        row.clear_zerowidth_range(source.0..);
 
+        let slice = &mut row[..];
         for offset in (0..num_cells).rev() {
-            row.swap(destination + offset, source.0 + offset);
+            slice.swap(destination + offset, source.0 + offset);
         }
 
         // Cells were just moved out toward the end of the line;
         // fill in between source and dest with blanks.
-        for cell in &mut row[source.0..destination] {
-            *cell = bg.into();
-        }
+        slice[source.0..destination].fill(Cell::default());
     }
 
     #[inline]
@@ -1229,20 +1094,16 @@ impl<T: EventListener> Handler for Term<T> {
         let start = cursor.point.column;
         let end = min(start + count, Column(self.columns()));
 
-        // Cleared cells have current background color set.
-        let bg = self.grid.cursor.template.bg;
         let line = cursor.point.line;
         let row = &mut self.grid[line];
-        for cell in &mut row[start..end] {
-            *cell = bg.into();
-        }
+        row.clear_zerowidth_range(start.0..end.0);
+        row[start..end].fill(Cell::default());
     }
 
     #[inline]
     fn delete_chars(&mut self, count: usize) {
         let columns = self.columns();
         let cursor = &self.grid.cursor;
-        let bg = cursor.template.bg;
 
         // Ensure deleting within terminal bounds.
         let count = min(count, columns);
@@ -1252,18 +1113,18 @@ impl<T: EventListener> Handler for Term<T> {
         let num_cells = columns - end;
 
         let line = cursor.point.line;
-        let row = &mut self.grid[line][..];
+        let row = &mut self.grid[line];
+        row.clear_zerowidth_range(start..);
 
+        let slice = &mut row[..];
         for offset in 0..num_cells {
-            row.swap(start + offset, end + offset);
+            slice.swap(start + offset, end + offset);
         }
 
         // Clear last `count` cells in the row. If deleting 1 char, need to delete
         // 1 cell.
         let end = columns - count;
-        for cell in &mut row[end..] {
-            *cell = bg.into();
-        }
+        slice[end..].fill(Cell::default());
     }
 
     #[inline]
@@ -1305,27 +1166,21 @@ impl<T: EventListener> Handler for Term<T> {
     fn clear_line(&mut self, mode: ansi::LineClearMode) {
         trace!("Clearing line: {:?}", mode);
 
-        let cursor = &self.grid.cursor;
-        let bg = cursor.template.bg;
-
-        let point = cursor.point;
+        let point = self.grid.cursor.point;
         let row = &mut self.grid[point.line];
 
         match mode {
             ansi::LineClearMode::Right => {
-                for cell in &mut row[point.column..] {
-                    *cell = bg.into();
-                }
+                row.clear_zerowidth_range(point.column.0..);
+                row[point.column..].fill(Cell::default());
             },
             ansi::LineClearMode::Left => {
-                for cell in &mut row[..=point.column] {
-                    *cell = bg.into();
-                }
+                row.clear_zerowidth_range(..=point.column.0);
+                row[..=point.column].fill(Cell::default());
             },
             ansi::LineClearMode::All => {
-                for cell in &mut row[..] {
-                    *cell = bg.into();
-                }
+                row.clear_all_zerowidth();
+                row[..].fill(Cell::default());
             },
         }
     }
@@ -1333,7 +1188,6 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn clear_screen(&mut self, mode: ansi::ClearMode) {
         trace!("Clearing screen: {:?}", mode);
-        let bg = self.grid.cursor.template.bg;
 
         let screen_lines = self.screen_lines();
 
@@ -1341,23 +1195,22 @@ impl<T: EventListener> Handler for Term<T> {
             ansi::ClearMode::Above => {
                 let cursor = self.grid.cursor.point;
 
-                // If clearing more than one line.
-                if cursor.line > 1 {
-                    // Fully clear all lines before the current line.
+                // Fully clear all lines before the current line.
+                if cursor.line > Line(0) {
                     self.grid.reset_region(..cursor.line);
                 }
 
                 // Clear up to the current column in the current line.
                 let end = min(cursor.column + 1, Column(self.columns()));
-                for cell in &mut self.grid[cursor.line][..end] {
-                    *cell = bg.into();
-                }
+                let row = &mut self.grid[cursor.line];
+                row.clear_zerowidth_range(..end.0);
+                row[..end].fill(Cell::default());
             },
             ansi::ClearMode::Below => {
                 let cursor = self.grid.cursor.point;
-                for cell in &mut self.grid[cursor.line][cursor.column..] {
-                    *cell = bg.into();
-                }
+                let row = &mut self.grid[cursor.line];
+                row.clear_zerowidth_range(cursor.column.0..);
+                row[cursor.column..].fill(Cell::default());
 
                 if (cursor.line.0 as usize) < screen_lines - 1 {
                     self.grid.reset_region((cursor.line + 1)..);
@@ -1399,11 +1252,11 @@ impl<T: EventListener> Handler for Term<T> {
         }
         self.alt_saved_cursor = Cursor::default();
         self.active_charset = Default::default();
+        self.pen_fg = Color::Named(NamedColor::Foreground);
+        self.pen_bg = Color::Named(NamedColor::Background);
         self.grid.reset();
         self.scroll_region = Line(0)..Line(self.screen_lines() as i32);
         self.tabs = TabStops::new(self.columns());
-        self.title_stack = Vec::new();
-        self.title = None;
 
         // Preserve vi mode across resets.
         self.mode &= TermMode::VI;
@@ -1426,8 +1279,6 @@ impl<T: EventListener> Handler for Term<T> {
     fn terminal_attribute(&mut self, attr: Attr) {
         trace!("Setting attribute: {:?}", attr);
 
-        let cursor = &mut self.grid.cursor;
-
         let color_match = |color: Color, vtermcolor: shell_color::VTermColor| match (color, vtermcolor) {
             (Color::Named(name), shell_color::VTermColor::Indexed { idx }) => (name as usize % 256) == idx as usize,
             (Color::Indexed(i), shell_color::VTermColor::Indexed { idx }) => i == idx,
@@ -1439,8 +1290,8 @@ impl<T: EventListener> Handler for Term<T> {
 
         macro_rules! set_in_suggestion {
             () => {
-                let fg = cursor.template.fg;
-                let bg = cursor.template.bg;
+                let fg = self.pen_fg;
+                let bg = self.pen_bg;
 
                 let mut in_suggestion = false;
 
@@ -1480,45 +1331,19 @@ impl<T: EventListener> Handler for Term<T> {
 
         match attr {
             Attr::Foreground(color) => {
-                cursor.template.fg = color;
+                self.pen_fg = color;
                 set_in_suggestion!();
             },
             Attr::Background(color) => {
-                cursor.template.bg = color;
+                self.pen_bg = color;
                 set_in_suggestion!();
             },
             Attr::Reset => {
-                cursor.template.fg = Color::Named(NamedColor::Foreground);
-                cursor.template.bg = Color::Named(NamedColor::Background);
-                cursor.template.flags = ShellFlags::empty();
+                self.pen_fg = Color::Named(NamedColor::Foreground);
+                self.pen_bg = Color::Named(NamedColor::Background);
+                self.grid.cursor.template.flags = ShellFlags::empty();
                 set_in_suggestion!();
             },
-            Attr::Reverse => cursor.template.flags.insert(ShellFlags::INVERSE),
-            Attr::CancelReverse => cursor.template.flags.remove(ShellFlags::INVERSE),
-            Attr::Bold => cursor.template.flags.insert(ShellFlags::BOLD),
-            Attr::CancelBold => cursor.template.flags.remove(ShellFlags::BOLD),
-            Attr::Dim => cursor.template.flags.insert(ShellFlags::DIM),
-            Attr::CancelBoldDim => cursor.template.flags.remove(ShellFlags::BOLD | ShellFlags::DIM),
-            Attr::Italic => cursor.template.flags.insert(ShellFlags::ITALIC),
-            Attr::CancelItalic => cursor.template.flags.remove(ShellFlags::ITALIC),
-            Attr::Underline => {
-                cursor.template.flags.remove(ShellFlags::DOUBLE_UNDERLINE);
-                cursor.template.flags.insert(ShellFlags::UNDERLINE);
-            },
-            Attr::DoubleUnderline => {
-                cursor.template.flags.remove(ShellFlags::UNDERLINE);
-                cursor.template.flags.insert(ShellFlags::DOUBLE_UNDERLINE);
-            },
-            Attr::CancelUnderline => {
-                cursor
-                    .template
-                    .flags
-                    .remove(ShellFlags::UNDERLINE | ShellFlags::DOUBLE_UNDERLINE);
-            },
-            Attr::Hidden => cursor.template.flags.insert(ShellFlags::HIDDEN),
-            Attr::CancelHidden => cursor.template.flags.remove(ShellFlags::HIDDEN),
-            Attr::Strike => cursor.template.flags.insert(ShellFlags::STRIKEOUT),
-            Attr::CancelStrike => cursor.template.flags.remove(ShellFlags::STRIKEOUT),
             _ => {
                 trace!("Term got unhandled attr: {:?}", attr);
             },
@@ -1653,56 +1478,6 @@ impl<T: EventListener> Handler for Term<T> {
     fn configure_charset(&mut self, index: CharsetIndex, charset: StandardCharset) {
         trace!("Configuring charset {:?} as {:?}", index, charset);
         self.grid.cursor.charsets[index] = charset;
-    }
-
-    /// Set the indexed color value.
-    #[inline]
-    fn set_color(&mut self, index: usize, color: Rgb) {
-        trace!("Setting color[{}] = {:?}", index, color);
-    }
-
-    /// Reset the indexed color to original value.
-    #[inline]
-    fn reset_color(&mut self, index: usize) {
-        trace!("Resetting color[{}]", index);
-    }
-
-    #[inline]
-    fn decaln(&mut self) {
-        trace!("Decalnning");
-
-        for line in (0..self.screen_lines()).map(Line::from) {
-            for column in 0..self.columns() {
-                let cell = &mut self.grid[line][Column(column)];
-                *cell = Cell::default();
-                cell.c = 'E';
-            }
-        }
-    }
-
-    #[inline]
-    fn push_title(&mut self) {
-        trace!("Pushing '{:?}' onto title stack", self.title);
-
-        if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
-            let removed = self.title_stack.remove(0);
-            trace!(
-                "Removing '{:?}' from bottom of title stack that exceeds its maximum depth",
-                removed
-            );
-        }
-
-        self.title_stack.push(self.title.clone());
-    }
-
-    #[inline]
-    fn pop_title(&mut self) {
-        trace!("Attempting to pop title from stack...");
-
-        if let Some(popped) = self.title_stack.pop() {
-            trace!("Title '{:?}' popped from stack", popped);
-            self.set_title(popped);
-        }
     }
 
     #[inline]
@@ -1933,12 +1708,6 @@ impl<T: EventListener> Handler for Term<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClipboardType {
-    Clipboard,
-    Selection,
-}
-
 struct TabStops {
     tabs: Vec<bool>,
 }
@@ -1954,9 +1723,7 @@ impl TabStops {
     /// Remove all tabstops.
     #[inline]
     fn clear_all(&mut self) {
-        unsafe {
-            ptr::write_bytes(self.tabs.as_mut_ptr(), 0, self.tabs.len());
-        }
+        self.tabs.fill(false);
     }
 
     /// Increase tabstop capacity.
@@ -2321,5 +2088,71 @@ mod tests {
 
         assert_eq!(term.history_size(), 15);
         assert_eq!(term.grid.cursor.point, Point::new(Line(4), Column(0)));
+    }
+
+    #[test]
+    fn get_current_buffer_strips_prompt_and_autosuggestion_with_8_byte_cell() {
+        let mut term = Term::new_test(SizeInfo::new(10, 40), VoidListener, 1);
+        term.shell("zsh");
+        term.zsh_suggestion_color("fg=8");
+
+        term.start_prompt();
+        for c in "$ ".chars() {
+            term.input(c);
+        }
+        term.end_prompt();
+        term.new_cmd("test-session-123");
+
+        for c in "git st".chars() {
+            term.input(c);
+        }
+        let cursor_after_typed = term.grid.cursor.point;
+
+        // Zsh autosuggestion rendered in indexed color 8 must be stripped.
+        term.terminal_attribute(Attr::Foreground(Color::Indexed(8)));
+        for c in "atus".chars() {
+            term.input(c);
+        }
+        term.terminal_attribute(Attr::Reset);
+        term.goto(cursor_after_typed.line, cursor_after_typed.column);
+
+        let buf = term.get_current_buffer().expect("buffer should be present");
+        assert_eq!(buf.buffer, "git st");
+        assert_eq!(buf.cursor_idx, Some(6));
+    }
+
+    #[test]
+    fn get_current_buffer_preserves_combining_marks_and_wide_chars() {
+        let mut term = Term::new_test(SizeInfo::new(10, 40), VoidListener, 1);
+        term.new_cmd("test-session-123");
+
+        for c in "e\u{0301} 中文".chars() {
+            term.input(c);
+        }
+
+        let buf = term.get_current_buffer().expect("buffer should be present");
+        assert_eq!(buf.buffer, "e\u{0301} 中文");
+        assert_eq!(buf.cursor_idx, Some(buf.buffer.len()));
+    }
+
+    #[test]
+    fn clear_screen_above_from_line_one_clears_line_zero() {
+        let mut term = Term::new_test(SizeInfo::new(5, 10), VoidListener, 1);
+        term.input('x');
+        term.goto(Line(1), Column(2));
+        term.clear_screen(ansi::ClearMode::Above);
+        assert_eq!(term.grid[Line(0)][Column(0)].c, ' ');
+    }
+
+    #[test]
+    fn resize_clamps_cmd_cursor_line_when_shrinking() {
+        let mut term = Term::new_test(SizeInfo::new(10, 40), VoidListener, 1);
+        term.goto(Line(8), Column(5));
+        term.new_cmd("test-session-123");
+
+        term.resize(SizeInfo::new(4, 20));
+        let cmd_cursor = term.shell_state().cmd_cursor.expect("cmd_cursor should remain set");
+        assert!(cmd_cursor.line <= term.bottommost_line());
+        assert!(cmd_cursor.column <= term.last_column());
     }
 }

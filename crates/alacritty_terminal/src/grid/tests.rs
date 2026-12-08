@@ -30,7 +30,7 @@ fn a_one_line_scrollback_allocates_one_line_of_scrollback() {
     let mut grid = Grid::<usize>::new(24, 80, 1);
 
     for _ in 0..64 {
-        grid.scroll_up::<usize>(&(Line(0)..Line(24)), 1);
+        grid.scroll_up(&(Line(0)..Line(24)), 1);
     }
 
     assert_eq!(grid.history_size(), 1);
@@ -43,7 +43,7 @@ fn a_one_line_scrollback_allocates_one_line_of_scrollback() {
 fn a_deep_scrollback_still_gets_a_cache() {
     let mut grid = Grid::<usize>::new(24, 80, 10_000);
 
-    grid.scroll_up::<usize>(&(Line(0)..Line(24)), 1);
+    grid.scroll_up(&(Line(0)..Line(24)), 1);
 
     assert_eq!(grid.history_size(), 1);
     assert!(
@@ -61,7 +61,7 @@ fn scroll_up() {
         grid[Line(i as i32)][Column(0)] = i;
     }
 
-    grid.scroll_up::<usize>(&(Line(0)..Line(10)), 2);
+    grid.scroll_up(&(Line(0)..Line(10)), 2);
 
     assert_eq!(grid[Line(0)][Column(0)], 2);
     assert_eq!(grid[Line(0)].occ, 1);
@@ -93,7 +93,7 @@ fn scroll_down() {
         grid[Line(i as i32)][Column(0)] = i;
     }
 
-    grid.scroll_down::<usize>(&(Line(0)..Line(10)), 2);
+    grid.scroll_down(&(Line(0)..Line(10)), 2);
 
     assert_eq!(grid[Line(0)][Column(0)], 0); // was 8.
     assert_eq!(grid[Line(0)].occ, 0);
@@ -125,7 +125,7 @@ fn scroll_down_with_history() {
         grid[Line(i as i32)][Column(0)] = i;
     }
 
-    grid.scroll_down::<usize>(&(Line(0)..Line(10)), 2);
+    grid.scroll_down(&(Line(0)..Line(10)), 2);
 
     assert_eq!(grid[Line(0)][Column(0)], 0); // was 8.
     assert_eq!(grid[Line(0)].occ, 0);

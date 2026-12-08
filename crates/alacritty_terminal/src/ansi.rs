@@ -165,6 +165,22 @@ impl Processor {
         }
     }
 
+    /// Fast path for a contiguous slice of plain ASCII bytes (`0x20..=0x7e`,
+    /// `\t`, `\n`, `\r`) when already at an output boundary.
+    ///
+    /// Feeds the entire run to `vte::Parser::advance` in one call instead of
+    /// one-byte slices, letting `vte` run its vectorized ground-state loop.
+    #[inline]
+    pub fn advance_plain_ascii<H>(&mut self, handler: &mut H, bytes: &[u8])
+    where
+        H: Handler,
+    {
+        debug_assert!(self.is_output_boundary());
+        debug_assert!(bytes.iter().all(|&b| matches!(b, 0x20..=0x7e | b'\r' | b'\n' | b'\t')));
+        let mut performer = Performer::new(&mut self.state, handler);
+        self.parser.advance(&mut performer, bytes);
+    }
+
     /// Whether injected output can follow the bytes parsed so far without
     /// splitting an escape sequence or UTF-8 character. This is conservative:
     /// ignored sequences without a completion callback wait for the next

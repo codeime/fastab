@@ -2,8 +2,6 @@ use std::cmp::{PartialEq, max, min};
 use std::mem;
 use std::ops::{Index, IndexMut};
 
-use serde::{Deserialize, Serialize};
-
 use super::Row;
 use crate::index::Line;
 
@@ -26,7 +24,7 @@ const MAX_CACHE_SIZE: usize = 1_000;
 /// [`slice::rotate_left`]: https://doc.rust-lang.org/std/primitive.slice.html#method.rotate_left
 /// [`Deref`]: std::ops::Deref
 /// [`zero`]: #structfield.zero
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct Storage<T> {
     inner: Vec<Row<T>>,
 

@@ -6,15 +6,11 @@ use std::mem;
 use crate::grid::row::Row;
 use crate::grid::{Dimensions, Grid, GridCell};
 use crate::index::{Boundary, Column, Line};
-use crate::term::cell::{ResetDiscriminant, ShellFlags};
+use crate::term::cell::ShellFlags;
 
 impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
     /// Resize the grid's width and/or height.
-    pub fn resize<D>(&mut self, reflow: bool, lines: usize, columns: usize)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    pub fn resize(&mut self, reflow: bool, lines: usize, columns: usize) {
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 
@@ -39,11 +35,7 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
     /// Alacritty keeps the cursor at the bottom of the terminal as long as there
     /// is scrollback available. Once scrollback is exhausted, new lines are
     /// simply added to the bottom of the screen.
-    fn grow_lines<D>(&mut self, target: usize)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    fn grow_lines(&mut self, target: usize) {
         let lines_added = target - self.lines;
 
         // Need to resize before updating buffer. `self.lines` is still the old
@@ -75,11 +67,7 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
     /// of the terminal window.
     ///
     /// Alacritty takes the same approach.
-    fn shrink_lines<D>(&mut self, target: usize)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    fn shrink_lines(&mut self, target: usize) {
         // Scroll up to keep content inside the window.
         let required_scrolling = (self.cursor.point.line.0 as usize + 1).saturating_sub(target);
         if required_scrolling > 0 {

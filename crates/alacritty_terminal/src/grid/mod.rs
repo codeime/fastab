@@ -3,11 +3,9 @@
 use std::cmp::{max, min};
 use std::ops::{Bound, Deref, Index, IndexMut, Range, RangeBounds};
 
-use serde::{Deserialize, Serialize};
-
 use crate::ansi::{CharsetIndex, StandardCharset};
 use crate::index::{Column, Line, Point};
-use crate::term::cell::{ResetDiscriminant, ShellFlags};
+use crate::term::cell::ShellFlags;
 
 pub mod resize;
 mod row;
@@ -104,14 +102,12 @@ pub enum Scroll {
 ///                           ^
 ///                        columns
 /// ```
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct Grid<T> {
     /// Current cursor for writing data.
-    #[serde(skip)]
     pub cursor: Cursor<T>,
 
     /// Last saved cursor.
-    #[serde(skip)]
     pub saved_cursor: Cursor<T>,
 
     /// Lines in the grid. Each row holds a list of cells corresponding to the
@@ -189,11 +185,7 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
     }
 
     #[inline]
-    pub fn scroll_down<D>(&mut self, region: &Range<Line>, positions: usize)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    pub fn scroll_down(&mut self, region: &Range<Line>, positions: usize) {
         // When rotating the entire region, just reset everything.
         if region.end - region.start <= positions {
             for i in (region.start.0..region.end.0).map(Line::from) {
@@ -250,11 +242,7 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
     /// Move lines at the bottom toward the top.
     ///
     /// This is the performance-sensitive part of scrolling.
-    pub fn scroll_up<D>(&mut self, region: &Range<Line>, positions: usize)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    pub fn scroll_up(&mut self, region: &Range<Line>, positions: usize) {
         // When rotating the entire region with fixed lines at the top, just reset everything.
         if region.end - region.start <= positions && region.start != 0 {
             for i in (region.start.0..region.end.0).map(Line::from) {
@@ -299,11 +287,7 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
         }
     }
 
-    pub fn clear_viewport<D>(&mut self)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    pub fn clear_viewport(&mut self) {
         // Determine how many lines to scroll up by.
         let end = Point::new(Line(self.lines as i32 - 1), Column(self.columns()));
         let mut iter = self.iter_from(end);
@@ -329,11 +313,7 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
     }
 
     /// Completely reset the grid state.
-    pub fn reset<D>(&mut self)
-    where
-        T: ResetDiscriminant<D>,
-        D: PartialEq,
-    {
+    pub fn reset(&mut self) {
         self.clear_history();
 
         self.saved_cursor = Cursor::default();
@@ -357,10 +337,9 @@ impl<T> Grid<T> {
     }
 
     /// Reset a visible region within the grid.
-    pub fn reset_region<D, R: RangeBounds<Line>>(&mut self, bounds: R)
+    pub fn reset_region<R: RangeBounds<Line>>(&mut self, bounds: R)
     where
-        T: ResetDiscriminant<D> + GridCell + Clone + Default,
-        D: PartialEq,
+        T: GridCell + Clone + Default,
     {
         let start = match bounds.start_bound() {
             Bound::Included(line) => *line,
