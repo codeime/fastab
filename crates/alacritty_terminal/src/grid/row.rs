@@ -20,8 +20,9 @@ pub struct Row<T> {
     pub(crate) occ: usize,
 
     /// Combining marks for cells in this row, stored sparsely per row rather
-    /// than adding an 8-byte pointer to every cell.
-    zerowidth: Option<Box<HashMap<usize, Vec<char>>>>,
+    /// than adding an 8-byte pointer to every cell. An empty `HashMap` does not
+    /// allocate on the heap.
+    zerowidth: HashMap<usize, Vec<char>>,
 }
 
 impl<T: PartialEq> PartialEq for Row<T> {
@@ -38,7 +39,7 @@ impl<T: Clone + Default> Row<T> {
         Row {
             inner: vec![T::default(); columns],
             occ: 0,
-            zerowidth: None,
+            zerowidth: HashMap::new(),
         }
     }
 
@@ -63,10 +64,10 @@ impl<T: Clone + Default> Row<T> {
             return None;
         }
 
-        if let Some(map) = self.zerowidth.as_mut() {
-            map.retain(|&col, _| col < columns);
-            if map.is_empty() {
-                self.zerowidth = None;
+        if !self.zerowidth.is_empty() {
+            self.zerowidth.retain(|&col, _| col < columns);
+            if self.zerowidth.is_empty() {
+                self.zerowidth = HashMap::new();
             }
         }
 
@@ -94,7 +95,9 @@ impl<T: Clone + Default> Row<T> {
         }
 
         self.occ = 0;
-        self.zerowidth = None;
+        if !self.zerowidth.is_empty() {
+            self.zerowidth = HashMap::new();
+        }
     }
 }
 
@@ -117,99 +120,85 @@ impl<T> Row<T> {
         Row {
             inner: vec,
             occ,
-            zerowidth: None,
+            zerowidth: HashMap::new(),
         }
     }
 
     #[inline]
     pub fn zerowidth(&self, col: Column) -> Option<&[char]> {
-        self.zerowidth
-            .as_deref()
-            .and_then(|map| map.get(&col.0))
-            .map(Vec::as_slice)
+        if self.zerowidth.is_empty() {
+            None
+        } else {
+            self.zerowidth.get(&col.0).map(Vec::as_slice)
+        }
     }
 
     #[inline]
     pub fn has_zerowidth(&self, col: Column) -> bool {
-        self.zerowidth
-            .as_deref()
-            .and_then(|map| map.get(&col.0))
-            .is_some_and(|chars| !chars.is_empty())
+        !self.zerowidth.is_empty() && self.zerowidth.get(&col.0).is_some_and(|chars| !chars.is_empty())
     }
 
     #[inline]
     pub fn push_zerowidth(&mut self, col: Column, c: char) {
         self.occ = max(self.occ, col.0 + 1);
-        self.zerowidth
-            .get_or_insert_with(|| Box::new(HashMap::new()))
-            .entry(col.0)
-            .or_default()
-            .push(c);
+        self.zerowidth.entry(col.0).or_default().push(c);
     }
 
     #[inline]
     pub fn clear_zerowidth(&mut self, col: Column) {
-        if let Some(map) = self.zerowidth.as_mut() {
-            map.remove(&col.0);
-            if map.is_empty() {
-                self.zerowidth = None;
+        if !self.zerowidth.is_empty() {
+            self.zerowidth.remove(&col.0);
+            if self.zerowidth.is_empty() {
+                self.zerowidth = HashMap::new();
             }
         }
     }
 
     #[inline]
     pub fn clear_zerowidth_range<R: RangeBounds<usize>>(&mut self, range: R) {
-        if let Some(map) = self.zerowidth.as_mut() {
-            map.retain(|col, _| !range.contains(col));
-            if map.is_empty() {
-                self.zerowidth = None;
+        if !self.zerowidth.is_empty() {
+            self.zerowidth.retain(|col, _| !range.contains(col));
+            if self.zerowidth.is_empty() {
+                self.zerowidth = HashMap::new();
             }
         }
     }
 
     #[inline]
     pub fn clear_all_zerowidth(&mut self) {
-        self.zerowidth = None;
+        if !self.zerowidth.is_empty() {
+            self.zerowidth = HashMap::new();
+        }
     }
 
     #[inline]
     pub fn shift_zerowidth_right(&mut self, from_col: usize, count: usize) {
-        if count == 0 {
+        if count == 0 || self.zerowidth.is_empty() {
             return;
         }
         let len = self.inner.len();
-        if let Some(map) = self.zerowidth.take() {
-            let mut shifted = HashMap::with_capacity(map.len());
-            for (col, chars) in *map {
-                if col < from_col {
-                    shifted.insert(col, chars);
-                } else if let Some(new_col) = col.checked_add(count).filter(|&c| c < len) {
-                    shifted.insert(new_col, chars);
-                }
-            }
-            if !shifted.is_empty() {
-                self.zerowidth = Some(Box::new(shifted));
+        let old = std::mem::take(&mut self.zerowidth);
+        for (col, chars) in old {
+            if col < from_col {
+                self.zerowidth.insert(col, chars);
+            } else if let Some(new_col) = col.checked_add(count).filter(|&c| c < len) {
+                self.zerowidth.insert(new_col, chars);
             }
         }
     }
 
     #[inline]
     pub fn shift_zerowidth_left(&mut self, from_col: usize, count: usize) {
-        if count == 0 {
+        if count == 0 || self.zerowidth.is_empty() {
             return;
         }
-        if let Some(map) = self.zerowidth.take() {
-            let mut shifted = HashMap::with_capacity(map.len());
-            let cut_end = from_col.saturating_add(count);
-            for (col, chars) in *map {
-                if col < from_col {
-                    shifted.insert(col, chars);
-                } else if col >= cut_end {
-                    shifted.insert(col - count, chars);
-                }
-            }
-            if !shifted.is_empty() {
-                self.zerowidth = Some(Box::new(shifted));
+        let cut_end = from_col.saturating_add(count);
+        let old = std::mem::take(&mut self.zerowidth);
+        for (col, chars) in old {
+            if col < from_col {
+                self.zerowidth.insert(col, chars);
+            } else if col >= cut_end {
+                self.zerowidth.insert(col - count, chars);
             }
         }
     }
@@ -258,7 +247,7 @@ impl<T> Row<T> {
     where
         T: GridCell,
     {
-        self.zerowidth.is_none() && self.inner.iter().all(GridCell::is_empty)
+        self.zerowidth.is_empty() && self.inner.iter().all(GridCell::is_empty)
     }
 
     #[inline]
