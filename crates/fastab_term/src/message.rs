@@ -142,6 +142,42 @@ fn reconcile_insertion_buffer(buffer: &str, insertion_buffer: &str) -> String {
     }
 }
 
+fn is_attached_mark(ch: char) -> bool {
+    !ch.is_control() && ch.width() == Some(0)
+}
+
+fn previous_edit_boundary(text: &str, from: usize, units: usize) -> usize {
+    let prefix = text.get(..from).unwrap_or(text);
+    let mut remaining = units;
+    let mut boundary = from.min(prefix.len());
+    for (index, ch) in prefix.char_indices().rev() {
+        if remaining == 0 {
+            break;
+        }
+        boundary = index;
+        if !is_attached_mark(ch) {
+            remaining -= 1;
+        }
+    }
+    if remaining > 0 { 0 } else { boundary }
+}
+
+fn next_edit_boundary(text: &str, from: usize, units: usize) -> usize {
+    let suffix = text.get(from..).unwrap_or("");
+    let mut remaining = units;
+    let mut boundary = from.min(text.len());
+    for (index, ch) in suffix.char_indices() {
+        if !is_attached_mark(ch) {
+            if remaining == 0 {
+                break;
+            }
+            remaining -= 1;
+        }
+        boundary = from + index + ch.len_utf8();
+    }
+    boundary
+}
+
 fn expected_buffer_after_insert(
     buffer: &str,
     cursor_byte: usize,
@@ -154,25 +190,37 @@ fn expected_buffer_after_insert(
     } else {
         buffer.len()
     };
-    let (left, right) = buffer.split_at(cursor);
-    let mut del = usize::try_from(deletion).unwrap_or(usize::MAX);
-    let mut keep_end = left.len();
-    if del > 0 {
-        for (idx, ch) in left.char_indices().rev() {
-            keep_end = idx;
-            if ch.is_control() || ch.width() != Some(0) {
-                del -= 1;
-                if del == 0 {
-                    break;
-                }
-            }
+    let insertion_cursor = if offset < 0 {
+        previous_edit_boundary(buffer, cursor, offset.unsigned_abs() as usize)
+    } else {
+        next_edit_boundary(buffer, cursor, offset as usize)
+    };
+    let del = usize::try_from(deletion).unwrap_or(usize::MAX);
+    let keep_end = previous_edit_boundary(buffer, insertion_cursor, del);
+
+    let mut expected =
+        String::with_capacity(buffer.len().saturating_sub(insertion_cursor - keep_end) + insertion.len());
+    expected.push_str(&buffer[..keep_end]);
+    let mut predicted_cursor = expected.len();
+    expected.push_str(&buffer[insertion_cursor..]);
+
+    let mut idx = 0;
+    while idx < insertion.len() {
+        let remaining = &insertion[idx..];
+        if remaining.starts_with("\x1b[D") {
+            predicted_cursor = previous_edit_boundary(&expected, predicted_cursor, 1);
+            idx += "\x1b[D".len();
+        } else if remaining.starts_with("\x1b[C") {
+            predicted_cursor = next_edit_boundary(&expected, predicted_cursor, 1);
+            idx += "\x1b[C".len();
+        } else if let Some(ch) = remaining.chars().next() {
+            expected.insert(predicted_cursor, ch);
+            predicted_cursor += ch.len_utf8();
+            idx += ch.len_utf8();
+        } else {
+            break;
         }
     }
-    let _ = offset;
-    let mut expected = String::with_capacity(keep_end + insertion.len() + right.len());
-    expected.push_str(&left[..keep_end]);
-    expected.push_str(insertion);
-    expected.push_str(right);
     expected
 }
 
@@ -738,6 +786,19 @@ mod tests {
         assert_eq!(
             expected_buffer_after_insert("cat 文档", "cat 文档".len(), 2, 0, "笔记"),
             "cat 笔记"
+        );
+        // Mid-token completion using positive offset + quote-positioning CSI sequences.
+        assert_eq!(
+            expected_buffer_after_insert("git chek --all", 7, 4, 1, "checkout"),
+            "git checkout --all"
+        );
+        assert_eq!(
+            expected_buffer_after_insert("git commit -m ", 14, 0, 0, "''\x1b[D"),
+            "git commit -m ''"
+        );
+        assert_eq!(
+            expected_buffer_after_insert("echo 'fo'", 8, 2, 0, "foo\x1b[C "),
+            "echo 'foo' "
         );
     }
 }

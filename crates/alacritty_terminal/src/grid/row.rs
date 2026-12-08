@@ -173,6 +173,48 @@ impl<T> Row<T> {
     }
 
     #[inline]
+    pub fn shift_zerowidth_right(&mut self, from_col: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let len = self.inner.len();
+        if let Some(map) = self.zerowidth.take() {
+            let mut shifted = HashMap::with_capacity(map.len());
+            for (col, chars) in *map {
+                if col < from_col {
+                    shifted.insert(col, chars);
+                } else if let Some(new_col) = col.checked_add(count).filter(|&c| c < len) {
+                    shifted.insert(new_col, chars);
+                }
+            }
+            if !shifted.is_empty() {
+                self.zerowidth = Some(Box::new(shifted));
+            }
+        }
+    }
+
+    #[inline]
+    pub fn shift_zerowidth_left(&mut self, from_col: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if let Some(map) = self.zerowidth.take() {
+            let mut shifted = HashMap::with_capacity(map.len());
+            let cut_end = from_col.saturating_add(count);
+            for (col, chars) in *map {
+                if col < from_col {
+                    shifted.insert(col, chars);
+                } else if col >= cut_end {
+                    shifted.insert(col - count, chars);
+                }
+            }
+            if !shifted.is_empty() {
+                self.zerowidth = Some(Box::new(shifted));
+            }
+        }
+    }
+
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
@@ -216,12 +258,13 @@ impl<T> Row<T> {
     where
         T: GridCell,
     {
-        self.inner.iter().all(GridCell::is_empty)
+        self.zerowidth.is_none() && self.inner.iter().all(GridCell::is_empty)
     }
 
     #[inline]
     pub fn front_split_off(&mut self, at: usize) -> Vec<T> {
         self.occ = self.occ.saturating_sub(at);
+        self.shift_zerowidth_left(0, at);
 
         let mut split = self.inner.split_off(at);
         std::mem::swap(&mut split, &mut self.inner);
@@ -342,7 +385,7 @@ impl<T> Index<RangeToInclusive<Column>> for Row<T> {
 impl<T> IndexMut<RangeToInclusive<Column>> for Row<T> {
     #[inline]
     fn index_mut(&mut self, index: RangeToInclusive<Column>) -> &mut [T] {
-        self.occ = max(self.occ, *index.end);
+        self.occ = max(self.occ, *index.end + 1);
         &mut self.inner[..=(index.end.0)]
     }
 }

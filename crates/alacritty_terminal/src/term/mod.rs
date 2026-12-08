@@ -531,7 +531,11 @@ impl<T> Term<T> {
         }
 
         let mut padding: u32 = 0;
-        let cursor = self.grid().cursor.point;
+        let cursor = if self.grid().cursor.input_needs_wrap {
+            Point::new(self.grid().cursor.point.line + 1, Column(0))
+        } else {
+            self.grid().cursor.point
+        };
         let mut last_char_width: usize = 0;
 
         let mut buffer = String::with_capacity(rect.size().min(256));
@@ -546,7 +550,13 @@ impl<T> Term<T> {
             next_point = cell.point;
 
             if last_char_width > 0 {
-                last_char_width = last_char_width.saturating_sub(1);
+                last_char_width -= 1;
+                if cell_point.column == rect.end.column {
+                    padding = 0;
+                }
+                if cell.point == cursor {
+                    cursor_idx = Some(buffer.len());
+                }
                 continue;
             }
 
@@ -571,7 +581,7 @@ impl<T> Term<T> {
                 last_char_width = cell.c.width().unwrap_or(1).saturating_sub(1);
             }
 
-            if cell.point.column == rect.end.column {
+            if cell_point.column == rect.end.column {
                 padding = 0;
             }
 
@@ -611,12 +621,9 @@ impl<T> Term<T> {
                 while end_line > min_end_line && self.grid()[end_line].occ == 0 {
                     end_line = Line(end_line.0 - 1);
                 }
-                // `GridIterator` stops at `self.point >= self.end` (exclusive),
-                // so include one trailing line below `end_line` whenever
-                // possible so `last_column()` on `end_line` is never skipped.
-                let end = Point::new(Line(end_line.0 + 1).min(self.bottommost_line()), self.last_column());
+                let end = Point::new(end_line, self.last_column());
 
-                if start < end {
+                if start <= end {
                     let rect = Rect { start, end };
 
                     let mut buffer = self.get_text_region(&rect, Column(*cmd_cursor.column))?;
@@ -795,12 +802,10 @@ impl<T: EventListener> Handler for Term<T> {
         let columns = self.columns();
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
             let line = self.grid.cursor.point.line;
-            let col = self.grid.cursor.point.column;
-            let row = &mut self.grid[line][..];
-
-            for col in (col.0..(columns - width)).rev() {
-                row.swap(col + width, col);
-            }
+            let col = self.grid.cursor.point.column.0;
+            let row = &mut self.grid[line];
+            row.shift_zerowidth_right(col, width);
+            row[..].copy_within(col..(columns - width), col + width);
         }
 
         if width == 1 {
@@ -877,27 +882,21 @@ impl<T: EventListener> Handler for Term<T> {
 
     #[inline]
     fn insert_blank(&mut self, count: usize) {
-        let cursor = &self.grid.cursor;
-
-        // Ensure inserting within terminal bounds
-        let count = min(count, self.columns() - cursor.point.column.0);
-
-        let source = cursor.point.column;
-        let destination = cursor.point.column.0 + count;
-        let num_cells = self.columns() - destination;
-
-        let line = cursor.point.line;
-        let row = &mut self.grid[line];
-        row.clear_zerowidth_range(source.0..);
-
-        let slice = &mut row[..];
-        for offset in (0..num_cells).rev() {
-            slice.swap(destination + offset, source.0 + offset);
+        let columns = self.columns();
+        let start = self.grid.cursor.point.column.0;
+        let count = min(count, columns.saturating_sub(start));
+        if count == 0 {
+            return;
         }
 
-        // Cells were just moved out toward the end of the line;
-        // fill in between source and dest with blanks.
-        slice[source.0..destination].fill(Cell::default());
+        let destination = start + count;
+        let line = self.grid.cursor.point.line;
+        let row = &mut self.grid[line];
+        row.shift_zerowidth_right(start, count);
+
+        let slice = &mut row[..];
+        slice.copy_within(start..(columns - count), destination);
+        slice[start..destination].fill(Cell::default());
     }
 
     #[inline]
@@ -1103,28 +1102,20 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn delete_chars(&mut self, count: usize) {
         let columns = self.columns();
-        let cursor = &self.grid.cursor;
-
-        // Ensure deleting within terminal bounds.
-        let count = min(count, columns);
-
-        let start = cursor.point.column.0;
-        let end = min(start + count, columns - 1);
-        let num_cells = columns - end;
-
-        let line = cursor.point.line;
-        let row = &mut self.grid[line];
-        row.clear_zerowidth_range(start..);
-
-        let slice = &mut row[..];
-        for offset in 0..num_cells {
-            slice.swap(start + offset, end + offset);
+        let start = self.grid.cursor.point.column.0;
+        let count = min(count, columns.saturating_sub(start));
+        if count == 0 {
+            return;
         }
 
-        // Clear last `count` cells in the row. If deleting 1 char, need to delete
-        // 1 cell.
-        let end = columns - count;
-        slice[end..].fill(Cell::default());
+        let end = start + count;
+        let line = self.grid.cursor.point.line;
+        let row = &mut self.grid[line];
+        row.shift_zerowidth_left(start, count);
+
+        let slice = &mut row[..];
+        slice.copy_within(end..columns, start);
+        slice[(columns - count)..].fill(Cell::default());
     }
 
     #[inline]
@@ -2154,5 +2145,54 @@ mod tests {
         let cmd_cursor = term.shell_state().cmd_cursor.expect("cmd_cursor should remain set");
         assert!(cmd_cursor.line <= term.bottommost_line());
         assert!(cmd_cursor.column <= term.last_column());
+    }
+
+    #[test]
+    fn delete_chars_and_insert_blank_preserve_left_cells_and_shift_combining_marks() {
+        let mut term = Term::new_test(SizeInfo::new(2, 10), VoidListener, 1);
+        term.new_cmd("test-session-123");
+        for c in "abce\u{0301}z".chars() {
+            term.input(c);
+        }
+
+        // Delete 'b' at column 1: combining mark on 'e' must shift left with 'e'.
+        term.goto(Line(0), Column(1));
+        term.delete_chars(1);
+        term.goto(Line(0), Column(4));
+        assert_eq!(term.get_current_buffer().unwrap().buffer, "ace\u{0301}z");
+
+        // Insert 2 blanks at column 1: combining mark on 'e' must shift right with 'e'.
+        term.goto(Line(0), Column(1));
+        term.insert_blank(2);
+        term.goto(Line(0), Column(6));
+        assert_eq!(term.get_current_buffer().unwrap().buffer, "a  ce\u{0301}z");
+
+        // Oversized delete_chars near right margin must never erase cells left of cursor.
+        term.goto(Line(0), Column(5));
+        term.delete_chars(99);
+        assert_eq!(term.get_current_buffer().unwrap().buffer, "a  ce\u{0301}");
+    }
+
+    #[test]
+    fn get_current_buffer_handles_right_margin_and_bottom_right_cell() {
+        // 1-line, 5-column terminal: typing 5 chars fills bottom-right cell with input_needs_wrap=true.
+        let mut term = Term::new_test(SizeInfo::new(1, 5), VoidListener, 1);
+        term.new_cmd("test-session-123");
+        for c in "abcde".chars() {
+            term.input(c);
+        }
+        let buf = term.get_current_buffer().expect("buffer should exist");
+        assert_eq!(buf.buffer, "abcde");
+        assert_eq!(buf.cursor_idx, Some(5));
+
+        // Wide CJK character ending on the exact rightmost column.
+        let mut wide_term = Term::new_test(SizeInfo::new(1, 5), VoidListener, 1);
+        wide_term.new_cmd("test-session-123");
+        for c in "abc中".chars() {
+            wide_term.input(c);
+        }
+        let wide_buf = wide_term.get_current_buffer().expect("wide buffer should exist");
+        assert_eq!(wide_buf.buffer, "abc中");
+        assert_eq!(wide_buf.cursor_idx, Some("abc中".len()));
     }
 }

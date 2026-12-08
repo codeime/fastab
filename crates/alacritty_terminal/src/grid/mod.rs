@@ -625,7 +625,12 @@ impl<'a, T> Iterator for GridIterator<'a, T> {
 
     fn next(&mut self) -> Option<Self::Item> {
         // Stop once we've reached the end of the grid.
-        if self.point >= self.end {
+        let done = if self.post_increment {
+            self.point > self.end
+        } else {
+            self.point >= self.end
+        };
+        if done {
             return None;
         }
 
