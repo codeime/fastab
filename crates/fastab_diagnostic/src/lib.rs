@@ -195,7 +195,7 @@ impl CurrentEnvironment {
 
         let cwd = ctx.env().current_dir().ok().map(scrub);
 
-        let cli_path = ctx.env().current_dir().ok().map(scrub);
+        let cli_path = std::env::current_exe().ok().map(scrub);
 
         let os = ctx.platform().os();
         let terminal = Terminal::parent_terminal(&ctx);

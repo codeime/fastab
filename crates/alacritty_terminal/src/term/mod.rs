@@ -14,10 +14,10 @@ use unicode_width::UnicodeWidthChar;
 use self::cell::FigFlags;
 use crate::ansi::{self, Attr, CharsetIndex, Color, Handler, NamedColor, StandardCharset};
 use crate::event::{DelayedEvent, Event, EventListener};
-use crate::grid::{Cursor, Dimensions, Grid, GridIterator, Scroll};
+use crate::grid::{Cursor, Dimensions, Grid, Scroll};
 use crate::index::{self, Boundary, Column, Direction, Line, Point, Rect};
 use crate::term::cell::{Cell, LineLength, ShellFlags};
-use crate::term::color::{Colors, Rgb};
+use crate::term::color::Rgb;
 
 pub mod cell;
 pub mod color;
@@ -235,9 +235,6 @@ pub struct Term<T> {
     /// Range going from top to bottom of the terminal, indexed from the top of the viewport.
     scroll_region: Range<Line>,
 
-    /// Modified terminal colors.
-    colors: Colors,
-
     /// Proxy for sending events to the event loop.
     event_proxy: T,
 
@@ -290,7 +287,6 @@ impl<T> Term<T> {
             tabs,
             mode: Default::default(),
             scroll_region,
-            colors: color::Colors::default(),
             event_proxy,
             title: None,
             title_stack: Vec::new(),
@@ -386,15 +382,6 @@ impl<T> Term<T> {
         text
     }
 
-    /// Terminal content required for rendering.
-    #[inline]
-    pub fn renderable_content(&self) -> RenderableContent<'_>
-    where
-        T: EventListener,
-    {
-        RenderableContent::new(self)
-    }
-
     /// Access to the raw grid data structure.
     ///
     /// This is a bit of a hack; when the window is closed, the event processor
@@ -438,6 +425,11 @@ impl<T> Term<T> {
 
         // Reset scrolling region.
         self.scroll_region = Line(0)..Line(self.screen_lines() as i32);
+
+        let max_col = self.last_column();
+        if let Some(cmd_cursor) = &mut self.shell_state.cmd_cursor {
+            cmd_cursor.column = cmd_cursor.column.min(max_col);
+        }
     }
 
     /// Active terminal modes.
@@ -676,7 +668,7 @@ impl<T> Term<T> {
         let cursor = self.grid().cursor.point;
         let mut last_char_width: usize = 0;
 
-        let mut buffer = String::with_capacity(rect.size());
+        let mut buffer = String::with_capacity(rect.size().min(256));
         let mut cursor_idx = match cursor == start {
             true => Some(0),
             false => None,
@@ -743,7 +735,21 @@ impl<T> Term<T> {
                 }
 
                 let start = Point::new(cmd_cursor.line, Column(0));
-                let end = Point::new(self.bottommost_line(), self.last_column());
+                let min_end_line = self
+                    .grid()
+                    .cursor
+                    .point
+                    .line
+                    .max(cmd_cursor.line)
+                    .min(self.bottommost_line());
+                let mut end_line = self.bottommost_line();
+                while end_line > min_end_line && self.grid()[end_line].occ == 0 {
+                    end_line = Line(end_line.0 - 1);
+                }
+                // `GridIterator` stops at `self.point >= self.end` (exclusive),
+                // so include one trailing line below `end_line` whenever
+                // possible so `last_column()` on `end_line` is never skipped.
+                let end = Point::new(Line(end_line.0 + 1).min(self.bottommost_line()), self.last_column());
 
                 if start < end {
                     let rect = Rect { start, end };
@@ -751,12 +757,12 @@ impl<T> Term<T> {
                     let mut buffer = self.get_text_region(&rect, Column(*cmd_cursor.column))?;
 
                     if let Some(cursor_idx) = buffer.cursor_idx {
-                        buffer.buffer = buffer.buffer.trim_end().to_string();
+                        let trimmed_len = buffer.buffer.trim_end().len();
+                        buffer.buffer.truncate(trimmed_len);
 
-                        if buffer.buffer.len() < cursor_idx {
-                            buffer
-                                .buffer
-                                .push_str(&" ".repeat(cursor_idx.saturating_sub(buffer.buffer.len())));
+                        let pad = cursor_idx.saturating_sub(buffer.buffer.len());
+                        for _ in 0..pad {
+                            buffer.buffer.push(' ');
                         }
                     }
 
@@ -1653,14 +1659,12 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn set_color(&mut self, index: usize, color: Rgb) {
         trace!("Setting color[{}] = {:?}", index, color);
-        self.colors[index] = Some(color);
     }
 
     /// Reset the indexed color to original value.
     #[inline]
     fn reset_color(&mut self, index: usize) {
         trace!("Resetting color[{}]", index);
-        self.colors[index] = None;
     }
 
     #[inline]
@@ -1978,47 +1982,6 @@ impl Index<Column> for TabStops {
 impl IndexMut<Column> for TabStops {
     fn index_mut(&mut self, index: Column) -> &mut bool {
         self.tabs.index_mut(index.0)
-    }
-}
-
-/// Terminal cursor rendering information.
-#[derive(Copy, Clone)]
-pub struct RenderableCursor {
-    pub point: Point,
-}
-
-impl RenderableCursor {
-    fn new<T>(term: &Term<T>) -> Self {
-        // Cursor position.
-        let mut point = term.grid.cursor.point;
-        if term.grid[point].flags.contains(ShellFlags::WIDE_CHAR_SPACER) {
-            point.column -= 1;
-        }
-
-        Self { point }
-    }
-}
-
-/// Visible terminal content.
-///
-/// This contains all content required to render the current terminal view.
-pub struct RenderableContent<'a> {
-    pub display_iter: GridIterator<'a, Cell>,
-    pub cursor: RenderableCursor,
-    pub display_offset: usize,
-    pub colors: &'a color::Colors,
-    pub mode: TermMode,
-}
-
-impl<'a> RenderableContent<'a> {
-    fn new<T>(term: &'a Term<T>) -> Self {
-        Self {
-            display_iter: term.grid().display_iter(),
-            display_offset: term.grid().display_offset(),
-            cursor: RenderableCursor::new(term),
-            colors: &term.colors,
-            mode: *term.mode(),
-        }
     }
 }
 

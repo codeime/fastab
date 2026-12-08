@@ -314,18 +314,21 @@ impl HistoryStore {
     ) -> Vec<String> {
         #[cfg(test)]
         self.arg_values_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut seen = HashSet::new();
-        let mut out: Vec<String> = Vec::new();
+        let mut indexes = Vec::with_capacity(slots.len());
         for slot in slots {
             if slot.root.is_empty() {
                 continue;
             }
-            let index = self.index_for(registry, &slot.root, aliases, shell);
+            indexes.push((slot, self.index_for(registry, &slot.root, aliases, shell)));
+        }
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut out: Vec<String> = Vec::new();
+        for (slot, index) in &indexes {
             let Some(values) = index.get(slot) else {
                 continue;
             };
             for value in values.iter().rev() {
-                if seen.insert(value.clone()) {
+                if seen.insert(value.as_str()) {
                     out.push(value.clone());
                 }
             }
@@ -421,14 +424,18 @@ fn build_index(
             if command.is_empty() {
                 continue;
             }
+            let has_alias = aliases.as_ref().is_some_and(|map| map.contains_key(&command[0]));
+            if !has_alias && !command.iter().any(|token| names_spec(token, root_name)) {
+                continue;
+            }
             let mut command = command.to_vec();
-            if let Some(aliases) = aliases.as_ref() {
+            if has_alias && let Some(aliases) = aliases.as_ref() {
                 crate::lookup::expand_alias_tokens_with(&mut command, true, aliases);
             }
             // Only lines that mention the spec can file values under it; a
             // wrapper such as `sudo curl …` reaches `curl` through its own
             // spec, so the walk starts from the line's first token.
-            if !command.iter().any(|token| names_spec(token, root_name)) {
+            if has_alias && !command.iter().any(|token| names_spec(token, root_name)) {
                 continue;
             }
             let Some(root) = registry.get_arc(crate::lookup::local_spec_name(&command[0])) else {

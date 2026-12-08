@@ -115,8 +115,14 @@ pub async fn start_local_ipc(
 
     let slots = Arc::new(Semaphore::new(MAX_LOCAL_CONNECTIONS));
     while let Ok(permit) = slots.clone().acquire_owned().await {
-        let Ok((stream, _)) = listener.accept().await else {
-            break;
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(err) => {
+                warn!(%err, "Error accepting local IPC connection");
+                drop(permit);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            },
         };
         ACTIVE_CONNECTIONS.fetch_add(1, Ordering::Relaxed);
         let admission = ConnectionAdmission { _permit: permit };

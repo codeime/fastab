@@ -2110,6 +2110,7 @@ fn system_locale_is_zh() -> bool {
     unsafe {
         use cocoa::base::{id, nil};
         use cocoa::foundation::NSString;
+        use objc::runtime::{BOOL, NO};
         use objc::{class, msg_send, sel, sel_impl};
         let langs: id = msg_send![class!(NSLocale), preferredLanguages];
         if langs == nil {
@@ -2120,8 +2121,9 @@ fn system_locale_is_zh() -> bool {
             return false;
         }
         let prefix = NSString::alloc(nil).init_str("zh");
-        let matched: bool = msg_send![first, hasPrefix: prefix];
-        matched
+        let matched: BOOL = msg_send![first, hasPrefix: prefix];
+        let _: () = msg_send![prefix, release];
+        matched != NO
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -723,9 +723,9 @@ impl DoctorCheck for PtySocketCheck {
         };
 
         // Try sending an insert event and ensure it inserts what is expected
-        enable_raw_mode().with_context(
-            || "Your terminal doesn't support raw mode, which is required to verify that the {PTY_BINARY_NAME} socket works",
-        )?;
+        enable_raw_mode().with_context(|| {
+            format!("Your terminal doesn't support raw mode, which is required to verify that the {PTY_BINARY_NAME} socket works")
+        })?;
 
         let test_message = format!("Testing {PTY_BINARY_NAME}...\n");
         let test_message_ = test_message.clone();
@@ -1397,10 +1397,12 @@ impl DoctorCheck<SupportedTerminalCheckContext> for ItermBashIntegrationCheck {
         let integration_file = directories::home_dir().unwrap().join(".iterm2_shell_integration.bash");
         let integration = read_to_string(integration_file).context("Could not read .iterm2_shell_integration.bash")?;
 
-        match Regex::new(r"V(\d*\.\d*\.\d*)").unwrap().captures(&integration) {
+        match Regex::new(r"V(\d+\.\d+\.\d+)").unwrap().captures(&integration) {
             Some(captures) => {
                 let version = captures.get(1).unwrap().as_str();
-                if Version::new(0, 4, 0) > Version::parse(version).unwrap() {
+                if let Ok(parsed) = Version::parse(version)
+                    && Version::new(0, 4, 0) > parsed
+                {
                     return Err(doctor_error!(
                         "iTerm Bash Integration is out of date. Please update in iTerm's menu by selecting \"Install \
                          Shell Integration\". For more details see https://iterm2.com/documentation-shell-integration.html"
@@ -1678,7 +1680,9 @@ impl DoctorCheck for ToolboxInstalledCheck {
         if Terminal::is_jetbrains_terminal()
             && macos_utils::url::path_for_application("com.jetbrains.toolbox").is_some()
         {
-            doctor_warning!("apps install through jetbrains toolbox are not supported");
+            return Err(doctor_warning!(
+                "apps install through jetbrains toolbox are not supported"
+            ));
         }
 
         Ok(())
@@ -1961,47 +1965,6 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
                 &mut spinner,
             )
             .await?;
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            use checks::linux::{
-                DisplayServerCheck, GnomeExtensionCheck, IBusConnectionCheck, IBusEnvCheck, IBusRunningCheck,
-                SandboxCheck, get_linux_context,
-            };
-            // Linux desktop checks
-            if fastab_util::manifest::is_full() && !fastab_util::system_info::is_remote() {
-                run_checks_with_context(
-                    "Let's check Linux integrations",
-                    vec![
-                        &DisplayServerCheck,
-                        &IBusEnvCheck,
-                        &GnomeExtensionCheck,
-                        &IBusRunningCheck,
-                        &IBusConnectionCheck,
-                        // &DesktopCompatibilityCheck, // we need a better way of getting the data
-                        &SandboxCheck,
-                    ],
-                    get_linux_context,
-                    config,
-                    &mut spinner,
-                )
-                .await?;
-            }
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            if fastab_util::manifest::is_full() && !fastab_util::system_info::is_remote() {
-                run_checks_with_context(
-                    format!("Let's check {}...", format!("{CLI_BINARY_NAME} diagnostic").bold()),
-                    vec![&AutocompleteActiveCheck],
-                    super::diagnostics::get_diagnostics,
-                    config,
-                    &mut spinner,
-                )
-                .await?;
-            }
         }
 
         run_checks_with_context(

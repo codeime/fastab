@@ -160,7 +160,7 @@ without_matching_lines() {
   [[ "$status" -le 1 ]]
 }
 
-SHELL_INTEGRATION_LINES='Fastab (pre|post) block|fastab/shell/(zshrc|zprofile|bashrc|bash_profile)\.(pre|post)\.(zsh|bash)|eval "\$\((~/.local/bin/)?ftab init |eval \((~/.local/bin/)?ftab init |\[ -x ~/.local/bin/ftab \] && eval |command -v ftab >/dev/null 2>&1 && eval '
+SHELL_INTEGRATION_LINES='Fastab (pre|post) block|fastab/shell/(zshrc|zprofile|bashrc|bash_profile|bash_login|profile)\.(pre|post)\.(zsh|bash)|eval "\$\((~/.local/bin/)?ftab init |eval \((~/.local/bin/)?ftab init |\[ -x ~/.local/bin/ftab \] && eval |command -v ftab >/dev/null 2>&1 && eval '
 
 strip_shell_integration_fallback() {
   local rc_file="$1"
@@ -182,6 +182,8 @@ strip_shell_integration_fallback "${HOME}/.zshrc"
 strip_shell_integration_fallback "${HOME}/.zprofile"
 strip_shell_integration_fallback "${HOME}/.bashrc"
 strip_shell_integration_fallback "${HOME}/.bash_profile"
+strip_shell_integration_fallback "${HOME}/.bash_login"
+strip_shell_integration_fallback "${HOME}/.profile"
 strip_shell_integration_fallback "${HOME}/.config/fish/config.fish"
 
 # Fish dedicated conf files are still named 00_fig_pre.fish / 99_fig_post.fish.

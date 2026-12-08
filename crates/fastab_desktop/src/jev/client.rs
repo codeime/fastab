@@ -175,7 +175,7 @@ impl JevClient {
         if response
             .headers()
             .get(CONTENT_ENCODING)
-            .is_some_and(|value| value != "identity")
+            .is_some_and(|value| !value.to_str().is_ok_and(|s| s.eq_ignore_ascii_case("identity")))
         {
             return Err(ClientError::new(ClientErrorKind::InvalidResponse));
         }

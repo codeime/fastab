@@ -97,17 +97,6 @@ pub async fn uninstall(components: InstallComponents, ctx: Arc<Context>) -> Resu
         }
     }
 
-    #[cfg(target_os = "linux")]
-    if components.contains(InstallComponents::GNOME_SHELL_EXTENSION) {
-        let shell_extensions = dbus::gnome_shell::ShellExtensions::new(Arc::downgrade(&ctx));
-        super::os::uninstall_gnome_extension(&ctx, &shell_extensions).await?;
-    }
-
-    #[cfg(target_os = "linux")]
-    if components.contains(InstallComponents::DESKTOP_ENTRY) {
-        super::os::uninstall_desktop_entries(&ctx).await?;
-    }
-
     let daemon_result = Ok(());
 
     #[cfg(target_os = "macos")]

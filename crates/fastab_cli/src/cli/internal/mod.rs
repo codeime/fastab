@@ -1,6 +1,5 @@
 mod generate_ssh;
 pub mod local_state;
-mod multiplexer;
 pub mod should_figterm_launch;
 
 use std::collections::HashSet;
@@ -27,10 +26,9 @@ use fastab_proto::figterm::{FigtermRequestMessage, NotifySshSessionStartedReques
 use fastab_proto::hooks::{new_callback_hook, new_event_hook};
 use fastab_proto::local::EnvironmentVariable;
 use fastab_proto::util::get_shell;
-use fastab_util::directories::{figterm_socket_path, logs_dir, update_lock_path};
+use fastab_util::directories::{figterm_socket_path, update_lock_path};
 use fastab_util::env_var::QTERM_SESSION_ID;
 use fastab_util::{CLI_BINARY_NAME, directories};
-use multiplexer::MultiplexerArgs;
 use rand::distr::{Alphanumeric, SampleString};
 use sysinfo::System;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -223,8 +221,6 @@ pub enum InternalSubcommand {
     /// This lets us bypass a bug in Include and vdollar_expand that causes environment variables to
     /// be expanded, even in files that are only referenced in match blocks that resolve to false
     GenerateSsh(generate_ssh::GenerateSshArgs),
-    #[command(alias = "mux")]
-    Multiplexer(MultiplexerArgs),
 }
 
 const BUFFER_SIZE: usize = 1024;
@@ -766,15 +762,6 @@ impl InternalSubcommand {
                 Ok(ExitCode::SUCCESS)
             },
             InternalSubcommand::GenerateSsh(args) => args.execute().await,
-            InternalSubcommand::Multiplexer(args) => match multiplexer::execute(args).await {
-                Ok(()) => Ok(ExitCode::SUCCESS),
-                Err(err) => {
-                    error!("{err}");
-                    let path = logs_dir()?.join("mux-crash.log");
-                    tokio::fs::write(path, format!("{err:?}")).await?;
-                    Err(err)
-                },
-            },
         }
     }
 }

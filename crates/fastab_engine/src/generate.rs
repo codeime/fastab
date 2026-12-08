@@ -705,7 +705,7 @@ fn should_trigger(
         },
         "string" => {
             let needle = trigger_string(trigger);
-            last_index(search_term, &needle) != last_index(previous, &needle)
+            last_index(search_term, needle) != last_index(previous, needle)
         },
         "threshold" => {
             let length = usize::try_from(trigger.length.unwrap_or(0)).unwrap_or(0);
@@ -716,32 +716,30 @@ fn should_trigger(
     }
 }
 
-fn trigger_string(trigger: &GeneratorTrigger) -> String {
+fn trigger_string(trigger: &GeneratorTrigger) -> &str {
     match trigger.string.as_ref() {
-        Some(serde_json::Value::String(text)) => text.clone(),
-        Some(serde_json::Value::Array(items)) => items
-            .first()
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        _ => String::new(),
+        Some(serde_json::Value::String(text)) => text.as_str(),
+        Some(serde_json::Value::Array(items)) => items.first().and_then(serde_json::Value::as_str).unwrap_or_default(),
+        _ => "",
     }
 }
 
 fn trigger_match_index(trigger: &GeneratorTrigger, search_term: &str) -> i32 {
-    let strings: Vec<String> = match trigger.string.as_ref() {
-        Some(serde_json::Value::String(text)) => vec![text.clone()],
+    match trigger.string.as_ref() {
+        Some(serde_json::Value::String(text)) => {
+            if text == search_term {
+                0
+            } else {
+                -1
+            }
+        },
         Some(serde_json::Value::Array(items)) => items
             .iter()
             .filter_map(serde_json::Value::as_str)
-            .map(ToOwned::to_owned)
-            .collect(),
-        _ => Vec::new(),
-    };
-    strings
-        .iter()
-        .position(|candidate| candidate == search_term)
-        .map_or(-1, |index| i32::try_from(index).unwrap_or(-1))
+            .position(|candidate| candidate == search_term)
+            .map_or(-1, |index| i32::try_from(index).unwrap_or(-1)),
+        _ => -1,
+    }
 }
 
 fn last_index(haystack: &str, needle: &str) -> i32 {
@@ -961,14 +959,24 @@ fn history_template_suggestions(values: &[String], query: &str, fuzzy: bool) -> 
 }
 
 fn dedup_suggestions(suggestions: &mut Vec<Suggestion>) {
-    let mut seen = HashSet::new();
-    suggestions.retain(|suggestion| {
-        seen.insert((
-            suggestion.name.clone(),
-            suggestion.kind.clone(),
-            suggestion.insert_value.clone(),
-        ))
-    });
+    if suggestions.len() <= 1 {
+        return;
+    }
+    let keep = {
+        let mut seen = HashSet::with_capacity(suggestions.len());
+        suggestions
+            .iter()
+            .map(|suggestion| {
+                seen.insert((
+                    suggestion.name.as_str(),
+                    suggestion.kind.as_str(),
+                    suggestion.insert_value.as_deref(),
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut keep = keep.into_iter();
+    suggestions.retain(|_| keep.next().unwrap_or(false));
 }
 
 /// Final output keeps the first (name, kind, insert_value) row. Equal keys

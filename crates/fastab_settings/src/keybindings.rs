@@ -59,10 +59,11 @@ impl KeyBindings {
         json_map: &serde_json::Map<String, serde_json::Value>,
         product_namespace: impl Display,
     ) -> Self {
+        let prefix = format!("{product_namespace}.keybindings.");
         let key_bindings = json_map
             .into_iter()
             .filter_map(|(key, value)| {
-                if let Some(key) = key.strip_prefix(&format!("{product_namespace}.keybindings.",)) {
+                if let Some(key) = key.strip_prefix(&prefix) {
                     Some(KeyBinding {
                         identifier: value.as_str()?.into(),
                         binding: key.into(),

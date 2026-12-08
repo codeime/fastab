@@ -17,12 +17,36 @@ const IGNORE_ACTION: &str = "ignore";
 /// `fastab_term` is a long-lived process and normally loads the settings file once
 /// at startup.  `onlyShowOnTab` is editable from the dashboard while a shell is
 /// still running, though, so caching it in a `LazyLock` makes the old setting
-/// stick until the terminal is restarted.  Refresh the settings snapshot
-/// before reading it; this branch only runs for a Tab while the overlay is
-/// hidden and advertises a current input, so it is not on ordinary typing.
+/// stick until the terminal is restarted.  Stat the settings file first and only
+/// re-parse when its `(mtime, len)` changed so repeated Tab presses do not block
+/// the event loop on JSON parsing.
 fn only_show_on_tab_enabled() -> bool {
+    use std::sync::Mutex;
+    use std::time::SystemTime;
+
+    static CACHE: Mutex<Option<(Option<SystemTime>, u64, bool)>> = Mutex::new(None);
+
+    let stamp = fastab_util::directories::settings_path()
+        .ok()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map(|meta| (meta.modified().ok(), meta.len()));
+
+    if let Some((mtime, len)) = stamp {
+        let guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_mtime, cached_len, cached_val)) = *guard
+            && cached_mtime == mtime
+            && cached_len == len
+        {
+            return cached_val;
+        }
+    }
+
     let _ = fastab_settings::settings::init_global();
-    fastab_settings::settings::get_bool_or("autocomplete.onlyShowOnTab", false)
+    let value = fastab_settings::settings::get_bool_or("autocomplete.onlyShowOnTab", false);
+    if let Some((mtime, len)) = stamp {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((mtime, len, value));
+    }
+    value
 }
 
 /// Return the private action used for the one-item Tab shortcut.
@@ -238,8 +262,13 @@ impl KeyInterceptor {
     pub fn intercept_key(&self, key_event: &KeyEvent) -> Option<String> {
         trace!(?key_event, "Intercepting key");
 
-        match (self.intercept_global, self.intercept) {
-            (true, false) => {
+        match (self.intercept_global, self.intercept, self.window_visible) {
+            (_, true, true) => match self.mappings.get(key_event) {
+                Some(action) if action.value() == IGNORE_ACTION => None,
+                Some(action) => Some(action.value().clone()),
+                None => None,
+            },
+            (true, _, _) => {
                 if let Some(action) = tab_only_action(key_event, only_show_on_tab_enabled) {
                     return Some(action.into());
                 }
@@ -248,17 +277,6 @@ impl KeyInterceptor {
                     Some(action) if action.value() == IGNORE_ACTION => None,
                     Some(action) if GLOBAL_ACTIONS.contains(&action.value().as_str()) => Some(action.value().clone()),
                     _ => None,
-                }
-            },
-            (_, true) => {
-                if self.window_visible {
-                    match self.mappings.get(key_event) {
-                        Some(action) if action.value() == IGNORE_ACTION => None,
-                        Some(action) => Some(action.value().clone()),
-                        None => None,
-                    }
-                } else {
-                    None
                 }
             },
             _ => None,
@@ -394,5 +412,23 @@ mod tests {
         setting.set(true);
         assert_eq!(tab_only_action(&tab, read_setting), Some("showAutocompleteFromTab"));
         assert_eq!(reads.get(), 3);
+    }
+
+    #[test]
+    fn global_actions_remain_intercepted_before_window_visible_arrives() {
+        let mut interceptor = KeyInterceptor::new();
+        let ctrl_space = KeyEvent {
+            key: KeyCode::Char(' '),
+            modifiers: Modifiers::CTRL,
+        };
+        interceptor
+            .mappings
+            .insert(ctrl_space.clone(), "showAutocomplete".to_string());
+        interceptor.set_intercepts_from(true, true, RequestOrigin::Local);
+        interceptor.set_window_visible(false);
+        assert_eq!(
+            interceptor.intercept_key(&ctrl_space),
+            Some("showAutocomplete".to_string())
+        );
     }
 }

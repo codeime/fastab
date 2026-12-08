@@ -64,6 +64,13 @@ pub fn parse_color(input: &str) -> Option<u32> {
 }
 
 fn parse_hex(hex: &str) -> Option<u32> {
+    // Theme files are user-editable. Check the digits before slicing: an
+    // 8-byte value with a multi-byte character ("#abcde€") made `hex[..6]`
+    // panic, which aborts the desktop app, and `from_str_radix` would also
+    // accept a leading `+`.
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
     match hex.len() {
         3 => {
             let n = u32::from_str_radix(hex, 16).ok()?;
@@ -122,6 +129,14 @@ mod tests {
         assert_eq!(parse_color("#fff"), Some(0xffffff));
         assert_eq!(parse_color("rgb(48,48,48)"), Some(0x303030));
         assert_eq!(parse_color("rgb(30, 90, 199)"), Some(0x1e5ac7));
+        assert_eq!(parse_color("#0d1117ff"), Some(0x0d1117));
+    }
+
+    #[test]
+    fn malformed_hex_is_rejected_without_panicking() {
+        assert_eq!(parse_color("#abcde€"), None);
+        assert_eq!(parse_color("#+12345"), None);
+        assert_eq!(parse_color("#ab€"), None);
     }
 
     #[test]

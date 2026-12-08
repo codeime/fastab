@@ -436,7 +436,7 @@ impl InputMethod {
     }
 
     pub fn list_input_sources_for_bundle_id(bundle_id: &str) -> Option<Vec<TISInputSource>> {
-        let key: CFString = unsafe { CFString::wrap_under_create_rule(kTISPropertyBundleID) };
+        let key: CFString = unsafe { CFString::wrap_under_get_rule(kTISPropertyBundleID) };
         let value = CFString::from(bundle_id);
         let properties = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), value.as_CFType())]);
 
@@ -669,7 +669,13 @@ impl InputMethod {
             };
 
             if needs_symlink {
-                fs::remove_file(&destination).await.ok();
+                if let Ok(meta) = fs::symlink_metadata(&destination).await {
+                    if meta.file_type().is_dir() {
+                        fs::remove_dir_all(&destination).await.ok();
+                    } else {
+                        fs::remove_file(&destination).await.ok();
+                    }
+                }
 
                 if let Some(parent) = destination.parent() {
                     fs::create_dir_all(parent)
@@ -819,8 +825,9 @@ impl Integration for InputMethod {
         Self::stop(&self.running_pids());
 
         // Already gone counts as removed, so running uninstall again succeeds.
-        match fs::remove_file(&destination).await {
-            Ok(()) => {},
+        match fs::symlink_metadata(&destination).await {
+            Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(&destination).await?,
+            Ok(_) => fs::remove_file(&destination).await?,
             Err(error) if error.kind() == ErrorKind::NotFound => {},
             Err(error) => return Err(error.into()),
         }

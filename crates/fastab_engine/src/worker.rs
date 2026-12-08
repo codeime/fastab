@@ -567,6 +567,7 @@ impl EngineClient {
                 // never handed out, so a poisoned attempt cannot corrupt it.
                 let mut registry_template: Option<Registry> = None;
                 let mut jobs_without_attempt = 0;
+                let mut attempt_runner = AttemptRunner::new();
                 loop {
                     rx.set_resource_session(active_session);
                     let first = match wait_for_engine_job(&rx, engine.as_ref(), idle_grace, history_idle_grace) {
@@ -627,7 +628,7 @@ impl EngineClient {
                             let mut template = registry_template.clone();
                             let specs_dir = supervisor_specs_dir.clone();
                             let timeout = fixed_attempt_timeout.unwrap_or_else(engine_attempt_timeout);
-                            match run_supervised(timeout, Arc::clone(&operations), move || {
+                            match attempt_runner.run(timeout, Arc::clone(&operations), move || {
                                 let cleared = clear_caches(&specs_dir, &mut current_engine, &mut template);
                                 (current_engine, template, cleared)
                             }) {
@@ -720,9 +721,7 @@ impl EngineClient {
                     // call too. They belong inside the same watchdog boundary
                     // as generators, never on the supervisor itself.
                     let panic_context = attempt_context.clone();
-                    let outcome = run_supervised(attempt_timeout, Arc::clone(&operations), move || {
-                        // Each attempt has a thread of its own, so this needs
-                        // no clearing.
+                    let outcome = attempt_runner.run(attempt_timeout, Arc::clone(&operations), move || {
                         ATTEMPT_CONTEXT.with(|context| *context.borrow_mut() = Some(panic_context));
                         let _scope = crate::cancellation::enter(attempt_token);
                         let initialized = current_engine.is_none();
@@ -1060,46 +1059,101 @@ where
     })
 }
 
+type BoxedAttempt = Box<dyn FnOnce() + Send + 'static>;
+
+/// Reuses one 16 MiB-stack OS thread across supervised attempts, avoiding a
+/// `pthread_create` + `mmap`/`munmap` round-trip on every keystroke. The thread
+/// is abandoned and respawned only when an attempt times out or panics.
+struct AttemptRunner {
+    tx: Option<mpsc::SyncSender<BoxedAttempt>>,
+}
+
+impl AttemptRunner {
+    fn new() -> Self {
+        Self { tx: None }
+    }
+
+    fn ensure_thread(&mut self) -> Result<&mpsc::SyncSender<BoxedAttempt>, AttemptFailure> {
+        if self.tx.is_none() {
+            let (tx, rx) = mpsc::sync_channel::<BoxedAttempt>(0);
+            thread::Builder::new()
+                .name("ec-engine-attempt".into())
+                .stack_size(ENGINE_THREAD_STACK)
+                .spawn(move || {
+                    while let Ok(task) = rx.recv() {
+                        task();
+                    }
+                })
+                .map_err(|_| AttemptFailure::Panicked)?;
+            self.tx = Some(tx);
+        }
+        Ok(self.tx.as_ref().expect("attempt thread initialized"))
+    }
+
+    fn run<T: Send + 'static>(
+        &mut self,
+        timeout: Duration,
+        counters: Arc<OperationCounters>,
+        operation: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, AttemptFailure> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        counters.0.lock().unwrap_or_else(|error| error.into_inner()).active += 1;
+        let state = Arc::new(OperationState {
+            counters,
+            progress: Mutex::new(OperationProgress::default()),
+        });
+        let guard = OperationGuard(Arc::clone(&state));
+        let task: BoxedAttempt = Box::new(move || {
+            let message = {
+                let _guard = guard;
+                let _clear_context = ClearAttemptContext;
+                // Catches a panic only where panics unwind (dev, test, release).
+                // The shipped `dist` profile aborts: there a panic in an attempt
+                // ends the process, and the host's panic hook is what records it
+                // (`attempt_context_for_panic`).
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)) {
+                    Ok(result) => Ok(result),
+                    Err(_) => Err(()),
+                }
+            };
+            let _ = tx.send(message);
+        });
+        let sender = self.ensure_thread()?;
+        if sender.send(task).is_err() {
+            self.tx = None;
+            return Err(AttemptFailure::Panicked);
+        }
+
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(())) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.tx = None;
+                Err(AttemptFailure::Panicked)
+            },
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                state.abandon();
+                self.tx = None;
+                Err(AttemptFailure::TimedOut)
+            },
+        }
+    }
+}
+
+struct ClearAttemptContext;
+
+impl Drop for ClearAttemptContext {
+    fn drop(&mut self) {
+        ATTEMPT_CONTEXT.with(|context| *context.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
 fn run_supervised<T: Send + 'static>(
     timeout: Duration,
     counters: Arc<OperationCounters>,
     operation: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, AttemptFailure> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    counters.0.lock().unwrap_or_else(|error| error.into_inner()).active += 1;
-    let state = Arc::new(OperationState {
-        counters,
-        progress: Mutex::new(OperationProgress::default()),
-    });
-    let guard = OperationGuard(Arc::clone(&state));
-    let spawn_result = thread::Builder::new()
-        .name("ec-engine-attempt".into())
-        .stack_size(ENGINE_THREAD_STACK)
-        .spawn(move || {
-            let _guard = guard;
-            // Catches a panic only where panics unwind (dev, test, release).
-            // The shipped `dist` profile aborts: there a panic in an attempt
-            // ends the process, and the host's panic hook is what records it
-            // (`attempt_context_for_panic`).
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
-            let message = match outcome {
-                Ok(result) => Ok(result),
-                Err(_) => Err(()),
-            };
-            let _ = tx.send(message);
-        });
-    if spawn_result.is_err() {
-        return Err(AttemptFailure::Panicked);
-    }
-
-    match rx.recv_timeout(timeout) {
-        Ok(Ok(result)) => Ok(result),
-        Ok(Err(())) | Err(mpsc::RecvTimeoutError::Disconnected) => Err(AttemptFailure::Panicked),
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            state.abandon();
-            Err(AttemptFailure::TimedOut)
-        },
-    }
+    AttemptRunner::new().run(timeout, counters, operation)
 }
 
 /// Root command plus cwd, enough to identify which spec's generator wedged

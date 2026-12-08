@@ -29,7 +29,6 @@ use fastab_ipc::local::open_ui_element;
 use fastab_log::{LogArgs, initialize_logging};
 use fastab_proto::local::UiElement;
 use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME, directories, manifest, system_info};
-use internal::InternalSubcommand;
 use serde::Serialize;
 use tracing::{Level, debug};
 
@@ -175,12 +174,9 @@ impl Cli {
                 false => None,
             },
             log_to_stdout: fastab_os_shim::Env::new().q_log_stdout() || self.verbose > 0,
-            log_file_path: match self.subcommand {
-                Some(CliRootCommands::Internal(InternalSubcommand::Multiplexer(_))) => Some("mux.log".to_owned()),
-                _ => match fastab_log::get_log_level_max() >= Level::DEBUG {
-                    true => Some("cli.log".to_owned()),
-                    false => None,
-                },
+            log_file_path: match fastab_log::get_log_level_max() >= Level::DEBUG {
+                true => Some("cli.log".to_owned()),
+                false => None,
             }
             .map(|name| directories::logs_dir().expect("home dir must be set").join(name)),
             delete_old_log_file: false,

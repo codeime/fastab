@@ -62,12 +62,12 @@ use crate::pty::win::open_pty;
 use crate::pty::{AsyncMasterPty, AsyncMasterPtyExt, CommandBuilder};
 use crate::term::{SystemTerminal, Terminal};
 
-struct DeferredInsert {
-    insert: Vec<u8>,
-    unlock: bool,
-    bracketed: bool,
-    execute: bool,
-    origin: RequestOrigin,
+pub(crate) struct DeferredInsert {
+    pub(crate) insert: Vec<u8>,
+    pub(crate) unlock: bool,
+    pub(crate) bracketed: bool,
+    pub(crate) execute: bool,
+    pub(crate) origin: RequestOrigin,
 }
 
 enum MainLoopReady {
@@ -1324,6 +1324,14 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                             }
                             let message = incoming.message;
                             trace!("Received message from socket: {message:?}");
+                            let defer_inserts = if remote_sender.has_pending_keys()
+                                || !deferred_pty_input.is_empty()
+                                || !deferred_inserts.is_empty()
+                            {
+                                Some(&mut deferred_inserts)
+                            } else {
+                                None
+                            };
                             process_remote_message(
                                 message,
                                 main_loop_tx.clone(),
@@ -1332,6 +1340,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                                 &term,
                                 &mut master,
                                 &mut key_interceptor,
+                                defer_inserts,
                             )
                             .await?;
                         },
@@ -1345,6 +1354,14 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                     match msg {
                         Ok(LocalIncoming { message, reply }) => {
                             debug!("Received message from figterm listener: {message:?}");
+                            let defer_inserts = if remote_sender.has_pending_keys()
+                                || !deferred_pty_input.is_empty()
+                                || !deferred_inserts.is_empty()
+                            {
+                                Some(&mut deferred_inserts)
+                            } else {
+                                None
+                            };
                             process_figterm_message(
                                 message,
                                 main_loop_tx.clone(),
@@ -1354,6 +1371,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                                 &mut master,
                                 &mut key_interceptor,
                                 &session_id,
+                                defer_inserts,
                             )
                             .await?;
                         },
@@ -2068,6 +2086,7 @@ mod tests {
                                 &term,
                                 &mut master,
                                 &mut interceptor,
+                                None,
                             )
                             .await
                             .unwrap();

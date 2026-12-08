@@ -208,8 +208,9 @@ pub fn runtime_dir() -> Result<PathBuf> {
 
             cfg_if::cfg_if! {
                 if #[cfg(target_os = "macos")] {
-                    let macos_tempdir = macos_tempdir()?;
-                    dir = dir.or(Some(macos_tempdir));
+                    if dir.is_none() {
+                        dir = Some(macos_tempdir()?);
+                    }
                 } else {
                     dir = dir.or_else(|| Some(std::env::temp_dir()));
                 }

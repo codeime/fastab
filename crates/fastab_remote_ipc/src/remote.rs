@@ -146,6 +146,7 @@ pub async fn handle_remote_ipc(
     let mut initialized = false;
     let handshake_deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     let session_id = Uuid::new_v4();
+    let session_id_str = session_id.to_string();
     let mut connection = RemoteConnection {
         sender: clientbound_tx.clone(),
         state: figterm_state.clone(),
@@ -252,7 +253,7 @@ pub async fn handle_remote_ipc(
                                 */
                                 let res = match request {
                                     hostbound::request::Request::EditBuffer(mut edit_buffer) => {
-                                        sanitize_fn(&mut edit_buffer.context, session_id);
+                                        sanitize_fn(&mut edit_buffer.context, &session_id_str);
                                         if let Some(shell_context) = &edit_buffer.context {
                                             hook.shell_context(shell_context, session_id).await;
                                         }
@@ -264,28 +265,28 @@ pub async fn handle_remote_ipc(
                                         .await
                                     },
                                     hostbound::request::Request::Prompt(mut prompt) => {
-                                        sanitize_fn(&mut prompt.context, session_id);
+                                        sanitize_fn(&mut prompt.context, &session_id_str);
                                         if let Some(shell_context) = &prompt.context {
                                             hook.shell_context(shell_context, session_id).await;
                                         }
                                         hook.prompt(&prompt, session_id, &figterm_state).await
                                     },
                                     hostbound::request::Request::PreExec(mut pre_exec) => {
-                                        sanitize_fn(&mut pre_exec.context, session_id);
+                                        sanitize_fn(&mut pre_exec.context, &session_id_str);
                                         if let Some(shell_context) = &pre_exec.context {
                                             hook.shell_context(shell_context, session_id).await;
                                         }
                                         hook.pre_exec(&pre_exec, session_id, &figterm_state).await
                                     },
                                     hostbound::request::Request::PostExec(mut post_exec) => {
-                                        sanitize_fn(&mut post_exec.context, session_id);
+                                        sanitize_fn(&mut post_exec.context, &session_id_str);
                                         if let Some(shell_context) = &post_exec.context {
                                             hook.shell_context(shell_context, session_id).await;
                                         }
                                         hook.post_exec(&post_exec, session_id, &figterm_state).await
                                     },
                                     hostbound::request::Request::InterceptedKey(mut intercepted_key) => {
-                                        sanitize_fn(&mut intercepted_key.context, session_id);
+                                        sanitize_fn(&mut intercepted_key.context, &session_id_str);
                                         if let Some(shell_context) = &intercepted_key.context {
                                             hook.shell_context(shell_context, session_id).await;
                                         }
@@ -422,9 +423,15 @@ async fn send_pings(outgoing: FigtermSender) {
 
 // This has to be used to sanitize as a hook can contain an invalid session_id and it must
 // be sanitized before being sent to any consumers
-fn sanitize_fn(context: &mut Option<ShellContext>, session_id: Uuid) {
+fn sanitize_fn(context: &mut Option<ShellContext>, session_id: &str) {
     if let Some(context) = context {
-        context.session_id = Some(session_id.to_string());
+        match &mut context.session_id {
+            Some(existing) => {
+                existing.clear();
+                existing.push_str(session_id);
+            },
+            None => context.session_id = Some(session_id.to_owned()),
+        }
     }
 }
 

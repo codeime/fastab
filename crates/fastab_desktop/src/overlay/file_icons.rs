@@ -97,13 +97,27 @@ impl FileIconCache {
         if self.viewport.as_ref() == Some(&(revision, range.clone())) {
             return false;
         }
+        let previous_range = self
+            .viewport
+            .as_ref()
+            .filter(|(prev_rev, _)| prev_rev.0 == revision.0)
+            .map(|(_, prev_range)| prev_range.clone());
         self.begin_batch();
         self.viewport = Some((revision, range.clone()));
         let mut uncached = 0;
         state.update(cx, |state, cx| {
             let mut changed = false;
-            for (index, item) in state.items.iter_mut().enumerate() {
-                let image = if range.contains(&index) && needs_native_icon(item) {
+            let len = state.items.len();
+            if let Some(prev) = previous_range {
+                for index in prev.start.min(len)..prev.end.min(len) {
+                    if !range.contains(&index) && state.items[index].icon_png.take().is_some() {
+                        changed = true;
+                    }
+                }
+            }
+            for index in range.start..range.end.min(len) {
+                let item = &mut state.items[index];
+                let image = if needs_native_icon(item) {
                     self.lookup(cwd, &item.name, &item.kind, &mut uncached)
                 } else {
                     None

@@ -53,16 +53,14 @@ fn tray_update(proxy: &EventLoopProxy) {
     let proxy = proxy.clone();
     tokio::runtime::Handle::current().spawn(async move {
         if !crate::update::check_for_update(true, true).await {
-            proxy
-                .send_event(
-                    ShowMessageNotification {
-                        title: format!("{PRODUCT_NAME} updates are unavailable").into(),
-                        body: "The Sparkle updater could not start — the framework may be missing from this build or failed to initialize. Check the logs for details.".into(),
-                        ..Default::default()
-                    }
-                    .into(),
-                )
-                .unwrap();
+            let _ = proxy.send_event(
+                ShowMessageNotification {
+                    title: format!("{PRODUCT_NAME} updates are unavailable").into(),
+                    body: "The Sparkle updater could not start — the framework may be missing from this build or failed to initialize. Check the logs for details.".into(),
+                    ..Default::default()
+                }
+                .into(),
+            );
         }
     });
 }
@@ -70,61 +68,51 @@ fn tray_update(proxy: &EventLoopProxy) {
 pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
     match &*menu_event.id().0 {
         "dashboard-devtools" => {
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: DASHBOARD_ID,
-                    window_event: WindowEvent::Devtools,
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEvent {
+                window_id: DASHBOARD_ID,
+                window_event: WindowEvent::Devtools,
+            });
         },
         "autocomplete-devtools" => {
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: AUTOCOMPLETE_ID,
-                    window_event: WindowEvent::Devtools,
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEvent {
+                window_id: AUTOCOMPLETE_ID,
+                window_event: WindowEvent::Devtools,
+            });
         },
         "update" => {
             tray_update(proxy);
         },
         "quit" => {
-            proxy.send_event(Event::ControlFlow(ControlFlow::Exit)).unwrap();
+            let _ = proxy.send_event(Event::ControlFlow(ControlFlow::Exit));
         },
         "dashboard" => {
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: DASHBOARD_ID.clone(),
-                    window_event: WindowEvent::Batch(vec![
-                        WindowEvent::NavigateRelative { path: "/".into() },
-                        WindowEvent::Show,
-                    ]),
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEvent {
+                window_id: DASHBOARD_ID.clone(),
+                window_event: WindowEvent::Batch(vec![
+                    WindowEvent::NavigateRelative { path: "/".into() },
+                    WindowEvent::Show,
+                ]),
+            });
         },
         "settings" => {
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: DASHBOARD_ID.clone(),
-                    window_event: WindowEvent::Batch(vec![
-                        WindowEvent::NavigateRelative {
-                            path: "/autocomplete".into(),
-                        },
-                        WindowEvent::Show,
-                    ]),
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEvent {
+                window_id: DASHBOARD_ID.clone(),
+                window_event: WindowEvent::Batch(vec![
+                    WindowEvent::NavigateRelative {
+                        path: "/autocomplete".into(),
+                    },
+                    WindowEvent::Show,
+                ]),
+            });
         },
         "not-working" => {
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: DASHBOARD_ID.clone(),
-                    window_event: WindowEvent::Batch(vec![
-                        WindowEvent::NavigateRelative { path: "/help".into() },
-                        WindowEvent::Show,
-                    ]),
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEvent {
+                window_id: DASHBOARD_ID.clone(),
+                window_event: WindowEvent::Batch(vec![
+                    WindowEvent::NavigateRelative { path: "/help".into() },
+                    WindowEvent::Show,
+                ]),
+            });
         },
         "uninstall" => {
             tokio::runtime::Handle::current().spawn(async {
@@ -136,12 +124,10 @@ pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
             });
         },
         ACCESSIBILITY_MENU_ID => {
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: DASHBOARD_ID.clone(),
-                    window_event: WindowEvent::Batch(vec![WindowEvent::Show]),
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEvent {
+                window_id: DASHBOARD_ID.clone(),
+                window_event: WindowEvent::Batch(vec![WindowEvent::Show]),
+            });
         },
         "user-manual" => {
             if let Err(err) = fastab_util::open_url(USER_MANUAL) {

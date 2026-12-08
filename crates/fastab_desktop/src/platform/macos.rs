@@ -1266,12 +1266,7 @@ impl PlatformStateImpl {
             let caret = caret.context("Failed to get cursor position")?;
             debug!("Sending caret update {:?}", caret);
 
-            UNMANAGED
-                .event_sender
-                .read()
-                .unwrap()
-                .clone()
-                .unwrap()
+            self.proxy
                 .send_event(Event::WindowEvent {
                     window_id: AUTOCOMPLETE_ID,
                     window_event: WindowEvent::UpdateWindowGeometry {

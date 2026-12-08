@@ -33,25 +33,6 @@ use crate::util::desktop::LaunchArgs;
 use crate::util::{get_app_info, glob, glob_dir, quit_fig};
 
 #[derive(Debug, ValueEnum, Clone, PartialEq, Eq)]
-pub enum Build {
-    Production,
-    #[value(alias = "staging")]
-    Beta,
-    #[value(hide = true, alias = "dev")]
-    Develop,
-}
-
-impl std::fmt::Display for Build {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Build::Production => f.write_str("production"),
-            Build::Beta => f.write_str("beta"),
-            Build::Develop => f.write_str("develop"),
-        }
-    }
-}
-
-#[derive(Debug, ValueEnum, Clone, PartialEq, Eq)]
 pub enum App {
     Dashboard,
     Autocomplete,
@@ -122,13 +103,6 @@ pub enum InputMethodDebugAction {
 pub enum DebugSubcommand {
     /// Debug the app
     App,
-    /// Switch to another branch of a Fig.js app
-    Build {
-        #[arg(value_enum)]
-        app: App,
-        #[arg(value_enum)]
-        build: Option<Build>,
-    },
     /// Toggle/set autocomplete window debug mode
     AutocompleteWindow {
         #[arg(value_enum)]
@@ -218,32 +192,6 @@ impl DebugSubcommand {
                 )
                 .spawn()?
                 .wait()?;
-            },
-            DebugSubcommand::Build { build, app } => match build {
-                Some(build) => {
-                    fastab_settings::settings::set_value(
-                        format!("developer.{app}.build"),
-                        match build {
-                            Build::Production => serde_json::Value::Null,
-                            Build::Beta => "beta".into(),
-                            Build::Develop => "develop".into(),
-                        },
-                    )?;
-                    println!(
-                        "{PRODUCT_NAME} will now use the {} build of {}",
-                        build.magenta(),
-                        app.magenta()
-                    );
-                },
-                None => {
-                    let current_build = fastab_settings::settings::get_string_opt(format!("developer.{app}.build"));
-                    let current_build = match current_build.as_deref() {
-                        Some("staging" | "beta") => Build::Beta,
-                        Some("develop" | "dev") => Build::Develop,
-                        _ => Build::Production,
-                    };
-                    println!("{current_build}");
-                },
             },
             DebugSubcommand::AutocompleteWindow { mode } => {
                 let result = match mode {

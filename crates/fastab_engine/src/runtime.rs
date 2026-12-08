@@ -299,22 +299,23 @@ pub fn query_term_with_hook(search_term: &str, separator: Option<&str>, js_hook:
 /// Compute the matching term for one static suggestion. Explicit string
 /// getQueryTerm has priority; shortcut rows use the legacy `?` prefix rule
 /// only when no explicit query-term override is present.
-pub(crate) fn suggestion_query_term_with_hook(
+pub(crate) fn suggestion_query_term_with_hook<'a>(
     kind: &str,
     explicit_separator: Option<&str>,
     js_hook: Option<&str>,
-    query: &str,
-    search_term: &str,
-) -> (String, Option<String>) {
+    query: &'a str,
+    search_term: &'a str,
+) -> (std::borrow::Cow<'a, str>, Option<String>) {
     if explicit_separator.is_some() || js_hook.is_some() {
         let term = query_term_with_hook(search_term, explicit_separator, js_hook);
-        return (term.clone(), Some(term));
+        return (std::borrow::Cow::Owned(term.clone()), Some(term));
     }
-    if kind == "shortcut" && search_term.starts_with('?') {
-        let term = search_term[1..].to_string();
-        return (term.clone(), Some(term));
+    if kind == "shortcut"
+        && let Some(rest) = search_term.strip_prefix('?')
+    {
+        return (std::borrow::Cow::Borrowed(rest), Some(rest.to_string()));
     }
-    (query.to_string(), None)
+    (std::borrow::Cow::Borrowed(query), None)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -960,7 +961,7 @@ impl Engine {
         crate::public_ai::validate_provenance(&mut result);
         let alphabetical =
             fastab_settings::settings::get_string_or("autocomplete.sortMethod", "default".into()) == "alphabetical";
-        let root_command = ranking_root_command(&request.buffer, request.cursor);
+        let root_command = tokens.first().map(String::as_str).unwrap_or("");
         {
             let acceptance = self.acceptance.lock().unwrap_or_else(|err| err.into_inner());
             if history_disabled {
@@ -972,7 +973,7 @@ impl Engine {
                     &tokens,
                     &Frecency::default(),
                     &acceptance,
-                    &root_command,
+                    root_command,
                     alphabetical,
                 );
             } else {
@@ -981,7 +982,7 @@ impl Engine {
                     &tokens,
                     &self.frecency,
                     &acceptance,
-                    &root_command,
+                    root_command,
                     alphabetical,
                 );
             }

@@ -169,11 +169,16 @@ fn zsh_row(event: &[u8]) -> Option<String> {
         None if event.starts_with(b"\\:") => &event[1..],
         None => event,
     };
-    let row = fc_listing(&String::from_utf8_lossy(&unmetafy(text)));
-    (!row.trim().is_empty()).then_some(row)
+    let plain = unmetafy(text);
+    let decoded = String::from_utf8_lossy(&plain);
+    let row = fc_listing(&decoded);
+    (!row.trim().is_empty()).then(|| row.into_owned())
 }
 
-fn unmetafy(text: &[u8]) -> Vec<u8> {
+fn unmetafy(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if !text.contains(&ZSH_META) {
+        return std::borrow::Cow::Borrowed(text);
+    }
     let mut plain = Vec::with_capacity(text.len());
     let mut bytes = text.iter();
     while let Some(&byte) = bytes.next() {
@@ -185,13 +190,16 @@ fn unmetafy(text: &[u8]) -> Vec<u8> {
             plain.push(byte);
         }
     }
-    plain
+    std::borrow::Cow::Owned(plain)
 }
 
 /// `fc -l` prints each event through `nicezputs`: an embedded newline or
 /// tab as `\n` / `\t` and any other control character in caret notation,
 /// so a multi-line command stayed one row.
-fn fc_listing(command: &str) -> String {
+fn fc_listing(command: &str) -> std::borrow::Cow<'_, str> {
+    if !command.bytes().any(|b| b < b' ' || b == 0x7f) {
+        return std::borrow::Cow::Borrowed(command);
+    }
     let mut row = String::with_capacity(command.len());
     for character in command.chars() {
         match character {
@@ -205,7 +213,7 @@ fn fc_listing(command: &str) -> String {
             other => row.push(other),
         }
     }
-    row
+    std::borrow::Cow::Owned(row)
 }
 
 /// One command per line; with `HISTTIMEFORMAT` set, bash writes a `#<epoch>`

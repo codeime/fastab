@@ -298,35 +298,8 @@ async fn uninstall(integration: Integration, silent: bool) -> Result<()> {
                 }
             }
         },
-        Integration::AutostartEntry => {
-            cfg_if::cfg_if! {
-                if #[cfg(target_os = "linux")] {
-                    use fastab_integrations::desktop_entry::AutostartIntegration;
-                    use fastab_os_shim::Context;
-                    AutostartIntegration::uninstall(&Context::new()).await?;
-                    uninstalled = true;
-                    Ok(())
-                } else {
-                    Err(eyre::eyre!("The autostart integration is only supported on Linux"))
-                }
-            }
-        },
-        Integration::GnomeShellExtension => {
-            cfg_if::cfg_if! {
-                if #[cfg(target_os = "linux")] {
-                    use std::sync::Arc;
-                    use dbus::gnome_shell::ShellExtensions;
-                    use fastab_integrations::gnome_extension::GnomeExtensionIntegration;
-                    use fastab_os_shim::Context;
-                    let ctx = Context::new();
-                    let shell_extensions = ShellExtensions::new(Arc::downgrade(&ctx));
-                    uninstalled = GnomeExtensionIntegration::new(&ctx, &shell_extensions, None::<&str>, None).uninstall_manually().await?;
-                    Ok(())
-                } else {
-                    Err(eyre::eyre!("The GNOME Shell extension is only supported on Linux"))
-                }
-            }
-        },
+        Integration::AutostartEntry => Err(eyre::eyre!("The autostart integration is only supported on Linux")),
+        Integration::GnomeShellExtension => Err(eyre::eyre!("The GNOME Shell extension is only supported on Linux")),
     };
 
     if uninstalled && result.is_ok() && !silent {
@@ -358,11 +331,15 @@ async fn status(integration: Integration, format: OutputFormat) -> Result<ExitCo
             );
             Ok(ExitCode::SUCCESS)
         },
-        Integration::Dotfiles { .. } => {
+        Integration::Dotfiles { shell } => {
             let mut all_integrations = vec![];
             let mut errors = vec![];
+            let shells = match shell {
+                Some(shell) => vec![shell],
+                None => vec![Shell::Bash, Shell::Zsh, Shell::Fish],
+            };
 
-            for shell in &[Shell::Bash, Shell::Zsh, Shell::Fish] {
+            for shell in &shells {
                 match shell.get_shell_integrations(&Env::new()) {
                     Ok(integrations) => {
                         for integration in integrations {

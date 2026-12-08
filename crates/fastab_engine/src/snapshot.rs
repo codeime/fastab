@@ -519,13 +519,12 @@ impl DirectorySnapshot {
             return true;
         }
 
-        let Some(expected) = self.inner.generation.marker_digest.as_ref() else {
+        if self.inner.generation.marker_digest.is_none() {
             return false;
-        };
-        match self.read_file(Path::new(".spec-pair.json")) {
-            Ok(bytes) => sha256_hex(&bytes) != *expected,
-            Err(_) => true,
         }
+        // `marker_digest` is cloned from `file_digests[".spec-pair.json"]`, so
+        // `read_file` already verifies the SHA-256 digest without hashing twice.
+        self.read_file(Path::new(".spec-pair.json")).is_err()
     }
 }
 

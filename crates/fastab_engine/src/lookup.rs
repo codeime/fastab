@@ -25,10 +25,26 @@ pub fn parse_alias_map(raw: &str, shell_path: Option<&str>) -> std::collections:
         if key.is_empty() {
             continue;
         }
-        let value = value.trim().trim_matches('\'').to_string();
+        let trimmed = value.trim();
+        let value = trimmed
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .or_else(|| trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            .unwrap_or(trimmed)
+            .to_string();
         aliases.insert(key.to_string(), value);
     }
     aliases
+}
+
+struct CachedAliasMap {
+    raw: String,
+    shell_path: Option<String>,
+    aliases: std::collections::HashMap<String, String>,
+}
+
+thread_local! {
+    static ALIAS_MAP_CACHE: std::cell::RefCell<Option<CachedAliasMap>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Fig only substitutes when the command has more than one token. A trailing
@@ -39,11 +55,26 @@ pub fn expand_alias_tokens(
     raw_aliases: &str,
     shell_path: Option<&str>,
 ) {
-    if tokens.is_empty() || (tokens.len() == 1 && !ends_with_space) {
+    if tokens.is_empty() || (tokens.len() == 1 && !ends_with_space) || raw_aliases.is_empty() {
         return;
     }
-    let aliases = parse_alias_map(raw_aliases, shell_path);
-    expand_alias_tokens_with(tokens, ends_with_space, &aliases);
+    ALIAS_MAP_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let needs_rebuild = match cache.as_ref() {
+            Some(entry) => entry.raw != raw_aliases || entry.shell_path.as_deref() != shell_path,
+            None => true,
+        };
+        if needs_rebuild {
+            *cache = Some(CachedAliasMap {
+                raw: raw_aliases.to_string(),
+                shell_path: shell_path.map(str::to_string),
+                aliases: parse_alias_map(raw_aliases, shell_path),
+            });
+        }
+        if let Some(entry) = cache.as_ref() {
+            expand_alias_tokens_with(tokens, ends_with_space, &entry.aliases);
+        }
+    });
 }
 
 /// [`expand_alias_tokens`] over an already parsed map, for callers that
@@ -2638,12 +2669,12 @@ fn cmp_named_names(left: &[String], right: &[String]) -> std::cmp::Ordering {
     crate::query::cmp_ignore_ascii_case(left, right).then_with(|| left.cmp(right))
 }
 
-/// Sort indexes, then hand out references in that order. Equal names keep
-/// their original relative order because `sort_by` is stable.
+/// Return references sorted by primary name. Equal names keep their original
+/// relative order because `sort_by` is stable.
 fn sorted_named_refs<T>(items: &[T], names: impl Fn(&T) -> &[String]) -> Vec<&T> {
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by(|&left, &right| cmp_named_names(names(&items[left]), names(&items[right])));
-    order.into_iter().map(|index| &items[index]).collect()
+    let mut refs: Vec<&T> = items.iter().collect();
+    refs.sort_by(|left, right| cmp_named_names(names(left), names(right)));
+    refs
 }
 
 fn option_repetition_limit(option: &OptionSpec) -> Option<f64> {
@@ -4004,6 +4035,21 @@ mod tests {
             "{:?}",
             result.suggestions
         );
+    }
+
+    #[test]
+    fn double_quoted_aliases_expand_and_cache_invalidates_on_change() {
+        let map = parse_alias_map("alias gs=\"git status\"\nalias gp='git pull'\n", Some("/bin/zsh"));
+        assert_eq!(map.get("gs").map(String::as_str), Some("git status"));
+        assert_eq!(map.get("gp").map(String::as_str), Some("git pull"));
+
+        let mut tokens = vec!["gs".into()];
+        expand_alias_tokens(&mut tokens, true, "alias gs=\"git status\"\n", Some("/bin/zsh"));
+        assert_eq!(tokens, vec!["git", "status"]);
+
+        let mut updated = vec!["gs".into()];
+        expand_alias_tokens(&mut updated, true, "alias gs=\"git switch\"\n", Some("/bin/zsh"));
+        assert_eq!(updated, vec!["git", "switch"]);
     }
 
     #[test]

@@ -213,7 +213,7 @@ impl FigtermSender {
                 insert_during_command,
             } => Request::InsertText(InsertTextRequest {
                 insertion,
-                deletion: deletion.map(|value| value as u64),
+                deletion: deletion.map(|value| u64::try_from(value).unwrap_or(0)),
                 offset,
                 immediate,
                 insertion_buffer,

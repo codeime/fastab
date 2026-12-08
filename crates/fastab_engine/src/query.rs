@@ -53,6 +53,39 @@ pub fn match_score(name: &str, query: &str, fuzzy: bool) -> Option<MatchScore> {
         });
     }
 
+    if name.is_ascii() && query.is_ascii() {
+        if name.eq_ignore_ascii_case(query) {
+            return Some(MatchScore {
+                kind: MatchKind::ExactInsensitive,
+                score: -1,
+            });
+        }
+        if name.starts_with(query) {
+            return Some(MatchScore {
+                kind: MatchKind::PrefixCase,
+                score: -2,
+            });
+        }
+        if name
+            .as_bytes()
+            .get(..query.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(query.as_bytes()))
+        {
+            return Some(MatchScore {
+                kind: MatchKind::PrefixInsensitive,
+                score: -3,
+            });
+        }
+        return if fuzzy {
+            fuzzy_match(name, query).map(|fuzzy| MatchScore {
+                kind: MatchKind::Fuzzy,
+                score: fuzzy.score,
+            })
+        } else {
+            None
+        };
+    }
+
     let name_lower = name.to_lowercase();
     let query_lower = query.to_lowercase();
     if name_lower == query_lower {
@@ -92,7 +125,8 @@ pub fn matches_query(name: &str, query: &str, fuzzy: bool) -> bool {
         return true;
     }
     // History runs this over every line for a keystroke, and `match_score`
-    // lowercases a copy of both strings each time. ASCII needs neither copy.
+    // lowercases a copy of both strings each time. ASCII needs neither copy,
+    // and fuzzy membership only needs a linear subsequence scan without scoring.
     if name.is_ascii() && query.is_ascii() {
         let prefix = name
             .as_bytes()
@@ -101,11 +135,30 @@ pub fn matches_query(name: &str, query: &str, fuzzy: bool) -> bool {
         if prefix || !fuzzy {
             return prefix;
         }
+        let mut q_iter = query.bytes().map(|b| b.to_ascii_lowercase());
+        if let Some(mut needle) = q_iter.next() {
+            for b in name.bytes() {
+                if b.to_ascii_lowercase() == needle {
+                    match q_iter.next() {
+                        Some(next) => needle = next,
+                        None => return true,
+                    }
+                }
+            }
+            return false;
+        }
+        return true;
     }
     match_score(name, query, fuzzy).is_some()
 }
 
 pub fn starts_with_ignore_case(name: &str, query: &str) -> bool {
+    if name.is_ascii() && query.is_ascii() {
+        return name
+            .as_bytes()
+            .get(..query.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(query.as_bytes()));
+    }
     name.to_lowercase().starts_with(&query.to_lowercase())
 }
 
@@ -140,6 +193,9 @@ struct FuzzyMatch {
 /// necessary. Strict matches are scored by the gaps between characters;
 /// fallback subsequences are deliberately penalized by 1000.
 fn fuzzy_match(name: &str, query: &str) -> Option<FuzzyMatch> {
+    if name.is_ascii() && query.is_ascii() && name.len() < query.len() {
+        return None;
+    }
     // JavaScript indexes strings by UTF-16 code unit, not Unicode scalar
     // value.  It also sizes the prepared lowercase array from the original
     // string.  Keeping both details avoids index drift for emoji and for case
@@ -186,6 +242,9 @@ fn fuzzy_match(name: &str, query: &str) -> Option<FuzzyMatch> {
 }
 
 fn prepare_lower_codes(value: &str) -> Vec<u32> {
+    if value.is_ascii() {
+        return value.bytes().map(|b| u32::from(b.to_ascii_lowercase())).collect();
+    }
     let original_len = value.encode_utf16().count();
     let lowered: Vec<u16> = value.to_lowercase().encode_utf16().collect();
     (0..original_len)

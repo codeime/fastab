@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use std::path::PathBuf;
 use std::time::SystemTime;
 
 use fastab_util::directories;
@@ -140,11 +139,7 @@ impl History {
                 legacy_history_file_opts.mode(0o600);
             }
 
-            let legacy_history_file = legacy_history_file_opts.open(
-                [directories::fig_data_dir().unwrap(), "history".into()]
-                    .into_iter()
-                    .collect::<PathBuf>(),
-            )?;
+            let legacy_history_file = legacy_history_file_opts.open(directories::fig_data_dir()?.join("history"))?;
 
             let mut legacy_history_buff = BufWriter::new(legacy_history_file);
 

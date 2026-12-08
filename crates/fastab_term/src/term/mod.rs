@@ -11,15 +11,11 @@ use crate::input::InputEvent;
 
 #[cfg(unix)]
 pub mod unix;
-#[cfg(windows)]
-pub mod windows;
 
 pub mod istty;
 
 #[cfg(unix)]
 pub use self::unix::UnixTerminal;
-#[cfg(windows)]
-pub use self::windows::WindowsTerminal;
 
 /// Represents the size of the terminal screen.
 /// The number of rows and columns of character cells are expressed.

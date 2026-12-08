@@ -397,9 +397,13 @@ fn evaluate_inner(
             let key = into_utf16(ev(key, locals)?, "assign-prop.key")?.to_string_lossy();
             let value = ev(value, locals)?;
             if let TypedExpr::Var { name } = object.as_ref() {
-                let mut current = locals.get(name).cloned().unwrap_or(TypedValue::Null);
-                set_prop(&mut current, &key, value.clone());
-                locals.insert(name.clone(), current);
+                if let Some(current) = locals.get_mut(name) {
+                    set_prop(current, &key, value.clone());
+                } else {
+                    let mut current = TypedValue::Null;
+                    set_prop(&mut current, &key, value.clone());
+                    locals.insert(name.clone(), current);
+                }
             }
             Ok(value)
         },
@@ -765,11 +769,11 @@ fn evaluate_inner(
         },
         TypedExpr::StringSetAdd { name, item } => {
             let item = into_utf16(ev(item, locals)?, "string-set-add")?;
-            let mut set = match locals.get(name) {
-                Some(TypedValue::StringSet(set)) => set.clone(),
+            let mut set = match locals.remove(name) {
+                Some(TypedValue::StringSet(set)) => set,
                 Some(other) => {
                     let mut set = Vec::new();
-                    for item in as_array(other) {
+                    for item in as_array(&other) {
                         if let Ok(text) = as_utf16(&item, "string-set") {
                             string_set_insert(&mut set, text);
                         }
@@ -928,7 +932,7 @@ fn evaluate_exec(
     };
     let timeout_ms = match timeout {
         TypedValue::Null => None,
-        other => Some(as_i64(other, "exec.timeout")? as u64),
+        other => u64::try_from(as_i64(other, "exec.timeout")?).ok(),
     };
     let mut request = TypedExecRequest {
         command,

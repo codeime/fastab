@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +26,7 @@ use crate::interceptor::KeyInterceptor;
 use crate::ipc::{GenerationSender, LocalReply, RequestOrigin, incoming};
 use crate::pty::{AsyncMasterPty, AsyncMasterPtyExt};
 use crate::{
-    INSERT_ON_NEW_CMD, INSERTION_LOCK, InsertionLock, MainLoopEvent, PendingInsertion, SHELL_ALIAS,
+    DeferredInsert, INSERT_ON_NEW_CMD, INSERTION_LOCK, InsertionLock, MainLoopEvent, PendingInsertion, SHELL_ALIAS,
     SHELL_ENVIRONMENT_VARIABLES, shell_state_to_context,
 };
 
@@ -141,6 +142,40 @@ fn reconcile_insertion_buffer(buffer: &str, insertion_buffer: &str) -> String {
     }
 }
 
+fn expected_buffer_after_insert(
+    buffer: &str,
+    cursor_byte: usize,
+    deletion: i64,
+    offset: i64,
+    insertion: &str,
+) -> String {
+    let cursor = if cursor_byte <= buffer.len() && buffer.is_char_boundary(cursor_byte) {
+        cursor_byte
+    } else {
+        buffer.len()
+    };
+    let (left, right) = buffer.split_at(cursor);
+    let mut del = deletion.max(0) as usize;
+    let mut keep_end = left.len();
+    if del > 0 {
+        for (idx, ch) in left.char_indices().rev() {
+            keep_end = idx;
+            if ch.is_control() || ch.width() != Some(0) {
+                del -= 1;
+                if del == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = offset;
+    let mut expected = String::with_capacity(keep_end + insertion.len() + right.len());
+    expected.push_str(&left[..keep_end]);
+    expected.push_str(insertion);
+    expected.push_str(right);
+    expected
+}
+
 async fn acquire_process_slot(slots: Arc<Semaphore>, sender: &GenerationSender) -> Option<OwnedSemaphorePermit> {
     tokio::select! {
         biased;
@@ -150,6 +185,7 @@ async fn acquire_process_slot(slots: Arc<Semaphore>, sender: &GenerationSender) 
 }
 
 /// Process the inner figterm request enum, shared between local and remote
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn process_figterm_request(
     figterm_request: FigtermRequest,
     _main_loop_tx: Sender<MainLoopEvent>,
@@ -157,6 +193,7 @@ pub(crate) async fn process_figterm_request(
     pty_master: &mut Box<dyn AsyncMasterPty + Send + Sync>,
     key_interceptor: &mut KeyInterceptor,
     origin: RequestOrigin,
+    defer_inserts: Option<&mut VecDeque<DeferredInsert>>,
 ) -> Result<Option<FigtermResponse>> {
     match figterm_request {
         FigtermRequest::InsertText(request) => {
@@ -172,19 +209,13 @@ pub(crate) async fn process_figterm_request(
                 if let Some(ref text_to_insert) = request.insertion {
                     trace!(?buffer, ?position);
 
-                    // perform deletion
-                    // if let Some(deletion) = command.deletion {
-                    //     let deletion = deletion as usize;
-                    //     buffer.drain(position - deletion..position);
-                    // }
-                    // // move cursor
-                    // if let Some(offset) = command.offset {
-                    //     position += offset as usize;
-                    // }
-                    // // split text by cursor
-                    // let (left, right) = buffer.split_at(position);
-
-                    let expected = format!("{buffer}{text_to_insert}");
+                    let expected = expected_buffer_after_insert(
+                        &buffer,
+                        position,
+                        request.deletion.unwrap_or(0),
+                        request.offset.unwrap_or(0),
+                        text_to_insert,
+                    );
                     trace!(?expected, "lock set, expected buffer");
                     *INSERTION_LOCK.lock().unwrap() = Some(InsertionLock {
                         at: Instant::now(),
@@ -197,7 +228,17 @@ pub(crate) async fn process_figterm_request(
                 }
             }
             insertion_string.push_str(&request.to_term_string());
-            pty_master.write_all(insertion_string.as_bytes()).await?;
+            if let Some(queue) = defer_inserts {
+                queue.push_back(DeferredInsert {
+                    insert: insertion_string.into_bytes(),
+                    unlock: false,
+                    bracketed: false,
+                    execute: false,
+                    origin,
+                });
+            } else {
+                pty_master.write_all(insertion_string.as_bytes()).await?;
+            }
             Ok(None)
         },
         FigtermRequest::Intercept(request) => {
@@ -308,6 +349,7 @@ pub(crate) async fn process_figterm_message(
     pty_master: &mut Box<dyn AsyncMasterPty + Send + Sync>,
     key_interceptor: &mut KeyInterceptor,
     _session_id: &str,
+    defer_inserts: Option<&mut VecDeque<DeferredInsert>>,
 ) -> Result<()> {
     let response = match figterm_request_message.request {
         Some(
@@ -324,6 +366,7 @@ pub(crate) async fn process_figterm_message(
                 pty_master,
                 key_interceptor,
                 RequestOrigin::Local,
+                defer_inserts,
             )
             .await
             {
@@ -368,6 +411,7 @@ fn send_figterm_response_hostbound(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn process_remote_message(
     clientbound_message: Clientbound,
     main_loop_tx: Sender<MainLoopEvent>,
@@ -376,6 +420,7 @@ pub(crate) async fn process_remote_message(
     term: &Term<EventHandler>,
     pty_master: &mut Box<dyn AsyncMasterPty + Send + Sync>,
     key_interceptor: &mut KeyInterceptor,
+    defer_inserts: Option<&mut VecDeque<DeferredInsert>>,
 ) -> Result<()> {
     use clientbound::request::Request;
     use hostbound::response::Response;
@@ -409,6 +454,7 @@ pub(crate) async fn process_remote_message(
                             pty_master,
                             key_interceptor,
                             origin,
+                            defer_inserts,
                         )
                         .await?,
                         nonce,
@@ -424,6 +470,7 @@ pub(crate) async fn process_remote_message(
                             pty_master,
                             key_interceptor,
                             origin,
+                            None,
                         )
                         .await?,
                         nonce,
@@ -439,6 +486,7 @@ pub(crate) async fn process_remote_message(
                             pty_master,
                             key_interceptor,
                             origin,
+                            None,
                         )
                         .await?,
                         nonce,
@@ -454,6 +502,7 @@ pub(crate) async fn process_remote_message(
                             pty_master,
                             key_interceptor,
                             origin,
+                            None,
                         )
                         .await?,
                         nonce,
@@ -622,6 +671,7 @@ mod tests {
                 &mut master,
                 &mut KeyInterceptor::new(),
                 RequestOrigin::Local,
+                None,
             ),
         )
         .await
@@ -673,5 +723,21 @@ mod tests {
         assert_eq!(output.status.code(), Some(25));
         assert_eq!(output.stdout, b"hello world 2\n");
         assert_eq!(output.stderr, b"hello world 1\n");
+    }
+
+    #[test]
+    fn expected_buffer_after_insert_accounts_for_deletion_and_cursor() {
+        assert_eq!(
+            expected_buffer_after_insert("git ch", 6, 2, 0, "checkout"),
+            "git checkout"
+        );
+        assert_eq!(
+            expected_buffer_after_insert("git ch --all", 6, 2, 0, "checkout"),
+            "git checkout --all"
+        );
+        assert_eq!(
+            expected_buffer_after_insert("cat 文档", "cat 文档".len(), 2, 0, "笔记"),
+            "cat 笔记"
+        );
     }
 }

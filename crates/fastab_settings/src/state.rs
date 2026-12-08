@@ -64,7 +64,7 @@ impl State {
         Ok(self
             .database()?
             .get_state_value(key)?
-            .map(|value| serde_json::from_value(value.clone()))
+            .map(serde_json::from_value)
             .transpose()?)
     }
 

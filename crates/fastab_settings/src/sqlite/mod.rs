@@ -375,7 +375,7 @@ impl Db {
         op: impl FnOnce(&Option<T>) -> Option<T>,
     ) -> Result<Option<T>> {
         let mut conn = self.conn()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let value = tx.query_row::<Option<T>, _, _>(
             &format!("SELECT value FROM {STATE_TABLE_NAME} WHERE key = ?1"),

@@ -145,20 +145,8 @@ pub fn launch_fastab_desktop(args: LaunchArgs) -> Result<()> {
             if !output.status.success() {
                 eyre::bail!("failed to launch: {}", String::from_utf8_lossy(&output.stderr));
             }
-        } else if #[cfg(windows)] {
-            use std::os::windows::process::CommandExt;
-            use windows::Win32::System::Threading::DETACHED_PROCESS;
-
-            Command::new("fastab_desktop")
-                .creation_flags(DETACHED_PROCESS.0)
-                .spawn()?;
         } else {
-            let state = fastab_settings::State::new();
-            let ctx = fastab_os_shim::Context::new();
-            launch_linux_desktop(ctx, &state)?;
-            // Need to wait some time for the app to launch and appear in the process list.
-            // 1 second to be safe.
-            std::thread::sleep(std::time::Duration::from_millis(1000));
+            eyre::bail!("launching {PRODUCT_NAME} is only supported on macOS");
         }
     }
 
@@ -204,47 +192,6 @@ pub fn launch_fastab_desktop(args: LaunchArgs) -> Result<()> {
     Err(eyre!("failed to connect to socket".to_owned()))
 }
 
-#[cfg(target_os = "linux")]
-fn launch_linux_desktop(
-    ctx: std::sync::Arc<fastab_os_shim::Context>,
-    state: &fastab_settings::State,
-) -> eyre::Result<()> {
-    use std::process::Stdio;
-
-    use eyre::Context;
-    use fastab_integrations::desktop_entry::{EntryContents, local_entry_path};
-    use fastab_util::APP_PROCESS_NAME;
-    use tracing::error;
-
-    if state.get_bool_or("appimage.manageDesktopEntry", false) {
-        if let Some(exec) = EntryContents::from_path_sync(&ctx, local_entry_path(&ctx)?)?.get_field("Exec") {
-            match Command::new(exec)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                Ok(_) => return Ok(()),
-                Err(err) => {
-                    error!(
-                        ?err,
-                        "Unable to launch desktop app according to the local desktop entry."
-                    );
-                },
-            }
-        }
-        // Fall back to calling q-desktop if on the user's path
-    }
-
-    Command::new(APP_PROCESS_NAME)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context(format!("Executable '{}' not in the user's path", APP_PROCESS_NAME))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,15 +235,5 @@ mod tests {
             verbose: true,
         })
         .unwrap();
-    }
-
-    #[test]
-    #[ignore = "not in ci"]
-    #[cfg(target_os = "linux")]
-    fn test_e2e_launch_linux_desktop() {
-        use fastab_os_shim::Context;
-        use fastab_settings::State;
-
-        launch_linux_desktop(Context::new(), &State::new()).unwrap();
     }
 }

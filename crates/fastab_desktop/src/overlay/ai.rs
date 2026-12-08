@@ -364,7 +364,12 @@ impl OverlayController {
         }
         let mut candidates = Vec::new();
         let mut insertion = Vec::new();
-        for (index, suggestion) in result.suggestions.iter().enumerate() {
+        for (index, suggestion) in result
+            .suggestions
+            .iter()
+            .filter(|s| !super::inserts_control_characters(&s.name, s.insert_value.as_deref(), &s.kind))
+            .enumerate()
+        {
             let Some(public) = &suggestion.public_ai_candidate else {
                 continue;
             };

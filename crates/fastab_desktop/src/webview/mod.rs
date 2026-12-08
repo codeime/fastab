@@ -200,76 +200,15 @@ async fn init_webview_notification_listeners(proxy: EventLoopProxy) {
         };};
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        use fastab_integrations::Integration;
-        use fastab_integrations::desktop_entry::{AutostartIntegration, should_install_autostart_entry};
-        use fastab_settings::{Settings, State};
-
-        use crate::notification_bus::JsonNotification;
-        watcher!(
-            settings,
-            "autocomplete.disable",
-            |notification: JsonNotification, proxy: &EventLoopProxy| {
-                let enabled = !notification.into_bool().unwrap_or(false);
-                debug!(%enabled, "Autocomplete");
-                proxy
-                    .send_event(Event::WindowEvent {
-                        window_id: AUTOCOMPLETE_ID,
-                        window_event: WindowEvent::SetEnabled(enabled),
-                    })
-                    .unwrap();
-            }
-        );
-        watcher!(
-            settings,
-            "app.launchOnStartup",
-            |notification: JsonNotification, _proxy: &EventLoopProxy| {
-                let enabled = notification.into_bool().unwrap_or(false);
-                debug!(%enabled, "app.launchOnStartup");
-                tokio::spawn(async move {
-                    let ctx = Context::new();
-                    let settings = Settings::new();
-                    let state = State::new();
-                    let autostart = match AutostartIntegration::new(&ctx) {
-                        Ok(autostart) => autostart,
-                        Err(err) => {
-                            error!(
-                                ?err,
-                                "failed to update the autostart integration installed status to {}", enabled
-                            );
-                            return;
-                        },
-                    };
-                    if should_install_autostart_entry(&ctx, &settings, &state) {
-                        autostart
-                            .install()
-                            .await
-                            .map_err(|err| warn!(?err, "unable to install autostart integration"))
-                            .ok();
-                    } else {
-                        autostart
-                            .uninstall()
-                            .await
-                            .map_err(|err| warn!(?err, "unable to uninstall autostart integration"))
-                            .ok();
-                    }
-                });
-            }
-        );
-    }
-
     watcher!(
         settings,
         "app.theme",
         |notification: JsonNotification, proxy: &EventLoopProxy| {
             let theme = notification.into_string().as_deref().and_then(map_theme);
             debug!(?theme, "Theme changed");
-            proxy
-                .send_event(Event::WindowEventAll {
-                    window_event: WindowEvent::SetTheme(theme),
-                })
-                .unwrap();
+            let _ = proxy.send_event(Event::WindowEventAll {
+                window_event: WindowEvent::SetTheme(theme),
+            });
         }
     );
 
@@ -279,7 +218,7 @@ async fn init_webview_notification_listeners(proxy: EventLoopProxy) {
         |notification: JsonNotification, proxy: &EventLoopProxy| {
             let enabled = !notification.into_bool().unwrap_or(false);
             debug!(%enabled, "Tray icon");
-            proxy.send_event(Event::SetTrayVisible(enabled)).unwrap();
+            let _ = proxy.send_event(Event::SetTrayVisible(enabled));
         }
     );
 }

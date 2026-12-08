@@ -27,24 +27,27 @@ impl Integration for FileIntegration {
         // Check for parent folder permissions issues
         #[cfg(unix)]
         {
+            use nix::errno::Errno;
             use nix::unistd::{AccessFlags, access};
 
             let mut path = self.path.as_path();
             let mut res = Ok(());
-            loop {
-                if let Some(parent) = path.parent() {
-                    match access(parent, AccessFlags::R_OK | AccessFlags::W_OK | AccessFlags::X_OK) {
-                        Ok(_) => {
-                            break;
-                        },
-                        Err(err) => {
-                            res = Err(Error::PermissionDenied {
-                                path: parent.into(),
-                                inner: err.into(),
-                            });
-                            path = parent;
-                        },
-                    }
+            while let Some(parent) = path.parent() {
+                if parent.as_os_str().is_empty() {
+                    break;
+                }
+                match access(parent, AccessFlags::R_OK | AccessFlags::W_OK | AccessFlags::X_OK) {
+                    Ok(_) => break,
+                    Err(Errno::ENOENT) => {
+                        path = parent;
+                    },
+                    Err(err) => {
+                        res = Err(Error::PermissionDenied {
+                            path: parent.into(),
+                            inner: err.into(),
+                        });
+                        path = parent;
+                    },
                 }
             }
             res?;

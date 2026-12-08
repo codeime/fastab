@@ -64,7 +64,12 @@ impl RecvError {
                     }
                 }
             }
-            matches!(io.kind(), std::io::ErrorKind::ConnectionAborted)
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+            )
         } else {
             false
         }

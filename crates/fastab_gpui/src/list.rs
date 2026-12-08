@@ -269,6 +269,9 @@ pub fn fuzzy_indexes(name: &str, query: &str) -> Option<Vec<usize>> {
     if query.is_empty() {
         return Some(Vec::new());
     }
+    if name.is_ascii() && query.is_ascii() {
+        return fuzzy_indexes_ascii(name.as_bytes(), query.as_bytes());
+    }
     let chars: Vec<char> = name.chars().collect();
     let search: Vec<char> = query.chars().map(|ch| ch.to_ascii_lowercase()).collect();
     let mut indexes = Vec::with_capacity(search.len());
@@ -326,6 +329,71 @@ pub fn fuzzy_indexes(name: &str, query: &str) -> Option<Vec<usize>> {
         }
     }
     if success { Some(strict) } else { Some(indexes) }
+}
+
+fn fuzzy_indexes_ascii(name: &[u8], query: &[u8]) -> Option<Vec<usize>> {
+    if name.len() < query.len() {
+        return None;
+    }
+    let mut indexes = Vec::with_capacity(query.len());
+    let mut pos = 0usize;
+    for &needle in query {
+        let needle = needle.to_ascii_lowercase();
+        let found = name[pos..]
+            .iter()
+            .position(|b| b.to_ascii_lowercase() == needle)
+            .map(|offset| pos + offset)?;
+        indexes.push(found);
+        pos = found + 1;
+    }
+    let beginnings = beginning_indexes_ascii(name);
+    let next_beginning = next_beginning_indexes(name.len(), &beginnings);
+    let mut strict = vec![0usize; query.len()];
+    let mut search_i = 0usize;
+    let mut target_i = if indexes[0] == 0 {
+        0
+    } else {
+        next_beginning[indexes[0] - 1]
+    };
+    let mut success = false;
+    loop {
+        if target_i >= name.len() {
+            if search_i == 0 {
+                break;
+            }
+            search_i -= 1;
+            let last_match = strict[search_i];
+            target_i = next_beginning[last_match];
+        } else if query[search_i].to_ascii_lowercase() == name[target_i].to_ascii_lowercase() {
+            strict[search_i] = target_i;
+            search_i += 1;
+            if search_i == query.len() {
+                success = true;
+                break;
+            }
+            target_i += 1;
+        } else {
+            let next = next_beginning[target_i];
+            target_i = next.min(name.len());
+        }
+    }
+    if success { Some(strict) } else { Some(indexes) }
+}
+
+fn beginning_indexes_ascii(bytes: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut was_upper = false;
+    let mut was_alphanumeric = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        let is_upper = byte.is_ascii_uppercase();
+        let is_alphanumeric = byte.is_ascii_alphanumeric();
+        if (is_upper && !was_upper) || !was_alphanumeric || !is_alphanumeric {
+            out.push(index);
+        }
+        was_upper = is_upper;
+        was_alphanumeric = is_alphanumeric;
+    }
+    out
 }
 
 fn beginning_indexes(chars: &[char]) -> Vec<usize> {
@@ -868,6 +936,7 @@ pub struct SuggestionList {
     /// every caret/frame update feeds back into AppKit's resize callbacks.
     pub(crate) last_requested_size: Option<(f32, f32)>,
     last_icon_range: ObservedIconViewport,
+    common_prefix_cache: Option<((u64, u64), usize, String, String)>,
 }
 
 /// UniformList also calls its row renderer to measure an offscreen sample.
@@ -915,6 +984,7 @@ impl SuggestionList {
             scroll_snapshot: None,
             last_requested_size: None,
             last_icon_range: Default::default(),
+            common_prefix_cache: None,
         }
     }
 }
@@ -925,6 +995,7 @@ impl Render for SuggestionList {
         let has_current_arg = overlay.has_current_arg();
         if !overlay.visible || (overlay.items.is_empty() && !overlay.loading && !has_current_arg) {
             self.scroll_snapshot = None;
+            self.common_prefix_cache = None;
             self.last_icon_range.borrow_mut().take();
             return div().id("ec-overlay-hidden").w(px(1.)).h(px(1.));
         }
@@ -955,7 +1026,19 @@ impl Render for SuggestionList {
         let show_hint = !overlay.always_show_description && !loading;
         let show_dev = overlay.show_dev_banner;
         let typed_path = unquote_shell_token(&overlay.search_term);
-        let common_prefix = common_prefix_for(selected, &overlay.items, &typed_path);
+        let common_prefix = match self.common_prefix_cache.as_ref() {
+            Some((rev, sel, term, cached))
+                if *rev == icon_revision && *sel == selected && term == &overlay.search_term =>
+            {
+                cached.clone()
+            },
+            _ => {
+                let computed = common_prefix_for(selected, &overlay.items, &typed_path);
+                self.common_prefix_cache =
+                    Some((icon_revision, selected, overlay.search_term.clone(), computed.clone()));
+                computed
+            },
+        };
         // The bottom Description falls back to currentArg, but the old
         // popout deliberately describes only the selected suggestion.
         let selected_item = overlay.selected_item();
