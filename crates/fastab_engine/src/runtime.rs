@@ -961,7 +961,7 @@ impl Engine {
         crate::public_ai::validate_provenance(&mut result);
         let alphabetical =
             fastab_settings::settings::get_string_or("autocomplete.sortMethod", "default".into()) == "alphabetical";
-        let root_command = tokens.first().map(String::as_str).unwrap_or("");
+        let root_command = tokens.first().map_or("", String::as_str);
         {
             let acceptance = self.acceptance.lock().unwrap_or_else(|err| err.into_inner());
             if history_disabled {

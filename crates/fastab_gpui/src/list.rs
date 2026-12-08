@@ -364,7 +364,7 @@ fn fuzzy_indexes_ascii(name: &[u8], query: &[u8]) -> Option<Vec<usize>> {
             search_i -= 1;
             let last_match = strict[search_i];
             target_i = next_beginning[last_match];
-        } else if query[search_i].to_ascii_lowercase() == name[target_i].to_ascii_lowercase() {
+        } else if query[search_i].eq_ignore_ascii_case(&name[target_i]) {
             strict[search_i] = target_i;
             search_i += 1;
             if search_i == query.len() {

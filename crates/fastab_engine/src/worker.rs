@@ -1084,7 +1084,7 @@ impl AttemptRunner {
                         task();
                     }
                 })
-                .map_err(|_| AttemptFailure::Panicked)?;
+                .map_err(|_err| AttemptFailure::Panicked)?;
             self.tx = Some(tx);
         }
         Ok(self.tx.as_ref().expect("attempt thread initialized"))

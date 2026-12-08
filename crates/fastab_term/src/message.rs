@@ -145,7 +145,7 @@ fn reconcile_insertion_buffer(buffer: &str, insertion_buffer: &str) -> String {
 fn expected_buffer_after_insert(
     buffer: &str,
     cursor_byte: usize,
-    deletion: i64,
+    deletion: u64,
     offset: i64,
     insertion: &str,
 ) -> String {
@@ -155,7 +155,7 @@ fn expected_buffer_after_insert(
         buffer.len()
     };
     let (left, right) = buffer.split_at(cursor);
-    let mut del = deletion.max(0) as usize;
+    let mut del = usize::try_from(deletion).unwrap_or(usize::MAX);
     let mut keep_end = left.len();
     if del > 0 {
         for (idx, ch) in left.char_indices().rev() {
