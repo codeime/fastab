@@ -83,12 +83,17 @@ def main():
         os.mkdir(integrated)
         open(os.path.join(bare, ".zshrc"), "w").close()
         with open(os.path.join(integrated, ".zshrc"), "w") as rc:
-            # The installed zshrc.pre.zsh / zshrc.post.zsh shims: the post one
-            # evaluates what pre handed over and runs ftab only without it.
-            rc.write(f"eval \"$('{ftab}' init zsh pre --rcfile zshrc)\"\n")
+            # The installed zshrc.pre.zsh / zshrc.post.zsh shims: pure-shell skip
+            # when non-interactive or when the desktop app is down, and post
+            # evaluates what pre handed over without launching ftab a second time.
+            active = (
+                '[[ $- == *i* ]] && ( [ -e "$HOME/Library/Application Support/fastab/desktop.running" ] '
+                '|| [ -n "${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}" ] )'
+            )
+            rc.write(f"{active} && [ -x '{ftab}' ] && eval \"$('{ftab}' init zsh pre --rcfile zshrc)\"\n")
             rc.write(
                 'if [ -n "${__fastab_post_zshrc+x}" ]; then eval "$__fastab_post_zshrc"; unset __fastab_post_zshrc; '
-                f"else eval \"$('{ftab}' init zsh post --rcfile zshrc)\"; fi\n"
+                f"elif {active} && [ -x '{ftab}' ]; then eval \"$('{ftab}' init zsh post --rcfile zshrc)\"; fi\n"
             )
         shell = ["/bin/zsh", "-i", "-c", "exit"]
         cases = [

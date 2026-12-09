@@ -318,6 +318,12 @@ pub fn chat_profiles_dir<Ctx: FsProvider + EnvProvider>(ctx: &Ctx) -> Result<Pat
     Ok(home_dir_ctx(ctx)?.join(".aws").join("amazonq").join("profiles"))
 }
 
+/// Marker file created while the desktop app is running so shell shims can
+/// skip launching `ftab init` in pure shell when the app is closed.
+pub fn desktop_running_marker_path() -> Result<PathBuf> {
+    Ok(fig_data_dir()?.join("desktop.running"))
+}
+
 /// The desktop app socket path
 ///
 /// - MacOS: `$TMPDIR/fastabrun/desktop.sock`

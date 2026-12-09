@@ -15,4 +15,7 @@ pub use error::{ConnectError, Error, RecvError, SendError};
 pub use recv_message::RecvMessage;
 pub use send_message::SendMessage;
 pub use send_recv_message::SendRecvMessage;
-pub use unix_socket::{BufferedUnixStream, socket_connect, socket_connect_timeout, validate_socket};
+pub use unix_socket::{
+    BufferedUnixStream, socket_connect, socket_connect_sync, socket_connect_timeout, validate_socket,
+    validate_socket_sync,
+};

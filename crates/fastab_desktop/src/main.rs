@@ -84,6 +84,33 @@ fn record_panics(log_file_name: &'static str) {
     }));
 }
 
+fn write_desktop_running_marker() {
+    let Ok(marker) = directories::desktop_running_marker_path() else {
+        return;
+    };
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, format!("{}\n", std::process::id()));
+
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" fn cleanup_desktop_running_marker() {
+            let Ok(marker) = directories::desktop_running_marker_path() else {
+                return;
+            };
+            let expected = format!("{}\n", std::process::id());
+            if std::fs::read_to_string(&marker).ok().as_deref() == Some(expected.as_str()) {
+                let _ = std::fs::remove_file(&marker);
+            }
+        }
+        // SAFETY: `cleanup_desktop_running_marker` is an `extern "C"` function pointer with static lifetime.
+        unsafe {
+            libc::atexit(cleanup_desktop_running_marker);
+        }
+    }
+}
+
 fn main() -> ExitCode {
     fastab_util::malloc::clear_space_efficient();
     fastab_util::build_identity::initialize();
@@ -120,6 +147,7 @@ fn main() -> ExitCode {
         Ok(launch) => launch,
         Err(exit_code) => return exit_code,
     };
+    write_desktop_running_marker();
 
     // Stay *entered* in the runtime so `Handle::current()` and `tokio::spawn`
     // keep working from AppKit callbacks, but do not run the UI loop inside

@@ -31,7 +31,39 @@ pub fn suppress_without_desktop_app(env: &Env) -> bool {
         return false;
     }
 
-    !desktop_app_running()
+    if desktop_app_running() {
+        false
+    } else {
+        // Self-heal a stale marker left behind if the desktop app was SIGKILLed,
+        // so subsequent shells return to the zero-fork fast path immediately.
+        if let Ok(marker) = directories::desktop_running_marker_path() {
+            let _ = std::fs::remove_file(marker);
+        }
+        true
+    }
+}
+
+/// Whether shell integration should stand down because autocomplete is globally
+/// disabled or disabled for the enclosing terminal (e.g. VS Code or Otty).
+pub fn suppress_for_disabled_setting(ctx: &fastab_os_shim::Context) -> Option<String> {
+    suppress_for_disabled_setting_with(ctx, &fastab_settings::settings::Settings::new())
+}
+
+fn suppress_for_disabled_setting_with(
+    ctx: &fastab_os_shim::Context,
+    settings: &fastab_settings::settings::Settings,
+) -> Option<String> {
+    if ctx.env().get_os(Q_FORCE_FIGTERM_LAUNCH).is_some() {
+        return None;
+    }
+    if settings.get_bool_or("autocomplete.disable", false) {
+        return Some("autocomplete is disabled".to_owned());
+    }
+    let terminal = fastab_util::Terminal::parent_terminal(ctx)?;
+    let key = format!("integrations.{}.disabled", terminal.internal_id());
+    settings
+        .get_bool_or(key, false)
+        .then(|| format!("{terminal} integration is disabled"))
 }
 
 fn is_remote_session(env: &Env) -> bool {
@@ -217,6 +249,39 @@ mod tests {
                 "{label} should exempt the session from the desktop app gate"
             );
         }
+    }
+
+    #[test]
+    fn disabled_terminal_or_global_autocomplete_stands_down_unless_forced() {
+        let settings = fastab_settings::settings::Settings::new_fake();
+        settings.set_value("integrations.vscode.disabled", true).unwrap();
+        settings.set_value("integrations.otty.disabled", true).unwrap();
+
+        let vscode_ctx = fastab_os_shim::Context::builder()
+            .with_env(Env::from_slice(&[("TERM_PROGRAM", "vscode")]))
+            .build_fake();
+        assert!(suppress_for_disabled_setting_with(&vscode_ctx, &settings).is_some());
+
+        let otty_ctx = fastab_os_shim::Context::builder()
+            .with_env(Env::from_slice(&[("OTTY_SHELL_INTEGRATION", "/Applications/Otty.app")]))
+            .build_fake();
+        assert!(suppress_for_disabled_setting_with(&otty_ctx, &settings).is_some());
+
+        let iterm_ctx = fastab_os_shim::Context::builder()
+            .with_env(Env::from_slice(&[("TERM_PROGRAM", "iTerm.app")]))
+            .build_fake();
+        assert!(suppress_for_disabled_setting_with(&iterm_ctx, &settings).is_none());
+
+        let forced_vscode = fastab_os_shim::Context::builder()
+            .with_env(Env::from_slice(&[
+                ("TERM_PROGRAM", "vscode"),
+                (Q_FORCE_FIGTERM_LAUNCH, "1"),
+            ]))
+            .build_fake();
+        assert!(suppress_for_disabled_setting_with(&forced_vscode, &settings).is_none());
+
+        settings.set_value("autocomplete.disable", true).unwrap();
+        assert!(suppress_for_disabled_setting_with(&iterm_ctx, &settings).is_some());
     }
 
     #[test]

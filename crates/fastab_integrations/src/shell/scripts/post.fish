@@ -1,6 +1,8 @@
 builtin contains $HOME/.local/bin $PATH
 or set --append PATH $HOME/.local/bin
 
+if test -n "$QTERM_SESSION_ID"
+
 set --query TTY; or set TTY (command tty)
 set --export TTY
 
@@ -56,6 +58,7 @@ function fig_update_shell_context
     set -l context (set -x) (alias)
     test "$context" = "$fig_shell_context"; and return
     set -g fig_shell_context $context
+    command -v {{CLI_BINARY_NAME}} &>/dev/null; or return
     begin; command {{CLI_BINARY_NAME}} _ pre-cmd --alias (alias) &> /dev/null &; end
 end
 
@@ -107,9 +110,7 @@ function fig_precmd --on-event fish_prompt
 
     set fig_has_set_prompt 1
 
-    if command -v {{CLI_BINARY_NAME}} &>/dev/null
-        fig_update_shell_context
-    end
+    fig_update_shell_context
 end
 
 set fig_has_set_prompt 0
@@ -120,3 +121,5 @@ end
 
 # Records the context, so an unchanged first prompt starts nothing.
 fig_update_shell_context
+
+end

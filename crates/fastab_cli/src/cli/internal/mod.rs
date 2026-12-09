@@ -318,15 +318,7 @@ impl InternalSubcommand {
 
                 Ok(ExitCode::SUCCESS)
             },
-            InternalSubcommand::GetShell => match get_shell() {
-                Ok(shell) => {
-                    if write!(stdout(), "{shell}").is_ok() {
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    Ok(ExitCode::FAILURE)
-                },
-                Err(_) => Ok(ExitCode::FAILURE),
-            },
+            InternalSubcommand::GetShell => Ok(get_shell_sync()),
             InternalSubcommand::Hostname => {
                 if let Some(hostname) = System::host_name() {
                     if write!(stdout(), "{hostname}").is_ok() {
@@ -766,44 +758,63 @@ impl InternalSubcommand {
     }
 }
 
-pub async fn pre_cmd(alias: Option<String>) -> ExitCode {
+pub fn get_shell_sync() -> ExitCode {
+    match get_shell() {
+        Ok(shell) => {
+            if write!(stdout(), "{shell}").is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        },
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+pub fn pre_cmd_sync(alias: Option<String>) -> ExitCode {
+    use fastab_proto::FigProtobufEncodable;
+
     let Ok(session_id) = std::env::var(QTERM_SESSION_ID) else {
         return ExitCode::FAILURE;
     };
-
-    match figterm_socket_path(&session_id) {
-        Ok(figterm_path) => match fastab_ipc::socket_connect(figterm_path).await {
-            Ok(mut figterm_stream) => {
-                let message = FigtermRequestMessage {
-                    request: Some(FigtermRequest::UpdateShellContext(UpdateShellContextRequest {
-                        update_environment_variables: true,
-                        environment_variables: std::env::vars()
-                            .map(|(key, value)| EnvironmentVariable {
-                                key,
-                                value: Some(value),
-                            })
-                            .collect(),
-                        update_alias: true,
-                        alias,
-                    })),
-                };
-                if let Err(err) = figterm_stream.send_message(message).await {
-                    error!(%err, %session_id, "Failed to send UpdateShellContext to Figterm");
-                    ExitCode::FAILURE
-                } else {
-                    ExitCode::SUCCESS
-                }
-            },
-            Err(err) => {
-                error!(%err, %session_id, "Failed to connect to Figterm socket");
-                ExitCode::FAILURE
-            },
-        },
+    let Ok(figterm_path) = figterm_socket_path(&session_id) else {
+        error!(%session_id, "Failed to get Figterm socket path");
+        return ExitCode::FAILURE;
+    };
+    let mut figterm_stream = match fastab_ipc::socket_connect_sync(figterm_path) {
+        Ok(stream) => stream,
         Err(err) => {
-            error!(%err, %session_id, "Failed to get Figterm socket path");
-            ExitCode::FAILURE
+            error!(%err, %session_id, "Failed to connect to Figterm socket");
+            return ExitCode::FAILURE;
         },
+    };
+    let message = FigtermRequestMessage {
+        request: Some(FigtermRequest::UpdateShellContext(UpdateShellContextRequest {
+            update_environment_variables: true,
+            environment_variables: std::env::vars()
+                .map(|(key, value)| EnvironmentVariable {
+                    key,
+                    value: Some(value),
+                })
+                .collect(),
+            update_alias: true,
+            alias,
+        })),
+    };
+    let Ok(encoded) = message.encode_fastab_protobuf() else {
+        error!(%session_id, "Failed to encode UpdateShellContext");
+        return ExitCode::FAILURE;
+    };
+    if let Err(err) = std::io::Write::write_all(&mut figterm_stream, &encoded) {
+        error!(%err, %session_id, "Failed to send UpdateShellContext to Figterm");
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
+}
+
+pub async fn pre_cmd(alias: Option<String>) -> ExitCode {
+    pre_cmd_sync(alias)
 }
 
 async fn remove_data_dir(ctx: Arc<OsContext>, force: bool) -> Result<ExitCode> {

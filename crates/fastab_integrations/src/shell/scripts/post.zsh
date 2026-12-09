@@ -5,6 +5,11 @@ if [[ -d "${HOME}/.local/bin" ]] && [[ ":$PATH:" != *":${HOME}/.local/bin:"* ]];
   PATH="${PATH:+"$PATH:"}${HOME}/.local/bin"
 fi
 
+# Only install prompt wrappers and emit OSC 697 inside an active fterm session,
+# so unwrapped terminals (VS Code, Otty, Warp, etc.) never receive stray escape
+# sequences or prompt/hook mutations.
+if [[ -n "${QTERM_SESSION_ID:-}" ]]; then
+
 if [[ -z "${TTY:-}" ]]; then
   TTY=$(tty)
 fi
@@ -90,6 +95,7 @@ fig_update_shell_context() {
     [[ "${fig_context}" == "${Q_SHELL_CONTEXT-}" ]] && return
   fi
   typeset -g Q_SHELL_CONTEXT="${fig_context}"
+  command -v {{CLI_BINARY_NAME}} >/dev/null 2>&1 || return
   (command {{CLI_BINARY_NAME}} _ pre-cmd --alias "$(\alias)" > /dev/null 2>&1 &) >/dev/null 2>&1
 }
 
@@ -184,9 +190,7 @@ fig_precmd() {
 
   Q_HAS_SET_PROMPT=1
 
-  if command -v {{CLI_BINARY_NAME}} >/dev/null 2>&1; then
-    fig_update_shell_context
-  fi
+  fig_update_shell_context
 }
 
 fig_reset_hooks() {
@@ -212,4 +216,5 @@ zmodload -i zsh/parameter 2>/dev/null
 # Records the context, so an unchanged first prompt starts nothing.
 fig_update_shell_context
 
+fi
 fi

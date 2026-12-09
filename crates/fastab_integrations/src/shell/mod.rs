@@ -158,23 +158,27 @@ impl ShellExt for Shell {
             (Shell::Zsh, When::Post) => include_str!("scripts/post.zsh"),
             (Shell::Bash, When::Pre) => {
                 concat!(
+                    "if [[ -n \"${BASH:-}\" && -n \"${QTERM_SESSION_ID:-}\" ]]; then\n",
                     "function __fig_source_bash_preexec() {\n",
                     include_str!("scripts/bash-preexec.sh"),
                     "}\n",
                     "__fig_source_bash_preexec\n",
                     "# shellcheck disable=SC2329\n",
                     "function __bp_adjust_histcontrol() { :; }\n",
+                    "fi\n",
                     include_str!("scripts/pre.sh")
                 )
             },
             (Shell::Bash, When::Post) => {
                 concat!(
+                    "if [[ -n \"${BASH:-}\" && -n \"${QTERM_SESSION_ID:-}\" ]]; then\n",
                     "function __fig_source_bash_preexec() {\n",
                     include_str!("scripts/bash-preexec.sh"),
                     "}\n",
                     "__fig_source_bash_preexec\n",
                     "# shellcheck disable=SC2329\n",
                     "function __bp_adjust_histcontrol() { :; }\n",
+                    "fi\n",
                     include_str!("scripts/post.bash")
                 )
             },
@@ -349,12 +353,16 @@ impl ShellScriptShellIntegration {
                 // The pre run usually hands over the post script already; the
                 // CLI only runs again when it did not (an older pre, or an
                 // input method prompt that the post run has to count).
+                // Skip launching `ftab` completely in pure shell for non-interactive
+                // shells and when the desktop app is not running (no `desktop.running`
+                // marker and no remote/force env vars). Keep each shim on one line so
+                // `is_fastab_shell_line` matches the whole statement during uninstall.
                 let handoff = post_handoff_variable(prefix);
+                let active_posix = "[[ $- == *i* ]] && ( [ -e \"$HOME/Library/Application Support/fastab/desktop.running\" ] || [ -n \"${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}\" ] )";
                 return match (self.shell, when) {
-                    // Check if ~/.local/bin/{CLI_BINARY_NAME} is executable before eval
-                    (Shell::Bash | Shell::Zsh, When::Pre) => format!("[ -x ~/.local/bin/{CLI_BINARY_NAME} ] && eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\""),
-                    (Shell::Bash | Shell::Zsh, When::Post) => format!("if [ -n \"${{{handoff}+x}}\" ]; then eval \"${handoff}\"; unset {handoff}; elif [ -x ~/.local/bin/{CLI_BINARY_NAME} ]; then eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\"; fi"),
-                    (Shell::Fish, _) => format!("test -x ~/.local/bin/{CLI_BINARY_NAME}; and eval (~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile} | string split0)"),
+                    (Shell::Bash | Shell::Zsh, When::Pre) => format!("{active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ] && eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\""),
+                    (Shell::Bash | Shell::Zsh, When::Post) => format!("if [ -n \"${{{handoff}+x}}\" ]; then eval \"${handoff}\"; unset {handoff}; elif {active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ]; then eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\"; fi"),
+                    (Shell::Fish, _) => format!("status is-interactive; and test -x ~/.local/bin/{CLI_BINARY_NAME}; and begin; test -e \"$HOME/Library/Application Support/fastab/desktop.running\"; or test -n \"$Q_FORCE_FIGTERM_LAUNCH$SSH_CONNECTION$SSH_CLIENT$SSH_TTY$Q_SET_PARENT$Q_PARENT\"; end; and eval (~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile} | string split0)"),
                     (Shell::Nu, _) => "".into(),
                 }
             } else {
@@ -413,8 +421,12 @@ impl Integration for ShellScriptShellIntegration {
                 if existing.contains(&ours) {
                     return Ok(());
                 }
-                let mut combined = existing;
-                if !combined.ends_with('\n') {
+                let mut combined: String = existing
+                    .lines()
+                    .filter(|line| !is_fastab_shell_line(line))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !combined.is_empty() && !combined.ends_with('\n') {
                     combined.push('\n');
                 }
                 combined.push_str(&ours);
@@ -1389,6 +1401,30 @@ eval "$(ec init zsh pre --rcfile zshrc)""#,
         assert!(
             contents.contains("ftab init"),
             "desktop migrate must still add Fastab: {contents}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_fish_upgrade_replaces_older_fastab_line_beside_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("00_fig_pre.fish");
+        std::fs::write(
+            &path,
+            "# Easy Complete pre block\neval (ec init fish pre | string split0)\ntest -x ~/.local/bin/ftab; and eval (~/.local/bin/ftab init fish pre --rcfile 00_fig_pre | string split0)\n",
+        )
+        .unwrap();
+        let integration = ShellScriptShellIntegration {
+            shell: Shell::Fish,
+            when: When::Pre,
+            path,
+        };
+        integration.migrate().await.unwrap();
+        let contents = std::fs::read_to_string(integration.path()).unwrap();
+        assert!(contents.contains("ec init"), "sibling hook must stay: {contents}");
+        assert_eq!(
+            contents.matches("ftab init").count(),
+            1,
+            "upgrade must replace older Fastab line without duplicating it: {contents}"
         );
     }
 

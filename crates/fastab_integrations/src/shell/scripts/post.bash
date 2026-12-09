@@ -5,6 +5,8 @@ if [[ -d "${HOME}/.local/bin" ]] && [[ ":$PATH:" != *":${HOME}/.local/bin:"* ]];
   PATH="${PATH:+"$PATH:"}${HOME}/.local/bin"
 fi
 
+if [[ -n "${QTERM_SESSION_ID:-}" ]]; then
+
 if [[ -z "${TTY:-}" ]]; then
   TTY=$(tty)
 fi
@@ -59,6 +61,7 @@ function __fig_update_shell_context () {
   fig_context="$(export -p; \alias)"
   [[ "${fig_context}" == "${__fig_shell_context-}" ]] && return
   __fig_shell_context="${fig_context}"
+  command -v {{CLI_BINARY_NAME}} >/dev/null 2>&1 || return
   (command {{CLI_BINARY_NAME}} _ pre-cmd --alias "$(\alias)" > /dev/null 2>&1 &) >/dev/null 2>&1
 }
 
@@ -78,9 +81,7 @@ function __fig_pre_prompt () {
   fig_osc "Log=%s" "${Q_LOG_LEVEL}"
   fig_osc "User=%s" "${USER:-root}"
 
-  if command -v {{CLI_BINARY_NAME}} >/dev/null 2>&1; then
-    __fig_update_shell_context
-  fi
+  __fig_update_shell_context
 
   # Work around bug in CentOS 7.2 where preexec doesn't run if you press ^C
   # while entering a command.
@@ -191,4 +192,5 @@ fi
 # Records the context, so an unchanged first prompt starts nothing.
 __fig_update_shell_context
 
+fi
 fi

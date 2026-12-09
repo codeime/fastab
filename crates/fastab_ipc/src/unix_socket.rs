@@ -18,7 +18,7 @@ impl std::fmt::Display for OctalU32 {
 /// each, so they run inline. `tokio::fs` would hand each one to a blocking-pool
 /// thread, and fterm, whose stdin reader already holds one, started and retired
 /// another for every reconnect (each leaving its allocator pages behind).
-pub async fn validate_socket(socket: impl AsRef<Path>) -> Result<(), ConnectError> {
+pub fn validate_socket_sync(socket: impl AsRef<Path>) -> Result<(), ConnectError> {
     cfg_if::cfg_if! {
             if #[cfg(unix)] {
             use std::os::unix::fs::PermissionsExt;
@@ -57,11 +57,44 @@ pub async fn validate_socket(socket: impl AsRef<Path>) -> Result<(), ConnectErro
     }
 }
 
+pub async fn validate_socket(socket: impl AsRef<Path>) -> Result<(), ConnectError> {
+    validate_socket_sync(socket)
+}
+
+#[cfg(unix)]
+fn ensure_socket_mode_0600(socket_path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(metadata) = std::fs::metadata(socket_path) {
+        let mut permissions = metadata.permissions();
+        let new_mode = 0o600 | (permissions.mode() & !0o777);
+        if permissions.mode() != new_mode {
+            debug!(?socket_path, mode =% OctalU32(new_mode), "Setting socket permissions to 0o600");
+            permissions.set_mode(new_mode);
+            if let Err(err) = std::fs::set_permissions(socket_path, permissions) {
+                warn!(%err, ?socket_path, "Failed to set socket permissions");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn socket_connect_sync(socket_path: impl AsRef<Path>) -> Result<std::os::unix::net::UnixStream, ConnectError> {
+    let socket_path = socket_path.as_ref();
+    validate_socket_sync(socket_path)?;
+    let stream = std::os::unix::net::UnixStream::connect(socket_path).map_err(|err| {
+        error!(%err, ?socket_path, "Failed to connect");
+        ConnectError::from(err)
+    })?;
+    ensure_socket_mode_0600(socket_path);
+    trace!(?socket_path, "Connected");
+    Ok(stream)
+}
+
 /// Connects to a unix socket
 pub async fn socket_connect(socket_path: impl AsRef<Path>) -> Result<UnixStream, ConnectError> {
     let socket_path = socket_path.as_ref();
 
-    validate_socket(&socket_path).await?;
+    validate_socket_sync(socket_path)?;
 
     let stream = match UnixStream::connect(&socket_path).await {
         Ok(stream) => stream,
@@ -73,20 +106,7 @@ pub async fn socket_connect(socket_path: impl AsRef<Path>) -> Result<UnixStream,
 
     // Set lower permissions bits to 0o600
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = std::fs::metadata(socket_path) {
-            let mut permissions = metadata.permissions();
-            let new_mode = 0o600 | (permissions.mode() & !0o777);
-            if permissions.mode() != new_mode {
-                debug!(?socket_path, mode =% OctalU32(new_mode), "Setting socket permissions to 0o600");
-                permissions.set_mode(new_mode);
-                if let Err(err) = std::fs::set_permissions(socket_path, permissions) {
-                    warn!(%err, ?socket_path, "Failed to set socket permissions");
-                }
-            }
-        }
-    }
+    ensure_socket_mode_0600(socket_path);
 
     trace!(?socket_path, "Connected");
 

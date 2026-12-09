@@ -4,6 +4,7 @@ assertion_line: 98
 expression: init
 ---
 Q_SHELL="/bin/zsh"
+if [[ -n "${BASH:-}" && -n "${QTERM_SESSION_ID:-}" ]]; then
 function __fig_source_bash_preexec() {
 # bash-preexec.sh -- Bash support for ZSH-like 'preexec' and 'precmd' functions.
 # https://github.com/rcaloras/bash-preexec
@@ -390,12 +391,15 @@ fi;
 __fig_source_bash_preexec
 # shellcheck disable=SC2329
 function __bp_adjust_histcontrol() { :; }
+fi
 if [[ -n "${BASH:-}" ]]; then
 
 # add ~/.local/bin to PATH
 if [[ -d "${HOME}/.local/bin" ]] && [[ ":$PATH:" != *":${HOME}/.local/bin:"* ]]; then
   PATH="${PATH:+"$PATH:"}${HOME}/.local/bin"
 fi
+
+if [[ -n "${QTERM_SESSION_ID:-}" ]]; then
 
 if [[ -z "${TTY:-}" ]]; then
   TTY=$(tty)
@@ -451,6 +455,7 @@ function __fig_update_shell_context () {
   fig_context="$(export -p; \alias)"
   [[ "${fig_context}" == "${__fig_shell_context-}" ]] && return
   __fig_shell_context="${fig_context}"
+  command -v ftab >/dev/null 2>&1 || return
   (command ftab _ pre-cmd --alias "$(\alias)" > /dev/null 2>&1 &) >/dev/null 2>&1
 }
 
@@ -470,9 +475,7 @@ function __fig_pre_prompt () {
   fig_osc "Log=%s" "${Q_LOG_LEVEL}"
   fig_osc "User=%s" "${USER:-root}"
 
-  if command -v ftab >/dev/null 2>&1; then
-    __fig_update_shell_context
-  fi
+  __fig_update_shell_context
 
   # Work around bug in CentOS 7.2 where preexec doesn't run if you press ^C
   # while entering a command.
@@ -583,4 +586,5 @@ fi
 # Records the context, so an unchanged first prompt starts nothing.
 __fig_update_shell_context
 
+fi
 fi

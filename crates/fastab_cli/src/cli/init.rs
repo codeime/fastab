@@ -16,7 +16,7 @@ use indoc::formatdoc;
 
 use super::internal::should_figterm_launch::should_figterm_launch_exit_status;
 use crate::util::app_path_from_bundle_id;
-use crate::util::desktop::suppress_without_desktop_app;
+use crate::util::desktop::{suppress_for_disabled_setting, suppress_without_desktop_app};
 
 const SHELL_INTEGRATIONS_ENABLED_STATE_KEY: &str = "shell-integrations.enabled";
 
@@ -35,14 +35,18 @@ pub struct InitArgs {
 }
 
 impl InitArgs {
-    pub async fn execute(&self) -> Result<ExitCode> {
+    pub fn execute_sync(&self) -> ExitCode {
         let InitArgs { shell, when, rcfile } = self;
-        match shell_init(shell, when, rcfile).await {
+        match shell_init(shell, when, rcfile) {
             Ok(source) => writeln!(stdout(), "{source}"),
             Err(err) => writeln!(stdout(), "# Could not load source: {err}"),
         }
         .ok();
-        Ok(ExitCode::SUCCESS)
+        ExitCode::SUCCESS
+    }
+
+    pub async fn execute(&self) -> Result<ExitCode> {
+        Ok(self.execute_sync())
     }
 }
 
@@ -127,7 +131,11 @@ fn guard_source(
     output.join("\n")
 }
 
-async fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Result<String> {
+pub fn run_init_sync(shell: Shell, when: When, rcfile: Option<String>) -> ExitCode {
+    InitArgs { shell, when, rcfile }.execute_sync()
+}
+
+fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Result<String> {
     // Do not print any shell integrations for `.profile` as it can cause issues on launch
     if std::env::consts::OS == "linux" && matches!(rcfile.as_deref(), Some("profile")) {
         return Ok("".into());
@@ -143,6 +151,17 @@ async fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Resu
         let mut source = format!("# {PRODUCT_NAME} desktop app is not running; skipping shell integration\n");
         if when == &When::Pre && hands_over_post(shell) {
             // The post run would only reach the same verdict.
+            source.push_str(&format!("{}=''\n", post_handoff_variable(rcfile.as_deref())));
+        }
+        return Ok(source);
+    }
+
+    // When autocomplete is globally disabled or disabled for this specific terminal
+    // (e.g. VS Code or Otty), skip pre/post hooks completely so no fterm PTY or
+    // prompt wrapper fights the terminal's native shell integration.
+    if !*IS_SNAPSHOT_TEST && let Some(reason) = suppress_for_disabled_setting(&Context::new()) {
+        let mut source = format!("# {PRODUCT_NAME} skipped shell integration ({reason})\n");
+        if when == &When::Pre && hands_over_post(shell) {
             source.push_str(&format!("{}=''\n", post_handoff_variable(rcfile.as_deref())));
         }
         return Ok(source);

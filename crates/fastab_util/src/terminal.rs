@@ -245,7 +245,7 @@ impl Terminal {
             Some("iTerm.app") => return Some(Terminal::Iterm),
             Some("Apple_Terminal") => return Some(Terminal::TerminalApp),
             Some("Hyper") => return Some(Terminal::Hyper),
-            Some("vscode") => match std::env::var("TERM_PROGRAM_VERSION").ok().as_deref() {
+            Some("vscode") => match env.get("TERM_PROGRAM_VERSION").ok().as_deref() {
                 Some(v) if v.contains("insiders") => return Some(Terminal::VSCodeInsiders),
                 _ => return Some(Terminal::VSCode),
             },
@@ -257,6 +257,10 @@ impl Terminal {
             Some("otty") => return Some(Terminal::Otty),
             _ => (),
         };
+
+        if env.get_os("OTTY_SHELL_INTEGRATION").is_some() {
+            return Some(Terminal::Otty);
+        }
 
         let terminals = match ctx.platform().os() {
             fastab_os_shim::Os::Mac => MACOS_TERMINALS,

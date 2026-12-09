@@ -15,7 +15,66 @@ use tracing::metadata::LevelFilter;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Synchronous zero-Tokio / zero-Clap / zero-`color_eyre` fast path for the
+/// four shell startup & prompt commands (`init`, `_ pre-cmd`,
+/// `_ should-figterm-launch`, `_ get-shell`). Any unrecognized flag or `--help`
+/// falls back to the full Clap CLI.
+fn try_execute_shell_hot_path() -> Option<ExitCode> {
+    use fastab_integrations::shell::When;
+    use fastab_os_shim::Context as OsContext;
+    use fastab_util::Shell;
+
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let strs: Vec<&str> = raw.iter().map(String::as_str).collect();
+    match strs.as_slice() {
+        ["init", shell, when] | ["init", shell, when, "--rcfile", _] => {
+            let shell = match *shell {
+                "bash" => Shell::Bash,
+                "zsh" => Shell::Zsh,
+                "fish" => Shell::Fish,
+                "nu" => Shell::Nu,
+                _ => return None,
+            };
+            let when = match *when {
+                "pre" => When::Pre,
+                "post" => When::Post,
+                _ => return None,
+            };
+            let rcfile = match strs.get(4).copied() {
+                Some(val) if val.starts_with('-') => return None,
+                Some(val) => Some(val.to_owned()),
+                None => None,
+            };
+            fastab_settings::sqlite::prefer_direct_connections();
+            Some(cli::init::run_init_sync(shell, when, rcfile))
+        },
+        ["_" | "internal", "pre-cmd"] => {
+            fastab_settings::sqlite::prefer_direct_connections();
+            Some(cli::internal::pre_cmd_sync(None))
+        },
+        ["_" | "internal", "pre-cmd", "--alias", alias] if *alias != "-h" && *alias != "--help" => {
+            fastab_settings::sqlite::prefer_direct_connections();
+            Some(cli::internal::pre_cmd_sync(Some((*alias).to_owned())))
+        },
+        ["_" | "internal", "should-figterm-launch"] => {
+            fastab_settings::sqlite::prefer_direct_connections();
+            Some(cli::internal::should_figterm_launch::should_figterm_launch(
+                &OsContext::new(),
+            ))
+        },
+        ["_" | "internal", "get-shell"] => {
+            fastab_settings::sqlite::prefer_direct_connections();
+            Some(cli::internal::get_shell_sync())
+        },
+        _ => None,
+    }
+}
+
 fn main() -> Result<ExitCode> {
+    if let Some(code) = try_execute_shell_hot_path() {
+        return Ok(code);
+    }
+
     color_eyre::install()?;
 
     let mut args = std::env::args();

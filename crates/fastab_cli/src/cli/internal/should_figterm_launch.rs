@@ -242,6 +242,15 @@ pub fn should_figterm_launch_exit_status(ctx: &Context, quiet: bool) -> u8 {
         return 1;
     }
 
+    if !cfg!(test)
+        && let Some(reason) = crate::util::desktop::suppress_for_disabled_setting(ctx)
+    {
+        if !quiet {
+            writeln!(stdout(), "❌ {reason}").ok();
+        }
+        return 1;
+    }
+
     if env.get_os(Q_TERM_DISABLED).is_some() {
         if !quiet {
             writeln!(stdout(), "❌ {Q_TERM_DISABLED}").ok();

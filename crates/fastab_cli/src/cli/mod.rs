@@ -8,7 +8,7 @@ mod doctor;
 #[cfg(feature = "engine-cli")]
 mod engine;
 mod hook;
-mod init;
+pub mod init;
 mod installation;
 mod integrations;
 pub mod internal;
