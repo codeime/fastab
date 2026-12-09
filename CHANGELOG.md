@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.0.27-beta.6
+
+- change: Settings and the first-run permission page now follow SnipLite more closely. Icons are drawn line symbols instead of emoji, the real app icon appears on the About, update and permission pages, and choices such as language, sort order and update frequency are pop-up menus. The window keeps one size and is titled after the page on show.
+- change: the permission page shows one card per permission, marked Required or Optional, with the next step highlighted. When the last required permission is granted, an "All set" page appears and opens the settings after 6 seconds. Shell integration no longer waits for Accessibility.
+- fix: "Launch at Login" shows what macOS actually has, including changes made in System Settings → Login Items. If macOS refuses the change, the switch stays off and the reason appears under it.
+- fix: permissions are checked again whenever the Settings window comes to the front, and a permission revoked while it is open now shows without reopening it.
+- fix: on light themes, permission status labels were dark blocks. They now use the theme's colors.
+- fix: while an update is on offer, the Updates page no longer shows its install and cancel buttons twice.
+
 ## v0.0.26
 
 - perf: closing Settings now gives its memory back. Settings runs in its own process, which exits when the window closes, so FasTab's main process no longer stays about 12 MB larger after you open it. While the window is open, Activity Monitor shows a second FasTab with about 50 MB. On the machine we tested, opening the window took about 0.3 s, or about 0.75 s when nothing was cached. The first time you open the menu bar menu still adds about 6 MB to the main process, once.
