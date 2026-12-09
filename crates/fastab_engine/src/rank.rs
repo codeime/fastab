@@ -430,6 +430,8 @@ impl Frecency {
     }
 }
 
+const EMPTY_SEGMENT_ID: u32 = u32::MAX;
+
 impl NextWords {
     fn counts(&self, prefix: &str) -> NextWordCounts<'_> {
         let missing = NextWordCounts {
@@ -441,8 +443,13 @@ impl NextWords {
         };
         if !prefix.is_empty() {
             for segment in prefix.split(' ') {
-                let Some(&segment_id) = self.words.get(segment) else {
-                    return missing;
+                let segment_id = if segment.is_empty() {
+                    EMPTY_SEGMENT_ID
+                } else {
+                    let Some(&id) = self.words.get(segment) else {
+                        return missing;
+                    };
+                    id
                 };
                 match node.child_position(segment_id) {
                     Ok(index) => node = &self.nodes[node.children[index].1 as usize],
@@ -466,7 +473,11 @@ impl NextWords {
     }
 
     fn child(&mut self, parent: usize, segment: &str) -> usize {
-        let segment_id = self.word_id(segment);
+        let segment_id = if segment.is_empty() {
+            EMPTY_SEGMENT_ID
+        } else {
+            self.word_id(segment)
+        };
         match self.nodes[parent].child_position(segment_id) {
             Ok(index) => self.nodes[parent].children[index].1 as usize,
             Err(index) => {
