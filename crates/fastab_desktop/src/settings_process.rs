@@ -305,7 +305,8 @@ pub(crate) fn run_window_process(socket: &Path, runtime: &tokio::runtime::Runtim
 
     // Entered rather than `block_on`, for the reason in `main`.
     let _runtime = runtime.enter();
-    let application = Application::new();
+    // The window's icons are SVGs, which GPUI loads through its asset source.
+    let application = Application::new().with_assets(crate::settings_ui::SettingsAssets);
     let reopen = proxy.clone();
     application.on_reopen(move |_cx| {
         reopen

@@ -20,6 +20,11 @@ const BUILTIN_LIGHT: Chrome = Chrome {
     accent_text: 0xffffff,
     track_off: 0xd1d1d6,
     selection: 0xe1edfc,
+    success: LIGHT_STATUS.0,
+    success_bg: LIGHT_STATUS.1,
+    warning: LIGHT_STATUS.2,
+    warning_bg: LIGHT_STATUS.3,
+    danger: LIGHT_STATUS.4,
 };
 
 const BUILTIN_DARK: Chrome = Chrome {
@@ -34,7 +39,18 @@ const BUILTIN_DARK: Chrome = Chrome {
     accent_text: 0xffffff,
     track_off: 0x48484a,
     selection: 0x19364f,
+    success: DARK_STATUS.0,
+    success_bg: DARK_STATUS.1,
+    warning: DARK_STATUS.2,
+    warning_bg: DARK_STATUS.3,
+    danger: DARK_STATUS.4,
 };
+
+/// Status colors (success, its soft fill, warning, its soft fill, danger).
+/// The foregrounds are the system greens/oranges/reds, darkened on light
+/// surfaces so small status labels stay readable.
+const LIGHT_STATUS: (u32, u32, u32, u32, u32) = (0x248a3d, 0xe3f5e7, 0xb25000, 0xfff1dc, 0xd70015);
+const DARK_STATUS: (u32, u32, u32, u32, u32) = (0x30d158, 0x1c3d2a, 0xff9f0a, 0x3d2e16, 0xff453a);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThemeAppearance {
@@ -150,6 +166,11 @@ pub(super) struct Chrome {
     pub(super) accent_text: u32,
     pub(super) track_off: u32,
     pub(super) selection: u32,
+    pub(super) success: u32,
+    pub(super) success_bg: u32,
+    pub(super) warning: u32,
+    pub(super) warning_bg: u32,
+    pub(super) danger: u32,
 }
 
 impl Chrome {
@@ -205,6 +226,7 @@ impl Palette {
             mix(self.background, 0xffffff, 0.55)
         };
         let selection = accessible_selection(self.background, self.selected, self.accent, self.text);
+        let status = if dark { DARK_STATUS } else { LIGHT_STATUS };
 
         Chrome {
             bg: self.background,
@@ -226,6 +248,11 @@ impl Palette {
                 mix(self.background, self.text, 0.18)
             },
             selection,
+            success: status.0,
+            success_bg: mix(card, status.0, if dark { 0.22 } else { 0.14 }),
+            warning: status.2,
+            warning_bg: mix(card, status.2, if dark { 0.22 } else { 0.14 }),
+            danger: status.4,
         }
     }
 }
@@ -522,6 +549,25 @@ mod tests {
                 assert!(
                     chrome.bg != chrome.card || contrast_ratio(chrome.separator, chrome.card) >= 1.2,
                     "{} card needs a distinct fill or border",
+                    theme.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn status_labels_stay_readable_on_their_fills() {
+        for system_dark in [false, true] {
+            for theme in THEMES {
+                let chrome = Chrome::for_theme(theme.id, system_dark);
+                assert!(
+                    contrast_ratio(chrome.success_bg, chrome.success) >= 3.0,
+                    "{} success label",
+                    theme.id
+                );
+                assert!(
+                    contrast_ratio(chrome.warning_bg, chrome.warning) >= 3.0,
+                    "{} warning label",
                     theme.id
                 );
             }
