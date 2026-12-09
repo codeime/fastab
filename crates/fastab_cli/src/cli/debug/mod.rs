@@ -24,7 +24,6 @@ use fastab_util::{
     APP_BUNDLE_NAME, APP_PROCESS_NAME, CLI_BINARY_NAME, LEGACY_PTY_BINARY_NAME, PRODUCT_NAME, PTY_BINARY_NAME, Shell,
     directories,
 };
-use owo_colors::OwoColorize;
 use tempfile::{NamedTempFile, TempDir};
 use tracing::error;
 
