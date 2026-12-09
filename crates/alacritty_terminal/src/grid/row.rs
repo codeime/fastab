@@ -475,6 +475,6 @@ mod tests {
 
     #[test]
     fn row_size_stays_compact() {
-        assert_eq!(std::mem::size_of::<Row<Cell>>(), 40);
+        assert_eq!(std::mem::size_of::<super::Row<Cell>>(), 40);
     }
 }
