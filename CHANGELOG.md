@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.0.27-beta.7
+
+- change: Settings use a sidebar on the left, as macOS System Settings does, with the page title above the content. Pages and their options are unchanged.
+- change: the first-run permission page fits on one screen. Each permission is one row with a short description; the step-by-step Accessibility instructions are on the Permissions page, and a one-line hint shows until Accessibility is granted.
+
 ## v0.0.27-beta.6
 
 - change: Settings and the first-run permission page now follow SnipLite more closely. Icons are drawn line symbols instead of emoji, the real app icon appears on the About, update and permission pages, and choices such as language, sort order and update frequency are pop-up menus. The window keeps one size and is titled after the page on show.
