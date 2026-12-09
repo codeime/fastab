@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.0.27-beta.5
+
+- feat: redesigned native Settings window in macOS System Settings style with a top preference toolbar, colored icon tiles, grouped cards with inset separators, and dedicated Appearance, General, Completion, Permissions, Updates, and About tabs.
+- feat: built-in GitHub Releases updater in Settings -> Updates (works on ad-hoc signed and beta builds too), with automatic check scheduling (daily/weekly/monthly), bilingual release notes, streaming download progress, signature verification, and atomic in-place replacement that preserves live IME sessions when unchanged.
+- perf: reduced `fterm` per-tab memory footprint under 2 MB (35–39% lower than v0.0.26) and sped up warm completions to ~0.6–1.1 ms with GPUI row width caching.
+- perf: zero-fork shell integration stand-down when FasTab is not running, synchronous zero-Tokio CLI fast paths for `ftab init` / `pre-cmd`, and per-terminal disable support (VS Code, Otty).
+- fix: updated Accessibility permission guide for macOS 27.3+ where drag-to-list is no longer available.
+
 ## v0.0.26
 
 - perf: closing Settings now gives its memory back. Settings runs in its own process, which exits when the window closes, so FasTab's main process no longer stays about 12 MB larger after you open it. While the window is open, Activity Monitor shows a second FasTab with about 50 MB. On the machine we tested, opening the window took about 0.3 s, or about 0.75 s when nothing was cached. The first time you open the menu bar menu still adds about 6 MB to the main process, once.
