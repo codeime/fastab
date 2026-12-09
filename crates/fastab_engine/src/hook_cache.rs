@@ -608,13 +608,12 @@ mod tests {
         };
         let expected = std::mem::size_of::<String>()
             + "tool-spec".len()
-            + std::mem::size_of::<CacheEntry<Spec>>()
-            + spec.allocated_bytes()
-            - std::mem::size_of::<Spec>();
+            + std::mem::size_of::<CacheEntry<Arc<Spec>>>()
+            + spec.allocated_bytes();
         cache.spec_cache.lock().unwrap_or_else(|err| err.into_inner()).insert(
             "tool-spec".into(),
             CacheEntry {
-                value: spec,
+                value: Arc::new(spec),
                 fetched_at: Instant::now(),
             },
         );

@@ -1002,7 +1002,11 @@ mod tests {
             HASH_READ_BUFFER_SIZE * 2 + 17,
         ] {
             let bytes: Vec<u8> = (0..size).map(|index| u8::try_from(index % 251).unwrap()).collect();
-            assert_eq!(sha256_reader(&mut bytes.as_slice()).unwrap(), sha256_hex(&bytes));
+            let mut buffer = vec![0u8; HASH_READ_BUFFER_SIZE];
+            assert_eq!(
+                sha256_reader(&mut bytes.as_slice(), &mut buffer).unwrap(),
+                sha256_hex(&bytes)
+            );
         }
     }
 
@@ -1036,7 +1040,8 @@ mod tests {
             interrupt_next: true,
             interruptions: 0,
         };
-        assert_eq!(sha256_reader(&mut reader).unwrap(), sha256_hex(bytes));
+        let mut buffer = vec![0u8; HASH_READ_BUFFER_SIZE];
+        assert_eq!(sha256_reader(&mut reader, &mut buffer).unwrap(), sha256_hex(bytes));
         assert!(reader.interruptions > 1);
         assert!(reader.bytes.is_empty());
     }
@@ -1055,7 +1060,8 @@ mod tests {
             }
         }
 
-        let error = sha256_reader(&mut FailingReader(true)).unwrap_err();
+        let mut buffer = vec![0u8; HASH_READ_BUFFER_SIZE];
+        let error = sha256_reader(&mut FailingReader(true), &mut buffer).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(error.to_string(), "fixture read failure");
     }

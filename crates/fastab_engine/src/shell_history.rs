@@ -417,10 +417,13 @@ mod tests {
         let path = write(dir.path(), ".zsh_history", history);
         let (bytes, cut) = read_tail(&path, 20).unwrap();
         assert!(cut);
-        assert_eq!(zsh_rows(&bytes, cut), vec!["whole"]);
+        assert_eq!(zsh_rows(&bytes, cut, usize::MAX), vec!["whole"]);
         let (bytes, cut) = read_tail(&path, 1024).unwrap();
         assert!(!cut);
-        assert_eq!(zsh_rows(&bytes, cut), vec!["first line\\nsecond line", "whole"]);
+        assert_eq!(
+            zsh_rows(&bytes, cut, usize::MAX),
+            vec!["first line\\nsecond line", "whole"]
+        );
     }
 
     #[test]
