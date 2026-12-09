@@ -380,7 +380,6 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
 
     let webview_manager = WebviewManager::new(ctx, defer_dashboard_for_modern_login_item);
     let setup = webview_manager.prepare().await.expect("desktop services");
-    update::start_automatic_checks(setup.proxy.clone());
     Ok(Launch {
         setup,
         _log_guard: log_guard,

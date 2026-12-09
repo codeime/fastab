@@ -641,6 +641,21 @@ fn section_card(
         })
 }
 
+/// Compatibility wrappers used by `settings_ui::ai`.
+fn card(title: &str, chrome: Chrome, children: impl IntoElement) -> impl IntoElement {
+    section_card(Some(title), None, chrome, children)
+}
+
+fn row(
+    label: &str,
+    description: Option<&str>,
+    chrome: Chrome,
+    last: bool,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    setting_row(None, label, description, chrome, last, false, control)
+}
+
 /// Inset hairline divider inside a grouped card: starts under the text column
 /// (48px from left when rows have icon tiles), matching macOS System Settings.
 fn inset_divider(chrome: Chrome, with_icon: bool) -> impl IntoElement {

@@ -546,6 +546,7 @@ fn autocomplete_should_run() -> bool {
 }
 
 pub fn run(host: Entity<DesktopHost>, event_rx: crate::event_loop::EventLoopReceiver, cx: &mut App) {
+    crate::update::start_automatic_checks(host.read(cx).proxy.clone());
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
         let mut dispatched = 0;
