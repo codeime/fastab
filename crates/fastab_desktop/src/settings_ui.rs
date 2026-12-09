@@ -2390,6 +2390,7 @@ fn update_release_card(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bool_row(
     icon: Option<(&'static str, u32)>,
     label: &str,

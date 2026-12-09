@@ -577,10 +577,7 @@ fn unpack_and_verify(
     let new_ime_plist = staged_app.join("Contents/Helpers/FastabInputMethod.app/Contents/Info.plist");
     let old_digest = read_plist_string(&old_ime_plist, "FastabCodeDigest");
     let new_digest = read_plist_string(&new_ime_plist, "FastabCodeDigest");
-    let restart_ime = match (old_digest, new_digest) {
-        (Some(a), Some(b)) if !a.is_empty() && a == b => false,
-        _ => true,
-    };
+    let restart_ime = !matches!((old_digest, new_digest), (Some(a), Some(b)) if !a.is_empty() && a == b);
 
     Ok(StagedApp {
         staging_dir: staging_dir.to_path_buf(),
