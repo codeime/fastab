@@ -69,7 +69,7 @@ const NS_IMAGE_SCALE_PROPORTIONALLY: u64 = 3;
 /// 0 unknown, 1 Up, 2 Left, 3 Right.
 static ARROW_DIRECTION: AtomicI8 = AtomicI8::new(0);
 static PANEL_HIDDEN: AtomicBool = AtomicBool::new(false);
-static CHIP: Mutex<Option<usize>> = Mutex::new(None);
+static LAST_TARGET: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
 
 /// Same mask as the overlay: click/drag must not activate FasTab.
 const NS_WINDOW_STYLE_NONACTIVATING_PANEL: u64 = 1 << 7;
@@ -322,6 +322,7 @@ fn present_card_at(target: (f64, f64, f64, f64), direction: GuideDirection) {
         autoreleasepool(|| build_card_content(content, direction));
 
         *PANEL.lock().unwrap_or_else(|err| err.into_inner()) = Some(panel as usize);
+        *LAST_TARGET.lock().unwrap_or_else(|err| err.into_inner()) = Some(target);
         PANEL_HIDDEN.store(false, Ordering::SeqCst);
         update_direction(direction);
         let _: () = msg_send![panel, orderFrontRegardless];
@@ -369,6 +370,7 @@ fn hide_panel_temporarily() {
     if PANEL_HIDDEN.swap(true, Ordering::SeqCst) {
         return;
     }
+    *LAST_TARGET.lock().unwrap_or_else(|err| err.into_inner()) = None;
     if let Some(panel) = panel_ptr() {
         unsafe {
             let _: () = msg_send![panel, setAlphaValue: 0.0f64];
@@ -381,6 +383,7 @@ fn show_panel_again(target: (f64, f64, f64, f64), direction: GuideDirection) {
     if !PANEL_HIDDEN.swap(false, Ordering::SeqCst) {
         return;
     }
+    *LAST_TARGET.lock().unwrap_or_else(|err| err.into_inner()) = Some(target);
     if let Some(panel) = panel_ptr() {
         let end_rect = rect_from_tuple(target);
         let start_rect = slide_offset_rect(end_rect, direction, 14.0);
@@ -663,8 +666,9 @@ fn add_animated_hand(parent: id, row_frame: NSRect) {
     if symbol.is_null() {
         return;
     }
+    let hand_cls = Class::get("ECAccessibilityHandView").unwrap_or_else(|| class!(NSImageView));
     unsafe {
-        let hand: id = msg_send![class!(NSImageView), new];
+        let hand: id = msg_send![hand_cls, new];
         let _: () = msg_send![hand, setTag: HAND_TAG];
         let _: () = msg_send![hand, setImage: symbol];
         let _: () = msg_send![hand, setEditable: NO];
@@ -961,7 +965,6 @@ fn add_drag_row(parent: id, frame: NSRect) {
             -8.0,
         );
 
-        *CHIP.lock().unwrap_or_else(|err| err.into_inner()) = Some(view as usize);
         adopt_subview(parent, view);
     }
 }
@@ -1089,6 +1092,15 @@ fn register_classes() {
                 decl.add_method(
                     sel!(acceptsFirstMouse:),
                     accepts_first_mouse as extern "C" fn(&Object, Sel, id) -> BOOL,
+                );
+            }
+            decl.register();
+        }
+        if let Some(mut decl) = ClassDecl::new("ECAccessibilityHandView", class!(NSImageView)) {
+            unsafe {
+                decl.add_method(
+                    sel!(hitTest:),
+                    pass_through_hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id,
                 );
             }
             decl.register();
@@ -1454,6 +1466,10 @@ extern "C" fn accepts_first_mouse(_this: &Object, _sel: Sel, _event: id) -> BOOL
     YES
 }
 
+extern "C" fn pass_through_hit_test(_this: &Object, _sel: Sel, _point: NSPoint) -> id {
+    nil
+}
+
 extern "C" fn hit_test(this: &Object, _sel: Sel, point: NSPoint) -> id {
     unsafe {
         let this_id = view_id(this);
@@ -1551,11 +1567,18 @@ fn schedule_tick(epoch: u64) {
                 update_direction(direction);
                 if PANEL_HIDDEN.load(Ordering::SeqCst) {
                     show_panel_again(docked, direction);
-                } else if let Some(panel) = panel_ptr() {
-                    let target = rect_from_tuple(docked);
-                    unsafe {
-                        let current: NSRect = msg_send![panel, frame];
-                        if !rects_close(current, target) {
+                } else {
+                    let moved = {
+                        let mut slot = LAST_TARGET.lock().unwrap_or_else(|err| err.into_inner());
+                        let changed = slot.is_none_or(|prev| !frames_close(prev, docked));
+                        if changed {
+                            *slot = Some(docked);
+                        }
+                        changed
+                    };
+                    if moved && let Some(panel) = panel_ptr() {
+                        let target = rect_from_tuple(docked);
+                        unsafe {
                             let _: () = msg_send![panel, setFrame: target display: YES];
                         }
                     }
@@ -1586,7 +1609,7 @@ fn dismiss_guide(close_settings: bool) {
     PANEL_HIDDEN.store(false, Ordering::SeqCst);
     SETTINGS_MISSING.store(0, Ordering::SeqCst);
     ARROW_DIRECTION.store(0, Ordering::SeqCst);
-    *CHIP.lock().unwrap_or_else(|err| err.into_inner()) = None;
+    *LAST_TARGET.lock().unwrap_or_else(|err| err.into_inner()) = None;
     dismiss_panel_only();
     if close_settings {
         terminate_system_settings();
@@ -1907,13 +1930,6 @@ fn point_in_size(point: (f64, f64), size: (f64, f64)) -> bool {
 
 fn frames_close(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
     (a.0 - b.0).abs() < 1.0 && (a.1 - b.1).abs() < 1.0 && (a.2 - b.2).abs() < 1.0 && (a.3 - b.3).abs() < 1.0
-}
-
-fn rects_close(a: NSRect, b: NSRect) -> bool {
-    (a.origin.x - b.origin.x).abs() < 1.0
-        && (a.origin.y - b.origin.y).abs() < 1.0
-        && (a.size.width - b.size.width).abs() < 1.0
-        && (a.size.height - b.size.height).abs() < 1.0
 }
 
 fn primary_screen_height() -> f64 {
