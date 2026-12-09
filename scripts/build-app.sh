@@ -176,8 +176,14 @@ fi
 # source/IR generation across rustc's include_bytes! reads and the resource
 # snapshot copied into the final app.
 if [ "$SPECS_IR_PUBLISHED_BY_SYNC" = "0" ]; then
-  info "Compiling spec IR..."
-  node "${REPO_DIR}/scripts/compile-spec-ir.mjs"
+  if [ "${FASTAB_REUSE_SPECS_IR:-0}" = "1" ] \
+    && [ -f "${REPO_DIR}/bundle/specs-ir/index.json" ] \
+    && [ -f "${REPO_DIR}/bundle/specs-ir/typed-hooks.json" ]; then
+    info "Reusing cached spec IR..."
+  else
+    info "Compiling spec IR..."
+    node "${REPO_DIR}/scripts/compile-spec-ir.mjs"
+  fi
 else
   info "Using the source/IR pair published together by the spec sync..."
 fi

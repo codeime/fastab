@@ -930,6 +930,13 @@ fn underline_prefix(runs: &[TextRun], index: usize, char_count: usize) -> Option
 
 type ObservedIconViewport = std::rc::Rc<std::cell::RefCell<Option<((u64, u64), Range<usize>)>>>;
 
+struct RowWidthCache {
+    key: ((u64, u64), u32, SharedString, String),
+    widths: std::collections::HashMap<usize, (f32, f32)>,
+}
+
+type SharedRowWidthCache = std::rc::Rc<std::cell::RefCell<Option<RowWidthCache>>>;
+
 pub struct SuggestionList {
     pub state: Entity<OverlayState>,
     scroll_handle: UniformListScrollHandle,
@@ -943,6 +950,7 @@ pub struct SuggestionList {
     pub(crate) last_requested_size: Option<(f32, f32)>,
     last_icon_range: ObservedIconViewport,
     common_prefix_cache: Option<((u64, u64), usize, String, String)>,
+    row_widths: SharedRowWidthCache,
 }
 
 /// UniformList also calls its row renderer to measure an offscreen sample.
@@ -991,6 +999,7 @@ impl SuggestionList {
             last_requested_size: None,
             last_icon_range: Default::default(),
             common_prefix_cache: None,
+            row_widths: Default::default(),
         }
     }
 }
@@ -1003,6 +1012,7 @@ impl Render for SuggestionList {
             self.scroll_snapshot = None;
             self.common_prefix_cache = None;
             self.last_icon_range.borrow_mut().take();
+            self.row_widths.borrow_mut().take();
             return div().id("ec-overlay-hidden").w(px(1.)).h(px(1.));
         }
 
@@ -1134,9 +1144,29 @@ impl Render for SuggestionList {
                             let state = state.clone();
                             let click = click.clone();
                             let suggestion_font_family = font_family.clone();
+                            let insertion_search: SharedString = overlay.search_term.clone().into();
+                            let row_widths = self.row_widths.clone();
+                            {
+                                let mut cache = row_widths.borrow_mut();
+                                let cache_valid = cache.as_ref().is_some_and(|entry| {
+                                    entry.key.0 == icon_revision
+                                        && entry.key.1 == font_size.to_bits()
+                                        && entry.key.2 == suggestion_font_family
+                                        && entry.key.3 == typed_path
+                                });
+                                if !cache_valid {
+                                    *cache = Some(RowWidthCache {
+                                        key: (
+                                            icon_revision,
+                                            font_size.to_bits(),
+                                            suggestion_font_family.clone(),
+                                            typed_path.clone(),
+                                        ),
+                                        widths: std::collections::HashMap::new(),
+                                    });
+                                }
+                            }
                             move |range, window, cx| {
-                                // One copy per visible range; rows share it.
-                                let insertion_search: SharedString = state.read(cx).search_term.clone().into();
                                 range
                                     .filter_map(|ix| {
                                         let mut content_key = std::collections::hash_map::DefaultHasher::new();
@@ -1166,6 +1196,7 @@ impl Render for SuggestionList {
                                             window,
                                             cx,
                                             row_scroll,
+                                            &row_widths,
                                             content_key,
                                             ix == overlay.selected,
                                             ix == 0 && overlay.has_ai_promotion(),
@@ -1286,6 +1317,7 @@ fn suggestion_row(
     window: &Window,
     cx: &gpui::App,
     row_scroll: Entity<RowScrollState>,
+    row_widths: &SharedRowWidthCache,
     content_key: u64,
     is_selected: bool,
     is_ai_promoted: bool,
@@ -1346,24 +1378,39 @@ fn suggestion_row(
     let runs = name_runs(title_name, highlight, fuzzy, common_prefix);
     let (title_text, title_highlights) = suggestion_title_highlights(&runs, text, match_text, match_bg);
     let available = (list_width - row_pad_left(font_size) - icon_size - 5.0).max(1.0);
-    let title_style = gpui::TextStyle {
-        font_family: font_family.clone(),
-        ..Default::default()
-    };
-    let measured_width = |value: &str| {
-        f32::from(
-            window
-                .text_system()
-                .layout_line(value, px(font_size), &[title_style.to_run(value.len())], None)
-                .width,
-        )
-    };
     let show_hint = !item.args_hint.is_empty();
-    let name_width = measured_width(&title_text);
-    let hint_width = if show_hint {
-        measured_width(&item.args_hint)
-    } else {
-        0.0
+    let cached_widths = row_widths
+        .borrow()
+        .as_ref()
+        .and_then(|cache| cache.widths.get(&ix).copied());
+    let (name_width, hint_width) = match cached_widths {
+        Some(widths) => widths,
+        None => {
+            let title_style = gpui::TextStyle {
+                font_family: font_family.clone(),
+                ..Default::default()
+            };
+            let measured_width = |value: &str| {
+                f32::from(
+                    window
+                        .text_system()
+                        .layout_line(value, px(font_size), &[title_style.to_run(value.len())], None)
+                        .width,
+                )
+            };
+            let widths = (
+                measured_width(&title_text),
+                if show_hint {
+                    measured_width(&item.args_hint)
+                } else {
+                    0.0
+                },
+            );
+            if let Some(cache) = row_widths.borrow_mut().as_mut() {
+                cache.widths.insert(ix, widths);
+            }
+            widths
+        },
     };
     let content_width = name_width + if show_hint { 5.0 + hint_width } else { 0.0 };
     let overflows = content_width > available;
@@ -2147,6 +2194,7 @@ mod tests {
                     window,
                     cx,
                     self.row.clone(),
+                    &SharedRowWidthCache::default(),
                     0,
                     true,
                     overlay.has_ai_promotion(),

@@ -233,7 +233,7 @@ jobs:
       # pnpm install and the ~42 s IR compile.
       - name: Restore compiled spec IR cache
         id: specs-ir-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: bundle/specs-ir
           key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
@@ -328,11 +328,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ci-dist
+          shared-key: ci-dist
 
       - name: Restore compiled spec IR cache
         id: specs-ir-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: bundle/specs-ir
           key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}

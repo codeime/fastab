@@ -118,13 +118,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/Homebrew/downloads
-          key: brew-${{ runner.arch }}-bash-create-dmg-fish-jq-protobuf-shellcheck-zsh-v1
+          key: brew-${{ runner.arch }}-bash-create-dmg-jq-protobuf-v1
 
       - name: Install build dependencies
         env:
           HOMEBREW_NO_REQUIRE_TAP_TRUST: 1
           HOMEBREW_NO_AUTO_UPDATE: 1
-        run: brew install bash create-dmg fish jq protobuf shellcheck zsh
+        run: brew install bash create-dmg jq protobuf
 
       - name: Cache Sparkle framework
         uses: actions/cache@v6
@@ -139,7 +139,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: arm64-dmg
+          shared-key: ci-dist
+
+      - name: Restore compiled spec IR cache
+        id: specs-ir-cache
+        uses: actions/cache@v6
+        with:
+          path: bundle/specs-ir
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v6.0.10
@@ -187,6 +194,7 @@ jobs:
           SPARKLE_APPCAST_URL: https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml
           POSTHOG_ENDPOINT: ${{ secrets.POSTHOG_ENDPOINT }}
           POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          FASTAB_REUSE_SPECS_IR: ${{ steps.specs-ir-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
           if [[ "$SPARKLE_CAPABLE" == "true" && "$RELEASE_TAG" != *-* ]]; then
             export SPARKLE_AUTOMATIC_CHECKS=true
