@@ -90,7 +90,7 @@ Then:
 
 On first launch, FasTab sets up the bundled CLI binaries, shell integration,
 and login startup entries. The input method is optional — install it from Settings →
-Behavior, or with `ftab integrations install input-method`, for Ghostty, Kitty,
+Permissions, or with `ftab integrations install input-method`, for Ghostty, Kitty,
 WezTerm, Zed, Alacritty, and Otty. To verify the installation, run:
 
 ```bash
@@ -134,8 +134,8 @@ Settings and click **Grant Accessibility**. That opens:
 > On macOS 26 and earlier the same list is named **Accessibility**. Grant still
 > opens it.
 
-and floats a card you can drag **FasTab** from into the list. The app never
-opens that pane on its own.
+and guides you through adding **FasTab** to the list (drag card or `+` button,
+depending on your macOS version). The app never opens that pane on its own.
 
 FasTab is a **separate product** from Easy Complete. Both can be installed
 at the same time (`app.fastab` vs `dev.emmmm.easy-complete`). Grant
@@ -171,7 +171,10 @@ suggestions appear inline as you type.
 | `Esc`           | Dismiss the popup                 |
 
 The native settings window is available from the **FasTab menu bar icon**
-(system tray).
+(system tray), with dedicated tabs for **Appearance**, **General**, **Completion**,
+**Permissions**, **Updates**, and **About**. Built-in updates check GitHub Releases
+directly (including ad-hoc signed builds), verify bundle identity and code
+signature, and swap the app in place without restarting an unchanged input method.
 
 Useful CLI commands:
 
@@ -189,7 +192,7 @@ Most terminals work out of the box via the PTY integration — including iTerm2,
 Terminal, VS Code, Cursor, ChatGPT (Codex), and JetBrains IDE terminals. Terminals that
 bypass the standard PTY path (**Ghostty, Kitty, WezTerm, Zed, Alacritty, Otty**)
 additionally rely on the bundled input method for cursor tracking. Install it from
-Settings → Behavior, or with `ftab integrations install input-method`.
+Settings → Permissions, or with `ftab integrations install input-method`.
 
 ---
 

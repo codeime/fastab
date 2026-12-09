@@ -1,18 +1,37 @@
-# Release Signing and Sparkle Updates
+# Release Signing and In-App Updates
 
 The release workflow accepts only `v<major>.<minor>.<patch>` tags and the
 `v<version>-(alpha|beta|rc)[.<suffix>]` prerelease forms. This matches the
 versioned download URLs generated for the website and README; unprefixed or
 unrecognized channels fail before packaging.
 
-Pushing a `v*` tag always publishes an ARM64 DMG to the GitHub Release. Developer
-ID signing, notarization, and Sparkle are optional: each is used only when its
-secrets are present. A first release with no previous assets publishes a
-full-update-only appcast (no `.delta` files).
+Pushing a `v*` tag always publishes an ARM64 DMG and bilingual release notes
+(`### 更新内容` from `CHANGELOG.zh-CN.md` + `### What's new` from `CHANGELOG.md`)
+to the GitHub Release. Developer ID signing, notarization, and legacy Sparkle
+appcast generation are optional: each is used only when its secrets are present.
 
 Without Developer ID secrets the workflow keeps the ad-hoc signature from
 `scripts/build-app.sh` and the Release notes tell users to clear Gatekeeper
 quarantine with `xattr -dr com.apple.quarantine`.
+
+## Built-in GitHub Releases Updater
+
+The desktop app (`crates/fastab_desktop/src/update.rs`) checks GitHub Releases
+directly (`https://api.github.com/repos/codeime/easy-complete/releases?per_page=30`)
+without requiring Sparkle or Developer ID signing:
+
+- **Channels**: Stable builds follow published non-prerelease tags; prerelease
+  builds (`-alpha`, `-beta`, `-rc`) also include newer prereleases.
+- **Release notes**: Settings → Updates displays `### 更新内容` in Chinese and
+  `### What's new` in English (falling back to the release body before `---`).
+- **Verification & swap**: Downloads `Fastab-<version>-arm64.dmg` (falling back
+  to `Fastab-arm64.dmg`), mounts and copies `Fastab.app`, verifies
+  `CFBundleIdentifier`, `CFBundleShortVersionString`, and
+  `codesign --verify --deep --strict`, strips `com.apple.quarantine`, preserves
+  the running IME process when `FastabCodeDigest` is unchanged, and swaps the
+  bundle atomically after exit.
+- **Automatic checks**: Configurable in Settings → Updates (`daily`, `weekly`,
+  `monthly`, or off), with per-version skip support.
 
 ## Optional GitHub Secrets
 

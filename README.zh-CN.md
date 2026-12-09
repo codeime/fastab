@@ -86,7 +86,7 @@ Native 构建是本仓库的 Apple Silicon DMG：
    ```
 
 首次启动时，FasTab 会设置随附的 CLI 二进制、shell 集成和登录启动项。输入法是可选项，
-可在设置 → 行为里安装，或运行 `ftab integrations install input-method`，供 Ghostty、Kitty、
+可在设置 → 权限里启用，或运行 `ftab integrations install input-method`，供 Ghostty、Kitty、
 WezTerm、Zed、Alacritty 和 Otty 使用。可以运行下面的命令确认安装状态：
 
 ```bash
@@ -127,8 +127,8 @@ FasTab 需要把补全浮层定位到你当前聚焦的终端窗口，这依赖 
 >
 > macOS 26 及更早，同一列表名为**辅助功能**。授予按钮仍会打开它。
 
-并把一张可拖拽的卡片停在列表旁边，把 **FasTab** 拖进去即可。启动、安装和菜单栏
-都不会自动打开系统设置。
+并引导你将 **FasTab** 添加进列表（按 macOS 版本提供拖拽卡片或 `+` 号添加引导）。
+启动、安装和菜单栏都不会自动打开系统设置。
 
 FasTab 和 Easy Complete 是**两个产品**，可以同时安装（`app.fastab` 与
 `dev.emmmm.easy-complete`）。请单独给 FasTab 授辅助功能——Easy Complete
@@ -159,7 +159,9 @@ FasTab，并**新开一个终端**。旧的 `ecterm` 标签里还带着 `Q_TERM`
 | `⇥` (Tab) / `→` | 采用高亮的建议 |
 | `Esc`           | 关闭补全浮层   |
 
-原生设置窗口可从**菜单栏的 FasTab 图标**打开。
+原生设置窗口可从**菜单栏的 FasTab 图标**打开，包含**外观、通用、补全、权限、更新、关于**六个标签页。
+内置更新器直接检查 GitHub Releases（ad-hoc 签名版同样可用），支持自动定时检查、中英双语更新日志、
+签名校验与原子替换，并在输入法未变更时保留已打开终端的光标连接。
 
 常用 CLI 命令：
 
@@ -175,8 +177,8 @@ ftab settings <key> <value>       # 修改某项设置
 
 大多数终端通过 PTY 集成开箱即用——包括 iTerm2、Apple Terminal、VS Code、Cursor、
 ChatGPT（Codex）以及 JetBrains IDE 终端。少数绕过标准 PTY 路径的终端（**Ghostty、Kitty、
-WezTerm、Zed、Alacritty、Otty**）还需要依赖随附的输入法来追踪光标位置。可在设置 → 行为里
-安装，或运行 `ftab integrations install input-method`。
+WezTerm、Zed、Alacritty、Otty**）还需要依赖随附的输入法来追踪光标位置。可在设置 → 权限里
+启用，或运行 `ftab integrations install input-method`。
 
 ---
 
