@@ -856,15 +856,7 @@ impl PlatformStateImpl {
         });
     }
 
-    fn recover_focused_terminal_window(&self) -> bool {
-        let Some(app) = macos_utils::window_server::frontmost_application() else {
-            return false;
-        };
-        // Hooks can arrive after focus moved away from a terminal. This is a
-        // normal skip, not an AX failure or a reason to query the background app.
-        if Terminal::from_bundle_id(&app.bundle_id).is_none() {
-            return false;
-        }
+    fn recover_focused_terminal_window(&self, app: &macos_utils::window_server::ApplicationSpecifier) -> bool {
         let already_tracked = self
             .focused_window
             .lock()
@@ -876,7 +868,7 @@ impl PlatformStateImpl {
         }
         if recovery_is_throttled(
             self.last_window_recovery_failure.lock().unwrap().as_ref(),
-            &app,
+            app,
             Instant::now(),
         ) {
             return false;
@@ -895,7 +887,7 @@ impl PlatformStateImpl {
                 "Focused terminal window is not at the normal level"
             );
             anyhow::ensure!(
-                macos_utils::window_server::is_frontmost_application(&app),
+                macos_utils::window_server::is_frontmost_application(app),
                 "Frontmost terminal changed during window recovery"
             );
             Ok(window)
@@ -914,7 +906,7 @@ impl PlatformStateImpl {
             },
             Err(err) => {
                 debug!(%err, pid = app.pid, bundle_id = %app.bundle_id, "Backing off focused terminal window recovery");
-                *self.last_window_recovery_failure.lock().unwrap() = Some((app, Instant::now()));
+                *self.last_window_recovery_failure.lock().unwrap() = Some((app.clone(), Instant::now()));
                 false
             },
         }
@@ -1160,36 +1152,31 @@ impl PlatformStateImpl {
         }
         // Checking the frontmost app does not walk its AX tree. Keep this
         // ahead of recovery and of both the AX and IME query routes.
-        let frontmost = macos_utils::window_server::frontmost_application();
-        if frontmost
-            .as_ref()
-            .and_then(|app| Terminal::from_bundle_id(&app.bundle_id))
-            .is_none_or(|terminal| {
-                fastab_settings::settings::get_bool_or(
-                    format!("integrations.{}.disabled", terminal.internal_id()),
-                    false,
-                )
-            })
-        {
+        let Some(frontmost) = macos_utils::window_server::frontmost_application() else {
+            return Ok(());
+        };
+        if Terminal::from_bundle_id(&frontmost.bundle_id).is_none_or(|terminal| {
+            fastab_settings::settings::get_bool_or(format!("integrations.{}.disabled", terminal.internal_id()), false)
+        }) {
             return Ok(());
         }
-        let ax_app = frontmost.filter(prefers_ax_caret_for_app);
+        let is_ax_app = prefers_ax_caret_for_app(&frontmost);
         {
             let mut diagnostics = self.ax_caret.lock().unwrap();
             diagnostics.position_refreshes = diagnostics.position_refreshes.saturating_add(1);
-            diagnostics.last_route = if ax_app.is_some() { "otty_ax" } else { "unresolved" };
+            diagnostics.last_route = if is_ax_app { "otty_ax" } else { "unresolved" };
         }
-        if !self.recover_focused_terminal_window() {
-            if let Some(app) = ax_app {
+        if !self.recover_focused_terminal_window(&frontmost) {
+            if is_ax_app {
                 let mut diagnostics = self.ax_caret.lock().unwrap();
                 diagnostics.missing_window = diagnostics.missing_window.saturating_add(1);
                 drop(diagnostics);
-                self.send_terminal_caret(app, None);
+                self.send_terminal_caret(frontmost, None);
             }
             return Ok(());
         }
-        if let Some(app) = ax_app {
-            self.refresh_ax_terminal_caret(app);
+        if is_ax_app {
+            self.refresh_ax_terminal_caret(frontmost);
             return Ok(());
         }
         let (mut active_window, query) = {

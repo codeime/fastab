@@ -475,22 +475,20 @@ impl<T> Term<T> {
         let fig_flags = self.grid.cursor.template.fig_flags;
         let point = self.grid.cursor.point;
 
-        let mut cursor_cell = self.grid.cursor_cell();
+        let existing_flags = self.grid[point.line][point.column].flags;
 
         // Clear all related cells when overwriting a fullwidth cell.
-        if cursor_cell
-            .flags
-            .intersects(ShellFlags::WIDE_CHAR | ShellFlags::WIDE_CHAR_SPACER)
-        {
+        if existing_flags.intersects(ShellFlags::WIDE_CHAR | ShellFlags::WIDE_CHAR_SPACER) {
             // Remove wide char and spacer.
-            let wide = cursor_cell.flags.contains(ShellFlags::WIDE_CHAR);
+            let wide = existing_flags.contains(ShellFlags::WIDE_CHAR);
             if wide && point.column < self.last_column() {
                 self.grid[point.line][point.column + 1]
                     .flags
                     .remove(ShellFlags::WIDE_CHAR_SPACER);
             } else if point.column > 0 {
-                self.grid[point.line][point.column - 1].clear_wide();
-                self.grid[point.line].clear_zerowidth(point.column - 1);
+                let row = &mut self.grid[point.line];
+                row[point.column - 1].clear_wide();
+                row.clear_zerowidth(point.column - 1);
             }
 
             // Remove leading spacers.
@@ -500,15 +498,14 @@ impl<T> Term<T> {
                     .flags
                     .remove(ShellFlags::LEADING_WIDE_CHAR_SPACER);
             }
-
-            cursor_cell = self.grid.cursor_cell();
         }
 
+        let row = &mut self.grid[point.line];
+        let cursor_cell = &mut row[point.column];
         cursor_cell.c = c;
         cursor_cell.flags = shell_flags;
         cursor_cell.fig_flags = fig_flags;
-
-        self.grid[point.line].clear_zerowidth(point.column);
+        row.clear_zerowidth(point.column);
     }
 
     /// Get the current [`ShellState`]
@@ -544,56 +541,81 @@ impl<T> Term<T> {
             false => None,
         };
 
-        let mut next_point = start;
-        for cell in self.grid().iter_from_to_post_increment(start, end) {
-            let cell_point = next_point;
-            next_point = cell.point;
-
-            if last_char_width > 0 {
-                last_char_width -= 1;
-                if cell_point.column == rect.end.column {
-                    padding = 0;
-                }
-                if cell.point == cursor {
-                    cursor_idx = Some(buffer.len());
-                }
-                continue;
-            }
-
-            if cell.c == '\0'
-                || cell.fig_flags.contains(FigFlags::IN_PROMPT)
-                || cell.fig_flags.contains(FigFlags::IN_SUGGESTION)
-            {
-                padding = padding.saturating_add(1);
+        let grid = self.grid();
+        let last_col = grid.last_column();
+        let mut line = start.line;
+        let mut col = start.column;
+        while line <= end.line {
+            let row = &grid[line];
+            let row_has_zw = row.has_any_zerowidth();
+            let row_end_col = if line == end.line {
+                end.column.min(last_col)
             } else {
-                while padding > 0 {
-                    buffer.push(' ');
-                    padding = padding.saturating_sub(1);
-                }
+                last_col
+            };
+            if col <= row_end_col {
+                let slice = &row[col..(row_end_col + 1)];
+                for (offset, cell) in slice.iter().enumerate() {
+                    let cell_col = Column(col.0 + offset);
+                    let next_point = if cell_col == last_col {
+                        Point::new(line + 1, Column(0))
+                    } else {
+                        Point::new(line, cell_col + 1)
+                    };
 
-                buffer.push(cell.c);
-                if let Some(zero_width) = self.grid()[cell_point.line].zerowidth(cell_point.column) {
-                    for &c in zero_width {
-                        buffer.push(c);
+                    if last_char_width > 0 {
+                        last_char_width -= 1;
+                        if cell_col == rect.end.column {
+                            padding = 0;
+                        }
+                        if next_point == cursor {
+                            cursor_idx = Some(buffer.len());
+                        }
+                        continue;
+                    }
+
+                    if cell.c == '\0'
+                        || cell.fig_flags.contains(FigFlags::IN_PROMPT)
+                        || cell.fig_flags.contains(FigFlags::IN_SUGGESTION)
+                    {
+                        padding = padding.saturating_add(1);
+                    } else {
+                        while padding > 0 {
+                            buffer.push(' ');
+                            padding = padding.saturating_sub(1);
+                        }
+
+                        buffer.push(cell.c);
+                        if row_has_zw && let Some(zero_width) = row.zerowidth(cell_col) {
+                            for &c in zero_width {
+                                buffer.push(c);
+                            }
+                        }
+
+                        last_char_width = if cell.c.is_ascii() {
+                            0
+                        } else {
+                            cell.c.width().unwrap_or(1).saturating_sub(1)
+                        };
+                    }
+
+                    if cell_col == rect.end.column {
+                        padding = 0;
+                    }
+
+                    if next_point.line == cursor.line
+                        && (next_point.column..=next_point.column + last_char_width).contains(&cursor.column)
+                    {
+                        cursor_idx = Some(buffer.len());
+                        while padding > 0 {
+                            buffer.push(' ');
+                            padding = padding.saturating_sub(1);
+                        }
                     }
                 }
-
-                last_char_width = cell.c.width().unwrap_or(1).saturating_sub(1);
             }
-
-            if cell_point.column == rect.end.column {
-                padding = 0;
-            }
-
-            if cell.point.line == cursor.line
-                && (cell.point.column..=cell.point.column + last_char_width).contains(&cursor.column)
-            {
-                cursor_idx = Some(buffer.len());
-                while padding > 0 {
-                    buffer.push(' ');
-                    padding = padding.saturating_sub(1);
-                }
-            }
+            line += 1;
+            col = Column(0);
         }
 
         Some(TextBuffer { buffer, cursor_idx })

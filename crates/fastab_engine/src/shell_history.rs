@@ -103,8 +103,8 @@ pub(crate) fn commands(files: &HistoryFiles, shell: HistoryShell, limit: usize) 
         return Vec::new();
     };
     let mut rows = match shell {
-        HistoryShell::Zsh => zsh_rows(&bytes, cut),
-        HistoryShell::Bash => bash_rows(&bytes, cut),
+        HistoryShell::Zsh => zsh_rows(&bytes, cut, limit),
+        HistoryShell::Bash => bash_rows(&bytes, cut, limit),
         HistoryShell::Fish => fish_rows(&bytes, limit),
         HistoryShell::Unknown => Vec::new(),
     };
@@ -130,7 +130,8 @@ fn read_tail(path: &Path, max: u64) -> Option<(Vec<u8>, bool)> {
     let mut file = std::fs::File::open(path).ok()?;
     let start = metadata.len().saturating_sub(max);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new();
+    let capacity = usize::try_from(metadata.len().min(max)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(capacity);
     file.take(max).read_to_end(&mut bytes).ok()?;
     Some((bytes, start > 0))
 }
@@ -139,9 +140,12 @@ fn read_tail(path: &Path, max: u64) -> Option<(Vec<u8>, bool)> {
 /// (an embedded newline is saved as backslash + newline), and
 /// EXTENDED_HISTORY prefixes each event with `: <start>:<elapsed>;`. The
 /// first event of a cut file is partial and left out.
-fn zsh_rows(bytes: &[u8], cut: bool) -> Vec<String> {
-    let mut rows = Vec::new();
-    let mut event = Vec::new();
+fn zsh_rows(bytes: &[u8], cut: bool, limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut raw_events: Vec<std::borrow::Cow<'_, [u8]>> = Vec::new();
+    let mut event: Vec<u8> = Vec::new();
     let mut partial = cut;
     for line in bytes.split(|&byte| byte == b'\n') {
         if let Some(head) = line.strip_suffix(b"\\") {
@@ -149,12 +153,29 @@ fn zsh_rows(bytes: &[u8], cut: bool) -> Vec<String> {
             event.push(b'\n');
             continue;
         }
-        event.extend_from_slice(line);
-        if !std::mem::take(&mut partial) {
-            rows.extend(zsh_row(&event));
+        if event.is_empty() {
+            if !std::mem::take(&mut partial) {
+                raw_events.push(std::borrow::Cow::Borrowed(line));
+            }
+        } else {
+            event.extend_from_slice(line);
+            if !std::mem::take(&mut partial) {
+                raw_events.push(std::borrow::Cow::Owned(std::mem::take(&mut event)));
+            } else {
+                event.clear();
+            }
         }
-        event.clear();
     }
+    let mut rows = Vec::with_capacity(raw_events.len().min(limit));
+    for raw in raw_events.iter().rev() {
+        if let Some(row) = zsh_row(raw) {
+            rows.push(row);
+            if rows.len() == limit {
+                break;
+            }
+        }
+    }
+    rows.reverse();
     rows
 }
 
@@ -218,18 +239,39 @@ fn fc_listing(command: &str) -> std::borrow::Cow<'_, str> {
 
 /// One command per line; with `HISTTIMEFORMAT` set, bash writes a `#<epoch>`
 /// line before each one. `fc -l` printed a multi-line entry line by line.
-fn bash_rows(bytes: &[u8], cut: bool) -> Vec<String> {
-    bytes
-        .split(|&byte| byte == b'\n')
-        .skip(usize::from(cut))
-        .filter(|line| {
-            !line
-                .strip_prefix(b"#")
-                .is_some_and(|epoch| !epoch.is_empty() && epoch.iter().all(u8::is_ascii_digit))
-        })
-        .map(|line| String::from_utf8_lossy(line).into_owned())
-        .filter(|line| !line.trim().is_empty())
-        .collect()
+fn bash_rows(bytes: &[u8], cut: bool, limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let bytes = if cut {
+        let Some(pos) = bytes.iter().position(|&b| b == b'\n') else {
+            return Vec::new();
+        };
+        &bytes[pos + 1..]
+    } else {
+        bytes
+    };
+    let mut rows = Vec::new();
+    for line in bytes.rsplit(|&byte| byte == b'\n') {
+        if line
+            .strip_prefix(b"#")
+            .is_some_and(|epoch| !epoch.is_empty() && epoch.iter().all(u8::is_ascii_digit))
+        {
+            continue;
+        }
+        if line.is_ascii() && line.trim_ascii().is_empty() {
+            continue;
+        }
+        let decoded = String::from_utf8_lossy(line);
+        if !decoded.trim().is_empty() {
+            rows.push(decoded.into_owned());
+            if rows.len() == limit {
+                break;
+            }
+        }
+    }
+    rows.reverse();
+    rows
 }
 
 /// fish's YAML-like file: each entry starts `- cmd: ` with `\\` and `\n`

@@ -1,7 +1,7 @@
 //! Named autocomplete icons — the same PNGs the WebView served as `fig://icon?type=…`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use gpui::{
     AnyElement, Image, ImageFormat, IntoElement, ObjectFit, ParentElement, PathBuilder, SharedString, Styled,
@@ -74,7 +74,7 @@ const HISTORY: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" h
 
 const AI: &str = include_str!("icons/ai.svg");
 
-static NAMED_IMAGE_CACHE: OnceLock<Mutex<HashMap<&'static str, Arc<Image>>>> = OnceLock::new();
+static NAMED_IMAGE_CACHE: OnceLock<RwLock<HashMap<&'static str, Arc<Image>>>> = OnceLock::new();
 
 fn named_bytes(name: &str) -> Option<&'static [u8]> {
     match name {
@@ -84,8 +84,9 @@ fn named_bytes(name: &str) -> Option<&'static [u8]> {
         "history" => Some(HISTORY),
         "ai" | "ai-black" => Some(AI.as_bytes()),
         _ => BUNDLED_ICONS
-            .iter()
-            .find_map(|(icon_name, bytes)| (*icon_name == name).then_some(*bytes)),
+            .binary_search_by_key(&name, |(icon_name, _)| *icon_name)
+            .ok()
+            .map(|idx| BUNDLED_ICONS[idx].1),
     }
 }
 
@@ -109,8 +110,11 @@ pub fn icon_for_kind(kind: &str) -> SharedString {
 
 fn cached_image(name: &str) -> Option<Arc<Image>> {
     let key = canonical_icon_name(name)?;
-    let cache = NAMED_IMAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut map = cache.lock().unwrap_or_else(|err| err.into_inner());
+    let cache = NAMED_IMAGE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(image) = cache.read().unwrap_or_else(|err| err.into_inner()).get(key) {
+        return Some(image.clone());
+    }
+    let mut map = cache.write().unwrap_or_else(|err| err.into_inner());
     if let Some(image) = map.get(key) {
         return Some(image.clone());
     }
@@ -139,7 +143,7 @@ pub(crate) fn clear_named_icon_cache() {
         return;
     };
     let retired = {
-        let mut map = cache.lock().unwrap_or_else(|err| err.into_inner());
+        let mut map = cache.write().unwrap_or_else(|err| err.into_inner());
         std::mem::take(&mut *map)
     };
     drop(retired);
@@ -163,8 +167,9 @@ fn canonical_icon_name(name: &str) -> Option<&'static str> {
         "ai" => Some("ai"),
         "ai-black" => Some("ai-black"),
         _ => BUNDLED_ICONS
-            .iter()
-            .find_map(|(icon_name, _)| (*icon_name == canonical).then_some(*icon_name)),
+            .binary_search_by_key(&canonical, |(icon_name, _)| *icon_name)
+            .ok()
+            .map(|idx| BUNDLED_ICONS[idx].0),
     }
 }
 

@@ -817,6 +817,11 @@ impl Engine {
             return;
         }
         let _ = crate::cancellation::commit_if_active(|| {
+            // Release the history index's shared Arc reference to command_lines
+            // before mutating so `Arc::make_mut` updates in-place instead of
+            // cloning the entire 10k-20k command vector.
+            self.history = Arc::default();
+            self.history_index_idle_since = None;
             self.frecency.append_commands(commands);
             self.history_database_row = Some(last);
             if self.frecency.command_lines().len() > rank::MAX_LOADED_HISTORY_COMMANDS {

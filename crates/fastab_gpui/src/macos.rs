@@ -617,12 +617,16 @@ pub fn screens_quartz() -> Vec<(f64, f64, f64, f64)> {
             if screens == nil {
                 return Vec::new();
             }
-            let Some(primary) = primary_screen() else {
+            let count = NSArray::count(screens);
+            if count == 0 {
                 return Vec::new();
-            };
+            }
+            let primary: id = screens.objectAtIndex(0);
+            if primary == nil {
+                return Vec::new();
+            }
             let primary_frame: NSRect = msg_send![primary, frame];
             let primary_top = primary_frame.origin.y + primary_frame.size.height;
-            let count = NSArray::count(screens);
             let mut out = Vec::with_capacity(count as usize);
             let mut push_screen = |screen: id| {
                 let frame: NSRect = msg_send![screen, frame];

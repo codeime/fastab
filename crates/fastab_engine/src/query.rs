@@ -77,9 +77,9 @@ pub fn match_score(name: &str, query: &str, fuzzy: bool) -> Option<MatchScore> {
             });
         }
         return if fuzzy {
-            fuzzy_match(name, query).map(|fuzzy| MatchScore {
+            fuzzy_score(name, query).map(|score| MatchScore {
                 kind: MatchKind::Fuzzy,
-                score: fuzzy.score,
+                score,
             })
         } else {
             None
@@ -111,9 +111,9 @@ pub fn match_score(name: &str, query: &str, fuzzy: bool) -> Option<MatchScore> {
     }
 
     if fuzzy {
-        fuzzy_match(name, query).map(|fuzzy| MatchScore {
+        fuzzy_score(name, query).map(|score| MatchScore {
             kind: MatchKind::Fuzzy,
-            score: fuzzy.score,
+            score,
         })
     } else {
         None
@@ -180,10 +180,133 @@ pub fn cmp_ignore_ascii_case(left: &str, right: &str) -> Ordering {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FuzzyMatch {
     score: i64,
     indexes: Vec<usize>,
+}
+
+const ASCII_STACK_TARGET_MAX: usize = 256;
+const ASCII_STACK_SEARCH_MAX: usize = 64;
+
+/// Production entry point: computes only the fuzzysort score, using stack
+/// buffers with zero heap allocations for ASCII inputs up to 256/64 bytes.
+fn fuzzy_score(name: &str, query: &str) -> Option<i64> {
+    if name.is_ascii() && query.is_ascii() {
+        let target = name.as_bytes();
+        let search = query.as_bytes();
+        if search.is_empty() || target.len() < search.len() {
+            return None;
+        }
+        if target.len() <= ASCII_STACK_TARGET_MAX && search.len() <= ASCII_STACK_SEARCH_MAX {
+            return fuzzy_score_ascii_stack(target, search);
+        }
+    }
+    fuzzy_match_alloc(name, query).map(|(score, _)| score)
+}
+
+fn fuzzy_score_ascii_stack(target: &[u8], search: &[u8]) -> Option<i64> {
+    let target_len = target.len();
+    let search_len = search.len();
+
+    let mut target_lower = [0u8; ASCII_STACK_TARGET_MAX];
+    for (dst, &b) in target_lower[..target_len].iter_mut().zip(target) {
+        *dst = b.to_ascii_lowercase();
+    }
+    let mut search_lower = [0u8; ASCII_STACK_SEARCH_MAX];
+    for (dst, &b) in search_lower[..search_len].iter_mut().zip(search) {
+        *dst = b.to_ascii_lowercase();
+    }
+
+    // Greedy subsequence pass.
+    let mut simple = [0usize; ASCII_STACK_SEARCH_MAX];
+    let mut si = 0usize;
+    for (ti, &tc) in target_lower[..target_len].iter().enumerate() {
+        if tc == search_lower[si] {
+            simple[si] = ti;
+            si += 1;
+            if si == search_len {
+                break;
+            }
+        }
+    }
+    if si != search_len {
+        return None;
+    }
+
+    // Word beginnings + next_beginning in two flat passes on the stack.
+    let mut is_beginning = [false; ASCII_STACK_TARGET_MAX];
+    let mut was_upper = false;
+    let mut was_alnum = false;
+    for (i, &b) in target.iter().enumerate() {
+        let is_upper = b.is_ascii_uppercase();
+        let is_alnum = is_upper || b.is_ascii_lowercase() || b.is_ascii_digit();
+        is_beginning[i] = (is_upper && !was_upper) || !was_alnum || !is_alnum;
+        was_upper = is_upper;
+        was_alnum = is_alnum;
+    }
+    let mut next_beginning = [target_len; ASCII_STACK_TARGET_MAX];
+    let mut next_b = target_len;
+    for i in (0..target_len).rev() {
+        next_beginning[i] = next_b;
+        if is_beginning[i] {
+            next_b = i;
+        }
+    }
+
+    let first_possible = if simple[0] == 0 {
+        0
+    } else {
+        next_beginning[simple[0] - 1]
+    };
+
+    // Strict pass on the stack.
+    let mut strict = [0usize; ASCII_STACK_SEARCH_MAX];
+    let mut strict_success = false;
+    if first_possible < target_len {
+        let mut ti = first_possible;
+        let mut s_idx = 0usize;
+        loop {
+            if ti >= target_len {
+                if s_idx == 0 {
+                    break;
+                }
+                s_idx -= 1;
+                ti = next_beginning[strict[s_idx]];
+            } else if search_lower[s_idx] == target_lower[ti] {
+                strict[s_idx] = ti;
+                s_idx += 1;
+                if s_idx == search_len {
+                    strict_success = true;
+                    break;
+                }
+                ti += 1;
+            } else {
+                ti = next_beginning[ti];
+            }
+        }
+    }
+
+    let matched = if strict_success {
+        &strict[..search_len]
+    } else {
+        &simple[..search_len]
+    };
+
+    let mut score = 0i64;
+    let mut last_target = None;
+    for &index in matched {
+        if last_target != index.checked_sub(1) {
+            score -= index as i64;
+        }
+        last_target = Some(index);
+    }
+    if !strict_success {
+        score *= 1000;
+    }
+    score -= target_len.saturating_sub(search_len) as i64;
+    Some(score)
 }
 
 /// A close Rust equivalent of the local fuzzysort algorithm.
@@ -192,7 +315,7 @@ struct FuzzyMatch {
 /// character to a word beginning (or keep it consecutive), backtracking when
 /// necessary. Strict matches are scored by the gaps between characters;
 /// fallback subsequences are deliberately penalized by 1000.
-fn fuzzy_match(name: &str, query: &str) -> Option<FuzzyMatch> {
+fn fuzzy_match_alloc(name: &str, query: &str) -> Option<(i64, Vec<usize>)> {
     if name.is_ascii() && query.is_ascii() && name.len() < query.len() {
         return None;
     }
@@ -238,7 +361,12 @@ fn fuzzy_match(name: &str, query: &str) -> Option<FuzzyMatch> {
     }
     score -= target.len().saturating_sub(search.len()) as i64;
 
-    Some(FuzzyMatch { score, indexes })
+    Some((score, indexes))
+}
+
+#[cfg(test)]
+fn fuzzy_match(name: &str, query: &str) -> Option<FuzzyMatch> {
+    fuzzy_match_alloc(name, query).map(|(score, indexes)| FuzzyMatch { score, indexes })
 }
 
 fn prepare_lower_codes(value: &str) -> Vec<u32> {

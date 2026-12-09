@@ -258,10 +258,9 @@ struct NextWords {
 #[derive(Debug, Clone, Default)]
 struct WordNode {
     // Edges split only at ASCII spaces, retaining empty segments, tabs and
-    // Unicode whitespace verbatim instead of copying each full prefix. Sorted,
-    // as `counts` is by word id: a 10,000-command history has thousands of
-    // nodes, nearly all with an entry or two, and this lives as long as the app.
-    children: Vec<(Box<str>, u32)>,
+    // Unicode whitespace verbatim, interned in `NextWords::words` so each edge
+    // is a `(word_id, child_node_id)` pair with zero per-edge heap allocations.
+    children: Vec<(u32, u32)>,
     counts: Vec<(u32, u32)>,
 }
 
@@ -273,8 +272,8 @@ impl WordNode {
         }
     }
 
-    fn child_position(&self, segment: &str) -> Result<usize, usize> {
-        self.children.binary_search_by(|(edge, _)| (**edge).cmp(segment))
+    fn child_position(&self, segment_id: u32) -> Result<usize, usize> {
+        self.children.binary_search_by_key(&segment_id, |(edge, _)| *edge)
     }
 }
 
@@ -319,6 +318,8 @@ impl Frecency {
         let mut lines = Vec::new();
         let mut intern: HashSet<Arc<str>> = HashSet::new();
         let mut next_words = NextWords::default();
+        let mut words_buf = Vec::new();
+        let mut spaces_buf = Vec::new();
         for (command, _) in commands {
             check()?;
             let command = command.trim();
@@ -332,7 +333,7 @@ impl Frecency {
                 intern.insert(Arc::clone(&line));
                 line
             };
-            next_words.record(command, &mut check)?;
+            next_words.record_with_scratch(command, &mut words_buf, &mut spaces_buf, &mut check)?;
             lines.push(line);
         }
         check()?;
@@ -347,12 +348,16 @@ impl Frecency {
     /// keeps the old list until the next request rebinds it.
     pub(crate) fn append_commands(&mut self, commands: impl IntoIterator<Item = String>) {
         let lines = Arc::make_mut(&mut self.lines);
+        let mut words_buf = Vec::new();
+        let mut spaces_buf = Vec::new();
         for command in commands {
             let command = command.trim();
             if command.is_empty() {
                 continue;
             }
-            let _ = self.next_words.record(command, &mut || Ok(()));
+            let _ = self
+                .next_words
+                .record_with_scratch(command, &mut words_buf, &mut spaces_buf, &mut || Ok(()));
             lines.push(Arc::from(command));
         }
     }
@@ -436,7 +441,10 @@ impl NextWords {
         };
         if !prefix.is_empty() {
             for segment in prefix.split(' ') {
-                match node.child_position(segment) {
+                let Some(&segment_id) = self.words.get(segment) else {
+                    return missing;
+                };
+                match node.child_position(segment_id) {
                     Ok(index) => node = &self.nodes[node.children[index].1 as usize],
                     Err(_) => return missing,
                 }
@@ -458,14 +466,13 @@ impl NextWords {
     }
 
     fn child(&mut self, parent: usize, segment: &str) -> usize {
-        match self.nodes[parent].child_position(segment) {
+        let segment_id = self.word_id(segment);
+        match self.nodes[parent].child_position(segment_id) {
             Ok(index) => self.nodes[parent].children[index].1 as usize,
             Err(index) => {
                 let child = self.nodes.len();
                 self.nodes.push(WordNode::default());
-                self.nodes[parent]
-                    .children
-                    .insert(index, (segment.into(), child as u32));
+                self.nodes[parent].children.insert(index, (segment_id, child as u32));
                 child
             },
         }
@@ -485,13 +492,15 @@ impl NextWords {
     /// prefix boundaries, then advance both cursors monotonically. This keeps
     /// the original `suffix.split_whitespace().next()` meaning without
     /// rescanning long whitespace runs or revisiting a prefix from the root.
-    fn record(
+    fn record_with_scratch(
         &mut self,
         command: &str,
+        words: &mut Vec<(usize, u32)>,
+        spaces: &mut Vec<usize>,
         check: &mut impl FnMut() -> Result<(), crate::cancellation::CompletionCancelled>,
     ) -> Result<(), crate::cancellation::CompletionCancelled> {
-        let mut words = Vec::new();
-        let mut spaces = Vec::new();
+        words.clear();
+        spaces.clear();
         let mut start = None;
         for (position, (offset, character)) in command.char_indices().enumerate() {
             if position % 1024 == 0 {
@@ -520,7 +529,7 @@ impl NextWords {
         let mut node = 0;
         let mut segment_start = 0;
         let mut word = 0;
-        for space in spaces {
+        for &space in spaces.iter() {
             check()?;
             node = self.child(node, &command[segment_start..space]);
             segment_start = space + 1;
@@ -541,9 +550,8 @@ impl NextWords {
             + self.words.keys().map(|word| word.len()).sum::<usize>();
         for node in &self.nodes {
             entries += node.counts.len();
-            bytes += node.children.capacity() * std::mem::size_of::<(Box<str>, u32)>()
+            bytes += node.children.capacity() * std::mem::size_of::<(u32, u32)>()
                 + node.counts.capacity() * std::mem::size_of::<(u32, u32)>();
-            bytes += node.children.iter().map(|(edge, _)| edge.len()).sum::<usize>();
         }
         (self.nodes.len(), entries, bytes)
     }

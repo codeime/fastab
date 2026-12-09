@@ -1,5 +1,6 @@
+use std::collections::HashMap;
+
 use anyhow::Result;
-use dashmap::DashMap;
 use fastab_proto::figterm::Action;
 use fastab_settings::keybindings::{KeyBinding, KeyBindings};
 use tracing::trace;
@@ -132,10 +133,7 @@ pub struct KeyInterceptor {
     window_visible: bool,
     visibility_owner: Option<RequestOrigin>,
 
-    // TODO: this should be based on `availability`
-    _global_actions: Vec<Action>,
-
-    mappings: DashMap<KeyEvent, String, fnv::FnvBuildHasher>,
+    mappings: HashMap<KeyEvent, String, fnv::FnvBuildHasher>,
 }
 
 impl KeyInterceptor {
@@ -264,8 +262,8 @@ impl KeyInterceptor {
 
         match (self.intercept_global, self.intercept, self.window_visible) {
             (_, true, true) => match self.mappings.get(key_event) {
-                Some(action) if action.value() == IGNORE_ACTION => None,
-                Some(action) => Some(action.value().clone()),
+                Some(action) if action == IGNORE_ACTION => None,
+                Some(action) => Some(action.clone()),
                 None => None,
             },
             (true, _, _) => {
@@ -274,8 +272,8 @@ impl KeyInterceptor {
                 }
 
                 match self.mappings.get(key_event) {
-                    Some(action) if action.value() == IGNORE_ACTION => None,
-                    Some(action) if GLOBAL_ACTIONS.contains(&action.value().as_str()) => Some(action.value().clone()),
+                    Some(action) if action == IGNORE_ACTION => None,
+                    Some(action) if GLOBAL_ACTIONS.contains(&action.as_str()) => Some(action.clone()),
                     _ => None,
                 }
             },
@@ -421,9 +419,7 @@ mod tests {
             key: KeyCode::Char(' '),
             modifiers: Modifiers::CTRL,
         };
-        interceptor
-            .mappings
-            .insert(ctrl_space.clone(), "showAutocomplete".to_string());
+        interceptor.mappings.insert(ctrl_space, "showAutocomplete".to_string());
         interceptor.set_intercepts_from(true, true, RequestOrigin::Local);
         interceptor.set_window_visible(false);
         assert_eq!(

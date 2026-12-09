@@ -22,8 +22,6 @@ use crate::input::{InputEvent, InputParser};
 use crate::term::istty::IsTty;
 use crate::term::{ScreenSize, Terminal, cast};
 
-const BUF_SIZE: usize = 4096;
-
 pub enum Purge {
     InputQueue,
     OutputQueue,
@@ -59,7 +57,7 @@ impl TtyWriteHandle {
     fn new(fd: FileDescriptor) -> Self {
         Self {
             fd,
-            write_buffer: Vec::with_capacity(BUF_SIZE),
+            write_buffer: Vec::new(),
         }
     }
 

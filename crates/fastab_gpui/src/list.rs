@@ -335,6 +335,9 @@ fn fuzzy_indexes_ascii(name: &[u8], query: &[u8]) -> Option<Vec<usize>> {
     if name.len() < query.len() {
         return None;
     }
+    if name[..query.len()].eq_ignore_ascii_case(query) {
+        return Some((0..query.len()).collect());
+    }
     let mut indexes = Vec::with_capacity(query.len());
     let mut pos = 0usize;
     for &needle in query {
@@ -511,6 +514,9 @@ fn is_fileish(kind: &str) -> bool {
 
 /// Strip quotes and backslash-escaped spaces so path titles match the unquoted caret token.
 pub fn unquote_shell_token(raw: &str) -> String {
+    if !raw.bytes().any(|b| matches!(b, b'\\' | b'\'' | b'"')) {
+        return raw.to_owned();
+    }
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Quote {
         Single,
@@ -1352,9 +1358,13 @@ fn suggestion_row(
                 .width,
         )
     };
-    let name_width = measured_width(&title_text);
-    let hint_width = measured_width(&item.args_hint);
     let show_hint = !item.args_hint.is_empty();
+    let name_width = measured_width(&title_text);
+    let hint_width = if show_hint {
+        measured_width(&item.args_hint)
+    } else {
+        0.0
+    };
     let content_width = name_width + if show_hint { 5.0 + hint_width } else { 0.0 };
     let overflows = content_width > available;
     let manual_scroll = row_scroll.read(cx).manual;

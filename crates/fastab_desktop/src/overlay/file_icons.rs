@@ -291,15 +291,21 @@ impl FileIconCache {
             .filter_map(|(path, icon)| self.insert_prepared(path.clone(), icon).map(|image| (path, image)))
             .collect::<HashMap<_, _>>();
         state.update(cx, |state, cx| {
-            for (index, item) in state.items.iter_mut().enumerate() {
-                if batch.range.contains(&index) && needs_native_icon(item) {
+            let start = batch.range.start.min(state.items.len());
+            let end = batch.range.end.min(state.items.len());
+            let mut changed = false;
+            for item in &mut state.items[start..end] {
+                if needs_native_icon(item) {
                     let path = icon_path(&batch.cwd, &item.name);
                     if let Some(image) = images.get(&path) {
                         item.icon_png = Some(image.clone());
+                        changed = true;
                     }
                 }
             }
-            cx.notify();
+            if changed {
+                cx.notify();
+            }
         });
         self.finish_batch(&state, &batch.slot, cx);
     }
@@ -360,9 +366,11 @@ impl FileIconCache {
         slot: &Mutex<Option<OverlayHandle>>,
         cx: &mut App,
     ) {
-        let used = row_images(state, cx);
-        let retired = self.take_retired(&used);
-        release_atlas_images(retired, slot, cx);
+        if self.images.values().any(|entry| !entry.cached) {
+            let used = row_images(state, cx);
+            let retired = self.take_retired(&used);
+            release_atlas_images(retired, slot, cx);
+        }
         self.batch.clear();
     }
 

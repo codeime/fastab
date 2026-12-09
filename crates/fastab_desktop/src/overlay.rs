@@ -2289,11 +2289,12 @@ fn apply_complete_result(
                 .map(|arg| (arg.name.clone(), arg.description.clone()))
                 .unwrap_or_default();
             let mut hide_for_new_arg = false;
-            let items = result
-                .suggestions
-                .into_iter()
-                .filter(|s| !inserts_control_characters(&s.name, s.insert_value.as_deref(), &s.kind))
-                .map(|s| SuggestionItem {
+            let mut items = Vec::with_capacity(result.suggestions.len());
+            for s in result.suggestions {
+                if inserts_control_characters(&s.name, s.insert_value.as_deref(), &s.kind) {
+                    continue;
+                }
+                items.push(SuggestionItem {
                     icon_png: None,
                     name: s.name,
                     description: s.description,
@@ -2311,8 +2312,8 @@ fn apply_complete_result(
                     query_term: s.query_term,
                     argument_value: s.argument_value,
                     acceptance_scope: s.acceptance_scope,
-                })
-                .collect::<Vec<_>>();
+                });
+            }
             let empty = items.is_empty();
             let match_term = if result.match_term.is_empty() {
                 result.search_term.clone()

@@ -118,9 +118,9 @@ impl CachePayload for Vec<Suggestion> {
     }
 }
 
-impl CachePayload for Spec {
+impl CachePayload for Arc<Spec> {
     fn heap_bytes(&self) -> usize {
-        self.allocated_bytes() - std::mem::size_of::<Self>()
+        self.allocated_bytes()
     }
 }
 
@@ -188,7 +188,7 @@ pub struct HookCache {
     /// re-applies `splitOn` / `postProcess` on every hit, so the hook still
     /// sees the current tokens; caching rows here would freeze them.
     script_output_cache: Mutex<CacheMap<CacheEntry<String>>>,
-    spec_cache: Mutex<CacheMap<CacheEntry<Spec>>>,
+    spec_cache: Mutex<CacheMap<CacheEntry<Arc<Spec>>>>,
 }
 
 impl Default for HookCache {
@@ -481,10 +481,10 @@ pub fn cached_script_output(arg: &ArgSpec, cwd: &str, fallback_key: &str, run: i
     }
 }
 
-pub fn cached_spec(cache_key: &str, run: impl FnOnce() -> Option<Spec>) -> Option<Spec> {
+pub fn cached_spec(cache_key: &str, run: impl FnOnce() -> Option<Spec>) -> Option<Arc<Spec>> {
     crate::cancellation::check().ok()?;
     let Some(cache) = current() else {
-        return run();
+        return run().map(Arc::new);
     };
     let lookup = CachePolicy {
         ttl: Some(GENERATED_SPEC_TTL),
@@ -493,8 +493,8 @@ pub fn cached_spec(cache_key: &str, run: impl FnOnce() -> Option<Spec>) -> Optio
         return Some(spec);
     }
     crate::cancellation::check().ok()?;
-    let value = run()?;
-    let cached = value.clone();
+    let value = Arc::new(run()?);
+    let cached = Arc::clone(&value);
     let key = cache_key.to_owned();
     crate::cancellation::commit_if_active(|| {
         let mut map = cache.spec_cache.lock().unwrap_or_else(|err| err.into_inner());

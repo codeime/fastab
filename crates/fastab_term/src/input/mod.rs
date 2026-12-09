@@ -114,7 +114,7 @@ pub struct PixelMouseEvent {
     pub modifiers: Modifiers,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyEvent {
     /// Which key was pressed
     pub key: KeyCode,
@@ -816,7 +816,7 @@ enum Utf8Prefix {
 
 #[derive(Debug)]
 pub struct InputParser {
-    key_map: KeyMap<InputEvent>,
+    key_map: KeyMap<KeyEvent>,
     buf: ReadBuffer,
     state: InputState,
     raw_byte_stack: BytesMut,
@@ -1092,7 +1092,7 @@ impl InputParser {
         parser
     }
 
-    fn build_basic_key_map() -> KeyMap<InputEvent> {
+    fn build_basic_key_map() -> KeyMap<KeyEvent> {
         let mut map = KeyMap::new();
 
         let modifier_combos = &[
@@ -1132,46 +1132,21 @@ impl InputParser {
             let ctrl = [alpha & 0x1f];
             map.insert(
                 ctrl,
-                InputEvent::Key(KeyEvent {
+                KeyEvent {
                     key: KeyCode::Char(alpha as char),
                     modifiers: Modifiers::CTRL,
-                }),
+                },
             );
 
             // ALT A-Z is often sent with a leading ESC
             let alt = [0x1b, alpha];
             map.insert(
                 alt,
-                InputEvent::Key(KeyEvent {
+                KeyEvent {
                     key: KeyCode::Char(alpha as char),
                     modifiers: Modifiers::ALT,
-                }),
+                },
             );
-        }
-
-        // `CSI u` encodings for the ascii range;
-        // see http://www.leonerd.org.uk/hacks/fixterms/
-        for c in 0..=0x7fu8 {
-            // These CSI-u codepoints identify functional keys. Keep the
-            // other controls as characters: legacy aliases such as LF for
-            // Enter and BS for Backspace do not apply to this encoding.
-            let key_code = match c {
-                b'\t' => KeyCode::Tab,
-                b'\r' => KeyCode::Enter,
-                0x1b => KeyCode::Escape,
-                0x7f => KeyCode::Backspace,
-                _ => KeyCode::Char(c as char),
-            };
-            for (suffix, modifiers) in modifier_combos_including_meta() {
-                let key = format!("\x1b[{c}{suffix}u");
-                map.insert(
-                    key,
-                    InputEvent::Key(KeyEvent {
-                        key: key_code,
-                        modifiers: *modifiers,
-                    }),
-                );
-            }
         }
 
         // Common arrow keys
@@ -1187,19 +1162,19 @@ impl InputParser {
             let arrow = [0x1b, b'[', *dir];
             map.insert(
                 arrow,
-                InputEvent::Key(KeyEvent {
+                KeyEvent {
                     key: *keycode,
                     modifiers: Modifiers::NONE,
-                }),
+                },
             );
             for (suffix, modifiers) in modifier_combos_including_meta() {
                 let key = format!("\x1b[1{}{}", suffix, *dir as char);
                 map.insert(
                     key,
-                    InputEvent::Key(KeyEvent {
+                    KeyEvent {
                         key: *keycode,
                         modifiers: *modifiers,
-                    }),
+                    },
                 );
             }
         }
@@ -1216,10 +1191,10 @@ impl InputParser {
             ] {
                 map.insert(
                     seq,
-                    InputEvent::Key(KeyEvent {
+                    KeyEvent {
                         key: keycode,
                         modifiers: mods,
-                    }),
+                    },
                 );
             }
         }
@@ -1234,19 +1209,19 @@ impl InputParser {
             let app = [0x1b, b'O', *dir];
             map.insert(
                 app,
-                InputEvent::Key(KeyEvent {
+                KeyEvent {
                     key: *keycode,
                     modifiers: Modifiers::NONE,
-                }),
+                },
             );
             for (suffix, modifiers) in modifier_combos {
                 let key = format!("\x1bO1{}{}", suffix, *dir as char);
                 map.insert(
                     key,
-                    InputEvent::Key(KeyEvent {
+                    KeyEvent {
                         key: *keycode,
                         modifiers: *modifiers,
-                    }),
+                    },
                 );
             }
         }
@@ -1266,19 +1241,19 @@ impl InputParser {
             let key = [0x1b, b'O', *c];
             map.insert(
                 key,
-                InputEvent::Key(KeyEvent {
+                KeyEvent {
                     key: *keycode,
                     modifiers: Modifiers::NONE,
-                }),
+                },
             );
         }
 
         map.insert(
             [0x1b, b'O', b'S', b'P'],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Char(' '),
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         // Function keys 1-4 with modifiers
@@ -1292,10 +1267,10 @@ impl InputParser {
                 let key = format!("\x1b[1{suffix}{code}", code = *c as char, suffix = suffix);
                 map.insert(
                     key,
-                    InputEvent::Key(KeyEvent {
+                    KeyEvent {
                         key: *keycode,
                         modifiers: *modifiers,
-                    }),
+                    },
                 );
             }
         }
@@ -1319,10 +1294,10 @@ impl InputParser {
                     let key = format!("\x1b[{code}{suffix}~", code = n + offset, suffix = suffix);
                     map.insert(
                         key,
-                        InputEvent::Key(KeyEvent {
+                        KeyEvent {
                             key: KeyCode::Function(n),
                             modifiers: *modifiers,
-                        }),
+                        },
                     );
                 }
             }
@@ -1348,87 +1323,165 @@ impl InputParser {
                 let key = [0x1b, b'[', *c, *suffix];
                 map.insert(
                     key,
-                    InputEvent::Key(KeyEvent {
+                    KeyEvent {
                         key: *keycode,
                         modifiers: *modifiers,
-                    }),
+                    },
                 );
             }
         }
 
         map.insert(
             [0x7f],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Backspace,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         map.insert(
             [0x8],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Backspace,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         map.insert(
             [0x1b],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Escape,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         map.insert(
             [b'\t'],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Tab,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         map.insert(
             [0x1b, b'[', b'Z'],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Tab,
                 modifiers: Modifiers::SHIFT,
-            }),
+            },
         );
 
         map.insert(
             [b'\r'],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Enter,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
         map.insert(
             [b'\n'],
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::Enter,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         map.insert(
             PASTE_START.as_bytes(),
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::InternalPasteStart,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
         map.insert(
             PASTE_END.as_bytes(),
-            InputEvent::Key(KeyEvent {
+            KeyEvent {
                 key: KeyCode::InternalPasteEnd,
                 modifiers: Modifiers::NONE,
-            }),
+            },
         );
 
         // One table per resident fterm: do not keep the growth slack.
         map.shrink_to_fit();
         map
+    }
+
+    /// Algorithmic parser for ASCII `CSI u` encodings (`\x1b[<0..=127>(;<1..=16>)?u`),
+    /// avoiding 2,176 trie entries (~350-450 KiB) per resident `fterm`.
+    /// Partial prefixes (e.g. `\x1b[9`, `\x1b[9;5`) fall through to `key_map.lookup`,
+    /// which returns `Found::Ambiguous(1, Escape)` so `maybe_more` waits or times out
+    /// identically to when CSI-u entries lived in the trie.
+    fn lookup_csi_u(bytes: &[u8]) -> Option<(usize, KeyEvent)> {
+        if bytes.len() < 4 || bytes[0] != 0x1b || bytes[1] != b'[' {
+            return None;
+        }
+        let mut i = 2;
+        let first = bytes[i];
+        if !first.is_ascii_digit() {
+            return None;
+        }
+        let mut code = u16::from(first - b'0');
+        i += 1;
+        if first != b'0' {
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                code = code * 10 + u16::from(bytes[i] - b'0');
+                if code > 0x7f {
+                    return None;
+                }
+                i += 1;
+            }
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let modifiers = if bytes[i] == b';' {
+            i += 1;
+            if i >= bytes.len() {
+                return None;
+            }
+            let m_first = bytes[i];
+            if !matches!(m_first, b'1'..=b'9') {
+                return None;
+            }
+            let mut m = m_first - b'0';
+            i += 1;
+            if i < bytes.len() && bytes[i].is_ascii_digit() {
+                m = m * 10 + (bytes[i] - b'0');
+                i += 1;
+            }
+            if !(1..=16).contains(&m) || i >= bytes.len() {
+                return None;
+            }
+            let bits = m - 1;
+            let mut mods = Modifiers::NONE;
+            if (bits & 1) != 0 {
+                mods |= Modifiers::SHIFT;
+            }
+            if (bits & 2) != 0 {
+                mods |= Modifiers::ALT;
+            }
+            if (bits & 4) != 0 {
+                mods |= Modifiers::CTRL;
+            }
+            if (bits & 8) != 0 {
+                mods |= Modifiers::META;
+            }
+            mods
+        } else {
+            Modifiers::NONE
+        };
+        if bytes[i] != b'u' {
+            return None;
+        }
+        let c = code as u8;
+        let key = match c {
+            b'\t' => KeyCode::Tab,
+            b'\r' => KeyCode::Enter,
+            0x1b => KeyCode::Escape,
+            0x7f => KeyCode::Backspace,
+            _ => KeyCode::Char(c as char),
+        };
+        Some((i + 1, KeyEvent { key, modifiers }))
     }
 
     /// Returns the first char from a str and the length of that char
@@ -1609,7 +1662,11 @@ impl InputParser {
                         }
                     }
                     */
-                    match (self.key_map.lookup(self.buf.as_slice()), maybe_more) {
+                    let lookup = match Self::lookup_csi_u(self.buf.as_slice()) {
+                        Some((len, event)) => Found::Exact(len, event),
+                        None => self.key_map.lookup(self.buf.as_slice()),
+                    };
+                    match (lookup, maybe_more) {
                         // If we got an unambiguous ESC and we have more data to
                         // follow, then this is likely the Meta version of the
                         // following keypress.  Buffer up the escape key and
@@ -1618,10 +1675,10 @@ impl InputParser {
                         (
                             Found::Exact(
                                 len,
-                                InputEvent::Key(KeyEvent {
+                                KeyEvent {
                                     key: KeyCode::Escape,
                                     modifiers: Modifiers::NONE,
-                                }),
+                                },
                             ),
                             _,
                         ) if len == 1 && self.state == InputState::Normal && self.buf.len() > len => {
@@ -1632,7 +1689,7 @@ impl InputParser {
                         },
                         (Found::Exact(len, event), _) | (Found::Ambiguous(len, event), false) => {
                             self.advance_buf(len);
-                            self.dispatch_callback(&mut callback, event.clone());
+                            self.dispatch_callback(&mut callback, InputEvent::Key(event));
                         },
                         (Found::Ambiguous(_, _) | Found::NeedData, true) => {
                             return;

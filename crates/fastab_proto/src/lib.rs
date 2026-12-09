@@ -240,23 +240,83 @@ impl FigMessage {
         ))
     }
 
-    pub fn decode<T>(self) -> Result<T, FigMessageDecodeError>
+    /// Parse a frame from a contiguous slice without copying the body into a
+    /// temporary `Vec<u8>`. Returns `(total_frame_len, message_type, body_slice)`.
+    pub fn parse_slice(src: &[u8]) -> Result<(usize, FigMessageType, &[u8]), (usize, FigMessageParseError)> {
+        if src.len() < 10 {
+            return Err((
+                0,
+                FigMessageParseError::Incomplete(FigMessageComponent::Header, 10 - src.len()),
+            ));
+        }
+
+        if src[0] != b'\x1b' || src[1] != b'@' {
+            return Err((
+                10,
+                FigMessageParseError::InvalidHeader(hex::encode(&src[..2]), hex::encode(&src[2..10])),
+            ));
+        }
+
+        let message_type_buf: [u8; 8] = src[2..10].try_into().expect("8-byte slice");
+        let message_type = match &message_type_buf {
+            b"fig-pbuf" => FigMessageType::Protobuf,
+            b"fig-json" => FigMessageType::Json,
+            b"fig-mpak" => FigMessageType::MessagePack,
+            _ => return Err((10, FigMessageParseError::InvalidMessageType(message_type_buf))),
+        };
+
+        let header_len = 10 + size_of::<u64>();
+        if src.len() < header_len {
+            return Err((
+                10,
+                FigMessageParseError::Incomplete(FigMessageComponent::BodySize, header_len - src.len()),
+            ));
+        }
+
+        let body_len = u64::from_be_bytes(src[10..header_len].try_into().expect("8-byte length"));
+        if body_len > MAX_FIG_MESSAGE_BODY_BYTES as u64 {
+            return Err((header_len, FigMessageParseError::BodyTooLarge(body_len)));
+        }
+        let len: usize = match body_len.try_into() {
+            Ok(len) => len,
+            Err(err) => return Err((header_len, FigMessageParseError::TryFromInt(err))),
+        };
+
+        let message_len = header_len + len;
+        if src.len() < message_len {
+            return Err((
+                header_len,
+                FigMessageParseError::Incomplete(FigMessageComponent::Body, message_len - src.len()),
+            ));
+        }
+
+        Ok((message_len, message_type, &src[header_len..message_len]))
+    }
+
+    pub fn decode_slice<T>(message_type: FigMessageType, body: &[u8]) -> Result<T, FigMessageDecodeError>
     where
         T: Message + ReflectMessage + Default,
     {
-        match self.message_type {
-            FigMessageType::Protobuf => Ok(T::decode(self.inner)?),
+        match message_type {
+            FigMessageType::Protobuf => Ok(T::decode(body)?),
             FigMessageType::Json => Ok(DynamicMessage::deserialize(
                 T::default().descriptor(),
-                &mut serde_json::Deserializer::from_slice(self.inner.as_ref()),
+                &mut serde_json::Deserializer::from_slice(body),
             )?
             .transcode_to()?),
             FigMessageType::MessagePack => Ok(DynamicMessage::deserialize(
                 T::default().descriptor(),
-                &mut rmp_serde::Deserializer::from_read_ref(self.inner.as_ref()),
+                &mut rmp_serde::Deserializer::from_read_ref(body),
             )?
             .transcode_to()?),
         }
+    }
+
+    pub fn decode<T>(self) -> Result<T, FigMessageDecodeError>
+    where
+        T: Message + ReflectMessage + Default,
+    {
+        Self::decode_slice(self.message_type, self.inner.as_ref())
     }
 }
 
@@ -278,9 +338,10 @@ impl<T: Message + Debug> FigProtobufEncodable for T {
     fn encode_fastab_protobuf(&self) -> Result<Bytes, FigMessageEncodeError> {
         // Every IPC frame goes through here: encode the body directly behind
         // its header instead of into a separate buffer that is then copied.
+        let body_len = self.encoded_len();
         let mut dst = BytesMut::new();
-        FigMessage::encode_header(&mut dst, FigMessageType::Protobuf, self.encoded_len())?;
-        self.encode(&mut dst)?;
+        FigMessage::encode_header(&mut dst, FigMessageType::Protobuf, body_len)?;
+        self.encode_raw(&mut dst);
         Ok(dst.freeze())
     }
 }

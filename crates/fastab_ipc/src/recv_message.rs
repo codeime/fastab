@@ -27,17 +27,15 @@ where
     {
         loop {
             self.buffer_high_water = self.buffer_high_water.max(self.buffer.capacity());
-            // Try to parse the message until the buffer is a valid message
-            let mut cursor = io::Cursor::new(&self.buffer);
-            match FigMessage::parse(&mut cursor) {
-                // If the parsed message is valid, return it
-                Ok((len, message)) => {
+            // Decode directly from the contiguous receive buffer without copying the body.
+            match FigMessage::parse_slice(&self.buffer) {
+                Ok((len, message_type, body)) => {
+                    let decoded = FigMessage::decode_slice(message_type, body);
                     self.buffer.advance(len);
                     self.reclaim_consumed_buffer();
-                    return Ok(Some(message.decode()?));
+                    return Ok(Some(decoded?));
                 },
-                // If the message is incomplete, read more into the buffer
-                Err(fastab_proto::FigMessageParseError::Incomplete(_, _)) => {
+                Err((_, fastab_proto::FigMessageParseError::Incomplete(_, _))) => {
                     // Bound each read and the accumulated encoded frame. The
                     // parser rejects an oversized declared length at the header.
                     let remaining = fastab_proto::MAX_FIG_MESSAGE_BYTES.saturating_sub(self.buffer.len());
@@ -56,9 +54,8 @@ where
                     }
                 },
                 // On any other error, return the error
-                Err(err) => {
+                Err((position, err)) => {
                     // TODO(grant): add resyncing to message boundary
-                    let position = cursor.position() as usize;
                     self.buffer.advance(position);
                     self.reclaim_consumed_buffer();
                     return Err(err.into());

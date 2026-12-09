@@ -112,6 +112,9 @@ fn complete_path_from_entries(
         if name.eq_ignore_ascii_case(".DS_Store") {
             continue;
         }
+        if !query.is_empty() && !query.contains('/') && !matches_query(&name, query, fuzzy) {
+            continue;
+        }
         if crate::cancellation::is_cancelled() {
             return Vec::new();
         }
@@ -299,26 +302,10 @@ fn extension_matches(name: &str, extensions: &[String]) -> bool {
     if extensions.is_empty() {
         return false;
     }
-    let mut parts = name.split('.');
-    let Some(_) = parts.next() else {
-        return false;
-    };
-    let rest: Vec<&str> = parts.collect();
-    if rest.is_empty() {
-        return false;
-    }
-    let mut suffix = rest[rest.len() - 1].to_string();
-    let mut index = rest.len() - 1;
-    loop {
-        if extensions.iter().any(|extension| extension == &suffix) {
-            return true;
-        }
-        if index == 0 {
-            return false;
-        }
-        index -= 1;
-        suffix = format!("{}.{}", rest[index], suffix);
-    }
+    name.match_indices('.').any(|(dot, _)| {
+        let suffix = &name[dot + 1..];
+        extensions.iter().any(|extension| extension == suffix)
+    })
 }
 
 fn path_suggestion_with_filter(name: String, is_dir: bool, filter: &PathFilter<'_>) -> Suggestion {
@@ -343,6 +330,30 @@ fn path_suggestion_with_filter(name: String, is_dir: bool, filter: &PathFilter<'
 /// Lowercase sorts before uppercase within an otherwise equal spelling (the
 /// ordering used by Node's default English locale in the old implementation).
 fn compare_file_names(left: &str, right: &str) -> Ordering {
+    if left.is_ascii() && right.is_ascii() {
+        for (&a, &b) in left.as_bytes().iter().zip(right.as_bytes()) {
+            let ord = a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+        let len_ord = left.len().cmp(&right.len());
+        if len_ord != Ordering::Equal {
+            return len_ord;
+        }
+        for (&a, &b) in left.as_bytes().iter().zip(right.as_bytes()) {
+            if a != b {
+                let a_lower = a.is_ascii_lowercase();
+                let b_lower = b.is_ascii_lowercase();
+                if a_lower != b_lower {
+                    return if a_lower { Ordering::Less } else { Ordering::Greater };
+                }
+                return a.cmp(&b);
+            }
+        }
+        return Ordering::Equal;
+    }
+
     let folded = left
         .chars()
         .flat_map(char::to_lowercase)

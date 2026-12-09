@@ -47,17 +47,11 @@ thread_local! {
     static ALIAS_MAP_CACHE: std::cell::RefCell<Option<CachedAliasMap>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Fig only substitutes when the command has more than one token. A trailing
-/// space counts as that extra token (`g ` → `git `).
-pub fn expand_alias_tokens(
-    tokens: &mut Vec<String>,
-    ends_with_space: bool,
+fn with_cached_alias_map<R>(
     raw_aliases: &str,
     shell_path: Option<&str>,
-) {
-    if tokens.is_empty() || (tokens.len() == 1 && !ends_with_space) || raw_aliases.is_empty() {
-        return;
-    }
+    f: impl FnOnce(&std::collections::HashMap<String, String>) -> R,
+) -> R {
     ALIAS_MAP_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let needs_rebuild = match cache.as_ref() {
@@ -71,9 +65,23 @@ pub fn expand_alias_tokens(
                 aliases: parse_alias_map(raw_aliases, shell_path),
             });
         }
-        if let Some(entry) = cache.as_ref() {
-            expand_alias_tokens_with(tokens, ends_with_space, &entry.aliases);
-        }
+        f(&cache.as_ref().expect("alias cache populated").aliases)
+    })
+}
+
+/// Fig only substitutes when the command has more than one token. A trailing
+/// space counts as that extra token (`g ` → `git `).
+pub fn expand_alias_tokens(
+    tokens: &mut Vec<String>,
+    ends_with_space: bool,
+    raw_aliases: &str,
+    shell_path: Option<&str>,
+) {
+    if tokens.is_empty() || (tokens.len() == 1 && !ends_with_space) || raw_aliases.is_empty() {
+        return;
+    }
+    with_cached_alias_map(raw_aliases, shell_path, |aliases| {
+        expand_alias_tokens_with(tokens, ends_with_space, aliases);
     });
 }
 
@@ -1285,7 +1293,10 @@ fn apply_generate_spec(current: &mut Arc<Spec>, tokens: &[String], limit: usize)
     let Some(generated) = generated else {
         return;
     };
-    *current = Arc::new(crate::hook_backend::merge_generated_spec(current.as_ref(), generated));
+    *current = Arc::new(crate::hook_backend::merge_generated_spec(
+        current.as_ref(),
+        (*generated).clone(),
+    ));
 }
 
 /// A spec's `generateSpecCacheKey`, prefixed with the command as Fig did.
@@ -1303,7 +1314,7 @@ fn generate_spec_cache_key(current: &Spec, hook_id: &str, tokens: &[String], lim
     format!("\x1fparse\x1f{hook_id}\x1f{finished}\x1f{cwd}\x1f{process}")
 }
 
-fn cached_generated_spec(cache_key: &str, run: impl FnOnce() -> Option<Spec>) -> Option<Spec> {
+fn cached_generated_spec(cache_key: &str, run: impl FnOnce() -> Option<Spec>) -> Option<Arc<Spec>> {
     crate::hook_cache::cached_spec(cache_key, run)
 }
 
@@ -1918,30 +1929,35 @@ fn single_slash_token_spec(registry: &mut Registry, command: &str) -> Option<Arc
 }
 
 fn first_token_command_names(query: &str, request: &CompleteRequest) -> Vec<(String, String)> {
-    let mut names = first_token_cached_listing(request);
-    if let Some(alias) = request.alias.as_deref() {
-        for key in parse_alias_map(alias, request.current_shell.as_deref()).into_keys() {
-            if !names.iter().any(|existing| existing == &key) {
-                names.push(key);
-            }
-        }
-    }
+    let names = first_token_cached_listing(request);
     let mut matched: Vec<(String, String)> = names
-        .into_iter()
+        .iter()
         .filter(|name| query.is_empty() || matches_query(name, query, request.fuzzy))
-        .map(|name| (name, String::new()))
+        .map(|name| (name.clone(), String::new()))
         .collect();
+    if let Some(alias) = request.alias.as_deref().filter(|alias| !alias.is_empty()) {
+        with_cached_alias_map(alias, request.current_shell.as_deref(), |aliases| {
+            let mut seen: HashSet<&str> = matched.iter().map(|(name, _)| name.as_str()).collect();
+            let mut extra = Vec::new();
+            for key in aliases.keys() {
+                if (query.is_empty() || matches_query(key, query, request.fuzzy)) && seen.insert(key.as_str()) {
+                    extra.push((key.clone(), String::new()));
+                }
+            }
+            matched.extend(extra);
+        });
+    }
     matched.sort_by(|left, right| crate::query::cmp_ignore_ascii_case(&left.0, &right.0));
     matched
 }
 
-fn first_token_cached_listing(request: &CompleteRequest) -> Vec<String> {
+fn first_token_cached_listing(request: &CompleteRequest) -> Arc<[String]> {
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
     struct Cache {
         key: String,
         fetched_at: Instant,
-        names: Vec<String>,
+        names: Arc<[String]>,
     }
     static CACHE: OnceLock<Mutex<Option<Cache>>> = OnceLock::new();
     let key = format!(
@@ -1952,7 +1968,7 @@ fn first_token_cached_listing(request: &CompleteRequest) -> Vec<String> {
     if let Ok(cache) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
         if let Some(entry) = cache.as_ref() {
             if entry.key == key && entry.fetched_at.elapsed() < FIRST_TOKEN_CACHE_TTL {
-                return entry.names.clone();
+                return Arc::clone(&entry.names);
             }
         }
     }
@@ -1963,11 +1979,12 @@ fn first_token_cached_listing(request: &CompleteRequest) -> Vec<String> {
     if names.is_empty() {
         names = first_token_path_and_alias_listing(request);
     }
+    let names: Arc<[String]> = names.into();
     if let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
         *cache = Some(Cache {
             key,
             fetched_at: Instant::now(),
-            names: names.clone(),
+            names: Arc::clone(&names),
         });
     }
     names
@@ -2375,12 +2392,16 @@ pub(crate) fn complete_with_settings(
         ));
     }
 
+    let hide_auto_execute = settings.get_bool_or("autocomplete.hideAutoExecuteSuggestion", false);
+    let only_show_on_tab = settings.get_bool_or("autocomplete.onlyShowOnTab", false);
+    let immediately_run_dangerous = settings.get_bool_or("autocomplete.immediatelyRunDangerousCommands", false);
+
     add_exact_auto_execute(
         &mut suggestions,
         &query,
-        settings.get_bool_or("autocomplete.hideAutoExecuteSuggestion", false),
-        settings.get_bool_or("autocomplete.onlyShowOnTab", false),
-        settings.get_bool_or("autocomplete.immediatelyRunDangerousCommands", false),
+        hide_auto_execute,
+        only_show_on_tab,
+        immediately_run_dangerous,
     );
     add_current_token_auto_execute(
         &mut suggestions,
@@ -2389,17 +2410,17 @@ pub(crate) fn complete_with_settings(
             context.active_arg.as_ref(),
             settings.get_bool_or("autocomplete.alwaysSuggestCurrentToken", false),
         ),
-        settings.get_bool_or("autocomplete.hideAutoExecuteSuggestion", false),
-        settings.get_bool_or("autocomplete.onlyShowOnTab", false),
-        settings.get_bool_or("autocomplete.immediatelyRunDangerousCommands", false),
+        hide_auto_execute,
+        only_show_on_tab,
+        immediately_run_dangerous,
         context.active_arg.is_some(),
     );
     add_space_auto_execute(
         &mut suggestions,
         &normalized_search_term,
         settings.get_bool_or("autocomplete.immediatelyExecuteAfterSpace", false),
-        settings.get_bool_or("autocomplete.hideAutoExecuteSuggestion", false),
-        settings.get_bool_or("autocomplete.onlyShowOnTab", false),
+        hide_auto_execute,
+        only_show_on_tab,
     );
 
     let (pending_generators, debounce_ms) = crate::generate::take_pending_generators();
@@ -2486,21 +2507,22 @@ pub fn buffer_before_cursor(buffer: &str, cursor: Option<u32>) -> &str {
 }
 
 pub fn args_hint(args: &[ArgSpec]) -> String {
-    args.iter()
-        .filter(|arg| !arg.name.is_empty())
-        .map(|arg| {
-            let mut base = arg.name.clone();
-            if arg.is_variadic {
-                base.push_str("...");
-            }
-            if arg.is_optional {
-                format!("[{base}]")
-            } else {
-                format!("<{base}>")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::new();
+    for arg in args {
+        if arg.name.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(if arg.is_optional { '[' } else { '<' });
+        out.push_str(&arg.name);
+        if arg.is_variadic {
+            out.push_str("...");
+        }
+        out.push(if arg.is_optional { ']' } else { '>' });
+    }
+    out
 }
 
 fn select_named_candidate<'a>(
@@ -2510,11 +2532,15 @@ fn select_named_candidate<'a>(
     fuzzy: bool,
     prefer_long_name: bool,
 ) -> Option<&'a String> {
-    let matching_names = item_names
+    let mut matching = item_names
         .iter()
-        .filter(|candidate| matches_query(candidate, query, fuzzy))
-        .collect::<Vec<_>>();
-    if matching_names.is_empty() {
+        .filter(|candidate| matches_query(candidate, query, fuzzy));
+    let selected = if prefer_long_name {
+        matching.max_by_key(|candidate| candidate.len())
+    } else {
+        matching.next()
+    };
+    selected.or_else(|| {
         display_name
             .filter(|display| matches_query(display, query, fuzzy))
             .and_then(|_| {
@@ -2524,11 +2550,7 @@ fn select_named_candidate<'a>(
                     item_names.first()
                 }
             })
-    } else if prefer_long_name {
-        matching_names.into_iter().max_by_key(|candidate| candidate.len())
-    } else {
-        matching_names.into_iter().next()
-    }
+    })
 }
 
 fn hidden_item_is_visible(hidden: bool, item_names: &[String], query: &str) -> bool {
@@ -2708,20 +2730,24 @@ fn option_is_excluded(option: &OptionSpec, passed: &[OptionSpec]) -> bool {
     })
 }
 
-fn option_priority(option: &OptionSpec, passed: &[OptionSpec]) -> Option<i64> {
+fn unmet_option_dependencies(passed: &[OptionSpec]) -> HashSet<&str> {
     let mut unmet = HashSet::new();
     for candidate in passed {
-        unmet.extend(candidate.depends_on.iter().cloned());
+        unmet.extend(candidate.depends_on.iter().map(String::as_str));
     }
     for candidate in passed {
         for name in &candidate.names {
-            unmet.remove(name);
+            unmet.remove(name.as_str());
         }
     }
+    unmet
+}
+
+fn option_priority_with(option: &OptionSpec, unmet: &HashSet<&str>) -> Option<i64> {
     option
         .names
         .iter()
-        .any(|name| unmet.contains(name))
+        .any(|name| unmet.contains(name.as_str()))
         .then_some(75)
         .or(option.meta.priority)
 }
@@ -2743,13 +2769,14 @@ fn collect_option_suggestions(
         .iter()
         .map(Arc::as_ref)
         .chain(persistent.iter().copied())
+        .filter(|option| {
+            !option_is_excluded(option, passed)
+                && !option_repetition_limit(option)
+                    .is_some_and(|limit| option_repetition_count(option, passed) as f64 >= limit)
+        })
         .collect();
     options.sort_by(|left, right| cmp_named_names(&left.names, &right.names));
-    options.retain(|option| {
-        !option_is_excluded(option, passed)
-            && !option_repetition_limit(option)
-                .is_some_and(|limit| option_repetition_count(option, passed) as f64 >= limit)
-    });
+    let unmet = unmet_option_dependencies(passed);
     collect_named(
         &options,
         |opt| opt.names.as_slice(),
@@ -2757,7 +2784,7 @@ fn collect_option_suggestions(
         |opt| args_hint(&opt.args),
         |opt| &opt.meta,
         // Depends-on promotion is a suggestion-row override. The cached option keeps its own priority.
-        |opt| option_priority(opt, passed),
+        |opt| option_priority_with(opt, &unmet),
         |opt| {
             opt.meta
                 .should_add_space
@@ -2809,6 +2836,7 @@ fn option_chain_suggestions(
     directives: &ParserDirectives,
 ) -> Vec<Suggestion> {
     let mandatory_arg = chain.option.args.first().is_some_and(|arg| !arg.is_optional);
+    let unmet = unmet_option_dependencies(passed);
     let mut suggestions = Vec::new();
 
     for option in spec.options.iter().map(Arc::as_ref).chain(persistent.iter().copied()) {
@@ -2871,7 +2899,7 @@ fn option_chain_suggestions(
                 option_separator(option, directives),
                 should_add_space,
                 option.meta.hidden,
-                option_priority(option, passed),
+                option_priority_with(option, &unmet),
                 option.meta.icon.clone(),
             )
             .with_primary_name(if is_current {

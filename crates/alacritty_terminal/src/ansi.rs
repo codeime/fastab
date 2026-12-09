@@ -335,6 +335,13 @@ pub enum HandledStatus {
 /// XXX Should probably not provide default impls for everything, but it makes
 /// writing specific handler impls for tests far easier.
 pub trait Handler {
+    /// Whether this handler consumes OSC 0/2 window title strings.
+    /// Avoiding title string assembly skips heap allocations on every prompt.
+    #[inline]
+    fn wants_title(&self) -> bool {
+        false
+    }
+
     /// OSC to set window title.
     fn set_title(&mut self, _: Option<String>) {}
 
@@ -1116,14 +1123,16 @@ where
             // Set window title.
             b"0" | b"2" => {
                 if params.len() >= 2 {
-                    let title = params[1..]
-                        .iter()
-                        .flat_map(|x| str::from_utf8(x))
-                        .collect::<Vec<&str>>()
-                        .join(";")
-                        .trim()
-                        .to_owned();
-                    self.handler.set_title(Some(title));
+                    if self.handler.wants_title() {
+                        let title = params[1..]
+                            .iter()
+                            .flat_map(|x| str::from_utf8(x))
+                            .collect::<Vec<&str>>()
+                            .join(";")
+                            .trim()
+                            .to_owned();
+                        self.handler.set_title(Some(title));
+                    }
                     return;
                 }
                 unhandled!();
@@ -1438,11 +1447,13 @@ where
                 if params.is_empty() {
                     self.handler.terminal_attribute(Attr::Reset);
                 } else {
-                    for attr in attrs_from_sgr_parameters(&mut params_iter) {
-                        match attr {
-                            Some(attr) => self.handler.terminal_attribute(attr),
-                            None => unhandled!(),
-                        }
+                    let mut had_unhandled = false;
+                    for_each_sgr_attribute(&mut params_iter, |attr| match attr {
+                        Some(attr) => self.handler.terminal_attribute(attr),
+                        None => had_unhandled = true,
+                    });
+                    if had_unhandled {
+                        unhandled!();
                     }
                 }
             },
@@ -1547,9 +1558,7 @@ where
 }
 
 #[inline]
-fn attrs_from_sgr_parameters(params: &mut ParamsIter<'_>) -> Vec<Option<Attr>> {
-    let mut attrs = Vec::with_capacity(params.size_hint().0);
-
+fn for_each_sgr_attribute(params: &mut ParamsIter<'_>, mut emit: impl FnMut(Option<Attr>)) {
     while let Some(param) = params.next() {
         let attr = match param {
             [0] => Some(Attr::Reset),
@@ -1630,10 +1639,8 @@ fn attrs_from_sgr_parameters(params: &mut ParamsIter<'_>) -> Vec<Option<Attr>> {
             [107] => Some(Attr::Background(Color::Named(NamedColor::BrightWhite))),
             _ => None,
         };
-        attrs.push(attr);
+        emit(attr);
     }
-
-    attrs
 }
 
 /// Parse a color specifier from list of attributes.

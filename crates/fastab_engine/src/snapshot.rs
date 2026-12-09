@@ -287,7 +287,7 @@ impl DirectorySnapshot {
                 ));
             }
             let mut file = File::from(file);
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(usize::try_from(metadata.st_size).unwrap_or(0));
             if let Err(error) = file.read_to_end(&mut bytes) {
                 self.mark_stale();
                 return Err(error);
@@ -467,7 +467,7 @@ impl DirectorySnapshot {
             ));
         }
         let mut file = File::from(fd);
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(usize::try_from(metadata.st_size).unwrap_or(0));
         file.read_to_end(&mut bytes)?;
         if sha256_hex(&bytes) != expected {
             return Err(io::Error::new(
@@ -605,12 +605,13 @@ fn capture_tree(
             let hashed = hashed.clone();
             let queued = &queued;
             scope.spawn(move || {
+                let mut buffer = vec![0u8; HASH_READ_BUFFER_SIZE];
                 loop {
                     let next = queued.lock().unwrap_or_else(|error| error.into_inner()).recv();
                     let Ok((relative, fd)) = next else {
                         break;
                     };
-                    if hashed.send(hash_file(relative, fd)).is_err() {
+                    if hashed.send(hash_file(relative, fd, &mut buffer)).is_err() {
                         break;
                     }
                 }
@@ -639,10 +640,10 @@ fn capture_tree(
 }
 
 #[cfg(unix)]
-fn hash_file(relative: PathBuf, fd: OwnedFd) -> io::Result<HashedFile> {
+fn hash_file(relative: PathBuf, fd: OwnedFd, buffer: &mut [u8]) -> io::Result<HashedFile> {
     let mut file = File::from(fd);
     let mut captured = HashMap::new();
-    let digest = capture_file_digest(&mut file, &relative, &mut captured)?;
+    let digest = capture_file_digest_with_buf(&mut file, &relative, &mut captured, buffer)?;
     let bytes = captured.remove(&relative);
     Ok((relative, digest, bytes))
 }
@@ -846,10 +847,21 @@ fn should_capture_on_open(relative: &Path) -> bool {
     CAPTURED_ON_OPEN.iter().any(|name| relative == Path::new(name))
 }
 
+#[cfg(not(unix))]
 fn capture_file_digest(
     file: &mut impl Read,
     relative: &Path,
     captured_files: &mut HashMap<PathBuf, Vec<u8>>,
+) -> io::Result<String> {
+    let mut buffer = vec![0u8; HASH_READ_BUFFER_SIZE];
+    capture_file_digest_with_buf(file, relative, captured_files, &mut buffer)
+}
+
+fn capture_file_digest_with_buf(
+    file: &mut impl Read,
+    relative: &Path,
+    captured_files: &mut HashMap<PathBuf, Vec<u8>>,
+    buffer: &mut [u8],
 ) -> io::Result<String> {
     if should_capture_on_open(relative) {
         let mut bytes = Vec::new();
@@ -858,18 +870,15 @@ fn capture_file_digest(
         captured_files.insert(relative.to_path_buf(), bytes);
         Ok(digest)
     } else {
-        sha256_reader(file)
+        sha256_reader(file, buffer)
     }
 }
 
 /// Hash through EOF without retaining ordinary spec bodies during startup.
-// This bounded 64 KiB scratch buffer replaces allocations as large as a spec.
-#[allow(clippy::large_stack_arrays)]
-fn sha256_reader(reader: &mut impl Read) -> io::Result<String> {
+fn sha256_reader(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<String> {
     let mut digest = Sha256::new();
-    let mut buffer = [0; HASH_READ_BUFFER_SIZE];
     loop {
-        match reader.read(&mut buffer) {
+        match reader.read(buffer) {
             Ok(0) => return Ok(digest_hex(&digest.finalize())),
             Ok(count) => digest.update(&buffer[..count]),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
