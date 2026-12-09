@@ -55,9 +55,9 @@ type BuildFields = [(&'static str, Option<String>); 5];
 fn build_fields() -> BuildFields {
     [
         ("version", Some(env!("CARGO_PKG_VERSION").to_owned())),
-        ("commit", option_env!("AMAZON_Q_BUILD_HASH").map(str::to_owned)),
-        ("built_at", option_env!("AMAZON_Q_BUILD_DATETIME").map(str::to_owned)),
-        ("target", option_env!("AMAZON_Q_BUILD_TARGET_TRIPLE").map(str::to_owned)),
+        ("commit", option_env!("FASTAB_BUILD_HASH").map(str::to_owned)),
+        ("built_at", option_env!("FASTAB_BUILD_DATETIME").map(str::to_owned)),
+        ("target", option_env!("FASTAB_BUILD_TARGET_TRIPLE").map(str::to_owned)),
         ("run_id", option_env!("FASTAB_BUILD_RUN_ID").map(str::to_owned)),
     ]
 }

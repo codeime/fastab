@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   javascript:
     name: JavaScript
@@ -125,11 +129,11 @@ jobs:
         run: pnpm -C website build
 
   # A measurement, not a gate: per-crate attribution of the shipped binaries,
-  # so size work starts from numbers. Its own runner and cache keep it off the
-  # Rust job's clock; the crate tables land in annotations and the summary.
+  # so size work starts from numbers. On-demand via workflow_dispatch so every
+  # push to main does not spend 10 minutes rebuilding all four release binaries.
   binary-size:
     name: Binary size
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 60
     continue-on-error: true
@@ -161,17 +165,12 @@ jobs:
     name: Rust
     # Same image as release.yml. From 2026-11-02 macos-15 arm64 jobs sat in
     # the queue until GitHub cancelled them unstarted, five runs in a row.
+    # Keep per-run FASTAB_BUILD_* env vars out of this job so `fastab_util`
+    # and every downstream crate stay cached across commits.
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-
-      - name: Record build identity
-        run: |
-          echo "AMAZON_Q_BUILD_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "AMAZON_Q_BUILD_DATETIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-          echo "AMAZON_Q_BUILD_TARGET_TRIPLE=aarch64-apple-darwin" >> "$GITHUB_ENV"
-          echo "FASTAB_BUILD_RUN_ID=$GITHUB_RUN_ID" >> "$GITHUB_ENV"
 
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = "arm64"
@@ -230,22 +229,32 @@ jobs:
 
       # The engine's typed-hook provenance tests verify the checked-in
       # reference baselines against the compiled bundle/specs-ir pair, which is
-      # gitignored. Compile it here exactly as build-app.sh does.
+      # gitignored. Cache it by its source inputs so Rust-only commits skip
+      # pnpm install and the ~42 s IR compile.
+      - name: Restore compiled spec IR cache
+        id: specs-ir-cache
+        uses: actions/cache@v4
+        with:
+          path: bundle/specs-ir
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
+
       - name: Set up pnpm
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
         uses: pnpm/action-setup@v6.0.10
 
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version-file: package.json
-          cache: pnpm
 
       - name: Install JS dependencies
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
         env:
           HUSKY: 0
         run: pnpm install --frozen-lockfile
 
       - name: Compile bundled spec IR for engine tests
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
         run: node scripts/compile-spec-ir.mjs
 
       - name: Enforce zero runtime JavaScript
@@ -295,11 +304,63 @@ jobs:
       - name: Replay completion resource lifecycle in one process
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check
 
-      # Thin LTO + codegen-units=1 is minutes on every PR and duplicates the
-      # tag pipeline in release.yml. Keep the smoke on main so profile-specific
-      # breakage (panic = "abort", LTO, strip) still lands before a tag.
+  # Thin LTO + codegen-units=1 + perf measurements run in parallel with `rust`
+  # on main pushes (and on demand via workflow_dispatch) so they never add
+  # ~17 minutes to the blocking Clippy + Test gate.
+  release-smoke:
+    name: Release smoke & perf
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Apple Silicon runner
+        run: test "$(uname -m)" = "arm64"
+
+      - name: Install build dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: brew install protobuf
+
+      - name: Set up Rust
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-dist
+
+      - name: Restore compiled spec IR cache
+        id: specs-ir-cache
+        uses: actions/cache@v4
+        with:
+          path: bundle/specs-ir
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
+
+      - name: Set up pnpm
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v6.0.10
+
+      - name: Set up Node
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+
+      - name: Install JS dependencies
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        env:
+          HUSKY: 0
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile bundled spec IR
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        run: node scripts/compile-spec-ir.mjs
+
+      # Leave per-run FASTAB_BUILD_* env vars unset here (build-app.sh sets them
+      # for shipped releases) so `ci-dist` stays cached across commits and the
+      # example probes below reuse the same `fastab_util` / `fastab_engine` rlibs.
       - name: Build release binaries (dist profile)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --locked --profile dist -p fastab_desktop -p fastab_term -p fastab_cli -p fastab_input_method
 
       # This is the shipped configuration (strip = "symbols", all four packages
@@ -309,7 +370,6 @@ jobs:
       # script sees DEBUG=false, which cc also reads to decide on `-g`, so debug
       # sections in libmimalloc.a mean the dist profile's line tables reached it.
       - name: Check dSYMs and the mimalloc release build
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           ./scripts/collect-dsyms.sh target/dist-dSYMs \
@@ -329,7 +389,6 @@ jobs:
       # libSystem; a framework link that comes back costs every tab its
       # initializers and data pages (crates/fastab_term/build.rs).
       - name: Verify fterm links only libSystem
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           links="$(otool -L target/dist/fterm | tail -n +2 | awk '{print $1}')"
           echo "$links"
@@ -340,11 +399,10 @@ jobs:
       # readable from the public API (escaping as in scripts/binary-size-report.sh).
       # A measurement, not a gate: a runner without `footprint` must not fail main.
       - name: Measure fterm footprint
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: |
           for size in 40x120 60x240; do
-            python3 scripts/fterm-footprint-ab.py --rounds 5 --size "$size" shipped=target/dist/fterm
+            python3 scripts/fterm-footprint-ab.py --rounds 3 --size "$size" shipped=target/dist/fterm
           done | tee target/fterm-footprint.txt
           table="$(awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }' target/fterm-footprint.txt)"
           echo "::notice title=fterm footprint::${table}"
@@ -353,7 +411,6 @@ jobs:
       # adds to every shell start, and the first completion after the engine
       # retired its caches (10 s after input ends) against a warm one.
       - name: Measure shell startup and cold completion
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: |
           python3 scripts/shell-startup-cost.py target/dist/ftab | tee target/shell-startup.txt
@@ -366,7 +423,6 @@ jobs:
       # A hosted runner may have no Metal device, so this reports and does not
       # gate. The notice carries the window's footprint and how long each exit took.
       - name: Exercise the Settings process
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: |
           python3 scripts/settings-process-smoke.py target/dist/fastab 2>&1 | tee target/settings-process.txt
@@ -377,7 +433,6 @@ jobs:
       # What the engine leaves in the heap, with the allocator setting the desktop
       # and fterm start with and without it. Engine only, so no frameworks.
       - name: Measure engine memory
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: |
           set -o pipefail

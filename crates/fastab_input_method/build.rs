@@ -463,9 +463,9 @@ fn main() {
         input_method: bundle.input_method,
         fastab: FastabKeys {
             code_digest: code_digest(&PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())),
-            commit: build_env("AMAZON_Q_BUILD_HASH"),
-            built_at: build_env("AMAZON_Q_BUILD_DATETIME"),
-            target: build_env("AMAZON_Q_BUILD_TARGET_TRIPLE"),
+            commit: build_env("FASTAB_BUILD_HASH"),
+            built_at: build_env("FASTAB_BUILD_DATETIME"),
+            target: build_env("FASTAB_BUILD_TARGET_TRIPLE"),
             run_id: build_env("FASTAB_BUILD_RUN_ID"),
         },
     };

@@ -60,26 +60,26 @@ pub mod url {
 
 /// Build time env vars
 pub mod build {
-    /// The target of the current build, e.g. "aarch64-unknown-linux-musl"
-    pub const TARGET_TRIPLE: Option<&str> = option_env!("AMAZON_Q_BUILD_TARGET_TRIPLE");
+    /// The target of the current build, e.g. "aarch64-apple-darwin"
+    pub const TARGET_TRIPLE: Option<&str> = option_env!("FASTAB_BUILD_TARGET_TRIPLE");
 
     /// The variant of the current build
-    pub const VARIANT: Option<&str> = option_env!("AMAZON_Q_BUILD_VARIANT");
+    pub const VARIANT: Option<&str> = option_env!("FASTAB_BUILD_VARIANT");
 
     /// A git full sha hash of the current build
-    pub const HASH: Option<&str> = option_env!("AMAZON_Q_BUILD_HASH");
+    pub const HASH: Option<&str> = option_env!("FASTAB_BUILD_HASH");
 
     /// The datetime in rfc3339 format of the current build
-    pub const DATETIME: Option<&str> = option_env!("AMAZON_Q_BUILD_DATETIME");
+    pub const DATETIME: Option<&str> = option_env!("FASTAB_BUILD_DATETIME");
 
     /// CI run that produced this binary, independent of the release version.
     pub const RUN_ID: Option<&str> = option_env!("FASTAB_BUILD_RUN_ID");
 
     /// If `fish` tests should be skipped
-    pub const SKIP_FISH_TESTS: bool = option_env!("AMAZON_Q_BUILD_SKIP_FISH_TESTS").is_some();
+    pub const SKIP_FISH_TESTS: bool = option_env!("FASTAB_BUILD_SKIP_FISH_TESTS").is_some();
 
     /// If `shellcheck` tests should be skipped
-    pub const SKIP_SHELLCHECK_TESTS: bool = option_env!("AMAZON_Q_BUILD_SKIP_SHELLCHECK_TESTS").is_some();
+    pub const SKIP_SHELLCHECK_TESTS: bool = option_env!("FASTAB_BUILD_SKIP_SHELLCHECK_TESTS").is_some();
 }
 
 /// macOS specific constants
