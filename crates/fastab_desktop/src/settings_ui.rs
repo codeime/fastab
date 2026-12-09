@@ -32,10 +32,12 @@ pub const SETTINGS_WINDOW_TITLE: &str = "Settings";
 const SETTINGS_TITLEBAR_H: f32 = 34.0;
 const SETTINGS_TRAFFIC_LIGHT_X: f32 = 12.0;
 const SETTINGS_TRAFFIC_LIGHT_Y: f32 = 11.0;
-// SnipLite's settings are 500pt of content plus 24pt margins; the window keeps
-// one size, so a page change never jumps it around, and a long page scrolls.
-const WIN_W: f32 = 548.0;
-const WIN_H: f32 = 640.0;
+// A sidebar beside ~500pt of content, as macOS System Settings lays itself
+// out. The window keeps one size, so a page change never jumps it around, and
+// a long page scrolls.
+const SIDEBAR_W: f32 = 200.0;
+const WIN_W: f32 = 740.0;
+const WIN_H: f32 = 600.0;
 /// Seconds the "All set" page stays before the settings open by themselves.
 const SETUP_DONE_SECONDS: u32 = 6;
 // Temporarily hide the AI settings surface without changing saved AI consent
@@ -594,7 +596,15 @@ impl Render for SettingsWindow {
             Page::Settings => {},
         }
 
-        root.child(preference_toolbar(section, zh, chrome, entity.clone()))
+        let sidebar = settings_sidebar(section, zh, chrome, entity.clone());
+        let content = div()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(chrome.bg))
+            .child(content_title_bar(section, zh, chrome))
             .child(
                 div()
                     .id(("ec-settings-main", section as u32))
@@ -604,7 +614,7 @@ impl Render for SettingsWindow {
                     .flex()
                     .flex_col()
                     .px(px(24.))
-                    .pt(px(18.))
+                    .pt(px(4.))
                     .pb(px(24.))
                     .overflow_y_scroll()
                     .child(
@@ -632,68 +642,56 @@ impl Render for SettingsWindow {
                                 .into_any_element(),
                         }),
                     ),
-            )
+            );
+
+        root.flex_row().child(sidebar).child(content)
     }
 }
 
-/// SnipLite / macOS System Settings preference toolbar: centered active title
-/// in the titlebar strip, followed by icon-above-label tabs with a soft
-/// rounded highlight pill on the active tab.
-fn preference_toolbar(section: Section, zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
-    let tabs: &[(Section, Icon)] = &[
-        (Section::Appearance, Icon::Appearance),
-        (Section::General, Icon::Gear),
-        (Section::Behavior, Icon::Keyboard),
-        (Section::Permissions, Icon::ShieldCheck),
-        (Section::Updates, Icon::Download),
-        (Section::Ai, Icon::Sparkle),
-        (Section::About, Icon::Info),
+/// The left column of macOS System Settings: the app at the top under the
+/// traffic lights, then one row per page with its colored tile, the page on
+/// show filled with the accent color.
+fn settings_sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
+    let tabs: &[(Section, Icon, u32)] = &[
+        (Section::Appearance, Icon::Appearance, TILE_INDIGO),
+        (Section::General, Icon::Gear, TILE_GRAY),
+        (Section::Behavior, Icon::Keyboard, TILE_BLUE),
+        (Section::Permissions, Icon::ShieldCheck, TILE_GREEN),
+        (Section::Updates, Icon::Download, TILE_RED),
+        (Section::Ai, Icon::Sparkle, TILE_PURPLE),
+        (Section::About, Icon::Info, TILE_GRAY),
     ];
 
-    let mut bar = div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(4.))
-        .px(px(16.))
-        .pb(px(10.));
-
-    for &(id, glyph) in tabs {
-        let tint = if section == id { chrome.accent } else { chrome.muted };
+    let mut list = div().w_full().flex().flex_col().gap(px(2.)).px(px(10.));
+    for &(id, glyph, color) in tabs {
         if id == Section::Ai && !AI_SETTINGS_VISIBLE {
             continue;
         }
         let active = section == id;
-        let label = section_title(id, zh);
         let entity = entity.clone();
-        bar = bar.child(
+        list = list.child(
             div()
                 .id(("ec-settings-tab", id as u32))
-                .min_w(px(62.))
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(8.))
+                .w_full()
+                .h(px(30.))
+                .px(px(6.))
+                .rounded(px(7.))
                 .flex()
-                .flex_col()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .gap(px(2.))
+                .gap(px(8.))
                 .cursor_pointer()
-                .when(active, |this| this.bg(rgb(chrome.selection)))
-                .text_color(rgb(if active { chrome.accent } else { chrome.muted }))
-                .hover(|style| style.bg(rgb(chrome.selection)))
-                .child(icon(glyph, 20., tint))
+                .when(active, |this| this.bg(rgb(chrome.accent)))
+                .when(!active, |this| this.hover(|style| style.bg(rgb(chrome.selection))))
+                .child(sized_icon_tile(glyph, color, 20., 12.))
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .font_weight(if active {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .child(label),
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(rgb(if active { 0xffffff } else { chrome.text }))
+                        .child(section_title(id, zh)),
                 )
                 .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
                     entity.update(cx, |this, cx| {
@@ -709,27 +707,64 @@ fn preference_toolbar(section: Section, zh: bool, chrome: Chrome, entity: Entity
     }
 
     div()
-        .id("ec-settings-toolbar")
-        .w_full()
+        .id("ec-settings-sidebar")
+        .w(px(SIDEBAR_W))
+        .h_full()
         .flex_none()
         .flex()
         .flex_col()
         .bg(rgb(chrome.sidebar))
-        .border_b_1()
+        .border_r_1()
         .border_color(rgb(chrome.sidebar_border))
+        // The traffic lights sit in this strip.
+        .child(div().h(px(SETTINGS_TITLEBAR_H + 8.)).flex_none())
         .child(
             div()
-                .h(px(SETTINGS_TITLEBAR_H))
-                .w_full()
+                .mx(px(16.))
+                .mb(px(14.))
                 .flex()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(chrome.text))
-                .child(section_title(section, zh)),
+                .gap(px(10.))
+                .child(app_icon(34.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w(px(0.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("FasTab"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(chrome.muted))
+                                .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                        ),
+                ),
         )
-        .child(bar)
+        .child(list)
+}
+
+/// The strip above a page: the window's drag area, holding the page title on
+/// the left, as System Settings shows it in its toolbar.
+fn content_title_bar(section: Section, zh: bool, chrome: Chrome) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex_none()
+        .h(px(SETTINGS_TITLEBAR_H + 18.))
+        .px(px(24.))
+        .pt(px(10.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .text_size(px(15.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(chrome.text))
+        .child(section_title(section, zh))
 }
 
 /// SnipLite's `IconTile`: a rounded square of color, a little lighter at the
@@ -3001,12 +3036,23 @@ fn permission_gate_page(
         .find(|(id, _, state)| *id != PermId::InputMethod && matches!(state, PermReady::Missing | PermReady::Error))
         .map(|(id, _, _)| *id);
 
-    let mut cards = div().w_full().flex().flex_col().gap(px(10.));
+    // One grouped card with a row per permission keeps the page to a screen;
+    // the long Accessibility guide text stays on the Permissions page.
+    let mut cards = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .overflow_hidden()
+        .bg(rgb(chrome.card))
+        .border_1()
+        .border_color(rgb(chrome.separator));
     for (i, (id, (glyph, color), state)) in rows.iter().enumerate() {
         let id = *id;
         let state = *state;
         let required = id != PermId::InputMethod;
-        let (title, description, repair_label) = perm_label(id, zh);
+        let (title, _, repair_label) = perm_label(id, zh);
+        let description = perm_short_description(id, zh);
         let can_repair = matches!(state, PermReady::Missing | PermReady::Error);
         let this_busy = repairing == Some(id);
         let enabled = can_repair && !busy;
@@ -3063,49 +3109,48 @@ fn permission_gate_page(
                 .into_any_element(),
         };
 
+        if i > 0 {
+            cards = cards.child(inset_divider(chrome, true));
+        }
         cards = cards.child(
             div()
                 .id(("ec-perm-row", i as u32))
                 .w_full()
-                .px(px(16.))
-                .py(px(14.))
-                .rounded(px(12.))
-                .bg(rgb(chrome.card))
-                .border_1()
-                .border_color(rgb(chrome.separator))
+                .px(px(12.))
+                .py(px(10.))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(14.))
-                .child(sized_icon_tile(*glyph, *color, 40., 20.))
+                .gap(px(10.))
+                .child(sized_icon_tile(*glyph, *color, 26., 15.))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(px(2.))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(7.))
+                                .gap(px(6.))
                                 .child(
                                     div()
-                                        .text_size(px(14.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(format!("{}. {title}", i + 1)),
+                                        .text_size(px(13.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(title),
                                 )
                                 .child(requirement_tag(required, zh, chrome)),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
-                                .whitespace_normal()
+                                .text_size(px(11.))
+                                .line_height(px(15.))
+                                .truncate()
                                 .text_color(rgb(chrome.muted))
-                                .child(description.to_string()),
+                                .child(description),
                         ),
                 )
                 .child(div().flex_none().child(right)),
@@ -3115,55 +3160,47 @@ fn permission_gate_page(
     let header = div()
         .w_full()
         .flex()
-        .flex_col()
+        .flex_row()
         .items_center()
-        .gap(px(6.))
-        .child(app_icon(72.))
+        .gap(px(14.))
+        .child(app_icon(52.))
         .child(
             div()
-                .mt(px(6.))
-                .text_size(px(22.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(if zh { "完成设置" } else { "Finish Setup" }),
-        )
-        .child(
-            div()
-                .max_w(px(420.))
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .text_center()
-                .whitespace_normal()
-                .text_color(rgb(chrome.muted))
-                .child(if zh {
-                    "FasTab 需要辅助功能和 Shell 集成才能在终端里显示补全。输入法为非必选，仅部分终端需要。"
-                } else {
-                    "FasTab needs Accessibility and Shell integration to show completions in your terminal. The input method is optional."
-                }),
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(if zh { "完成设置" } else { "Finish Setup" }),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .whitespace_normal()
+                        .text_color(rgb(chrome.muted))
+                        .child(if zh {
+                            "授予以下权限后，FasTab 才能在终端里显示补全。"
+                        } else {
+                            "Grant these so FasTab can show completions in your terminal."
+                        }),
+                ),
         );
 
     let entity_refresh = entity.clone();
     let entity_all = entity.clone();
+    let hint = (gate.accessibility != PermReady::Ready).then(|| accessibility_short_hint(zh));
     let footer = div()
         .w_full()
         .flex()
         .flex_row()
         .items_center()
+        .justify_end()
         .gap(px(8.))
-        .child(icon(Icon::Pointer, 14., chrome.muted))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(px(11.5))
-                .line_height(px(15.))
-                .whitespace_normal()
-                .text_color(rgb(chrome.muted))
-                .child(if zh {
-                    "授予辅助功能时，把系统设置旁卡片里的 FasTab 拖进列表。授权后这里会自动更新。"
-                } else {
-                    "For Accessibility, drag FasTab from the card beside System Settings into the list. This page updates on its own."
-                }),
-        )
         .child(action_button(
             "ec-perm-refresh",
             if zh { "重新检查" } else { "Check Again" },
@@ -3215,15 +3252,35 @@ fn permission_gate_page(
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
-                .px(px(32.))
-                .pt(px(4.))
-                .pb(px(26.))
+                .px(px(28.))
+                .pb(px(24.))
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .justify_center()
+                .gap(px(14.))
                 .child(header)
-                .child(div().h(px(12.)))
                 .child(cards)
+                .when_some(hint, |this, hint| {
+                    this.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(px(6.))
+                            .px(px(4.))
+                            .child(icon(Icon::Pointer, 13., chrome.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_size(px(11.))
+                                    .line_height(px(15.))
+                                    .whitespace_normal()
+                                    .text_color(rgb(chrome.muted))
+                                    .child(hint),
+                            ),
+                    )
+                })
                 .when_some(gate.error.clone(), |this, err| {
                     this.child(
                         div()
@@ -3233,9 +3290,39 @@ fn permission_gate_page(
                             .child(err),
                     )
                 })
-                .child(div().h(px(8.)))
                 .child(footer),
         )
+}
+
+/// One line per permission for the gate; the full text, with where macOS
+/// keeps the setting, is on the Permissions page.
+fn perm_short_description(id: PermId, zh: bool) -> &'static str {
+    match (id, zh) {
+        (PermId::Accessibility, true) => "读取聚焦的终端窗口，定位补全弹窗。",
+        (PermId::Accessibility, false) => "Reads the focused terminal to place completions.",
+        (PermId::Shell, true) => "在 .zshrc / .bashrc 中安装钩子。",
+        (PermId::Shell, false) => "Adds hooks to .zshrc / .bashrc.",
+        (PermId::InputMethod, true) => "Kitty、Ghostty 等终端的光标跟踪。",
+        (PermId::InputMethod, false) => "Cursor tracking in Kitty, Ghostty and others.",
+    }
+}
+
+/// What to do in System Settings once Grant opens it.
+fn accessibility_short_hint(zh: bool) -> &'static str {
+    #[cfg(target_os = "macos")]
+    let drag = macos_utils::accessibility::current_os_supports_accessibility_drag();
+    #[cfg(not(target_os = "macos"))]
+    let drag = true;
+    match (drag, zh) {
+        (true, true) => "授予辅助功能时，把系统设置旁卡片里的 FasTab 拖进列表。授权后这里会自动更新。",
+        (true, false) => {
+            "For Accessibility, drag FasTab from the card into the System Settings list. This page updates on its own."
+        },
+        (false, true) => "授予辅助功能时，在系统设置的列表里打开 FasTab 的开关（或点 + 添加）。授权后这里会自动更新。",
+        (false, false) => {
+            "For Accessibility, turn FasTab on in the System Settings list (or add it with +). This page updates on its own."
+        },
+    }
 }
 
 /// Shown once the last required permission arrives: the user sees that setup
