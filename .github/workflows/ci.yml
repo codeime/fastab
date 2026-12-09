@@ -238,17 +238,25 @@ jobs:
           path: bundle/specs-ir
           key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/*.mjs') }}
 
+      - name: Restore third-party notices check cache
+        id: notices-cache
+        uses: actions/cache@v6
+        with:
+          path: .ci-notices-verified
+          key: notices-${{ hashFiles('Cargo.lock', 'package.json', 'pnpm-lock.yaml', 'THIRD_PARTY_NOTICES.txt', 'scripts/generate-third-party-notices.mjs', 'scripts/fetch-sparkle.sh') }}
+
       - name: Set up pnpm
-        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true' || steps.notices-cache.outputs.cache-hit != 'true'
         uses: pnpm/action-setup@v6.0.10
 
       - name: Set up Node
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true' || steps.notices-cache.outputs.cache-hit != 'true'
         uses: actions/setup-node@v7
         with:
           node-version-file: package.json
 
       - name: Install JS dependencies
-        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true' || steps.notices-cache.outputs.cache-hit != 'true'
         env:
           HUSKY: 0
         run: pnpm install --frozen-lockfile
@@ -261,11 +269,13 @@ jobs:
         run: ./scripts/assert-no-runtime-js.sh
 
       # build-app.sh refuses a stale THIRD_PARTY_NOTICES.txt, but only on a
-      # release tag. Check here so a dependency change fails on its own commit.
+      # release tag. Check here whenever dependencies or notices change.
       - name: Check third-party notices
+        if: steps.notices-cache.outputs.cache-hit != 'true'
         run: |
           ./scripts/fetch-sparkle.sh >/dev/null
           node scripts/generate-third-party-notices.mjs --check
+          touch .ci-notices-verified
 
       - name: Test
         shell: bash

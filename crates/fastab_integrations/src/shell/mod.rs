@@ -358,7 +358,7 @@ impl ShellScriptShellIntegration {
                 // marker and no remote/force env vars). Keep each shim on one line so
                 // `is_fastab_shell_line` matches the whole statement during uninstall.
                 let handoff = post_handoff_variable(prefix);
-                let active_posix = "[[ $- == *i* ]] && ( [ -e \"$HOME/Library/Application Support/fastab/desktop.running\" ] || [ -n \"${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}\" ] )";
+                let active_posix = "[[ $- == *i* && ( -e \"$HOME/Library/Application Support/fastab/desktop.running\" || -n \"${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}\" ) ]]";
                 return match (self.shell, when) {
                     (Shell::Bash | Shell::Zsh, When::Pre) => format!("{active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ] && eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\""),
                     (Shell::Bash | Shell::Zsh, When::Post) => format!("if [ -n \"${{{handoff}+x}}\" ]; then eval \"${handoff}\"; unset {handoff}; elif {active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ]; then eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\"; fi"),

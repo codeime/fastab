@@ -87,8 +87,8 @@ def main():
             # when non-interactive or when the desktop app is down, and post
             # evaluates what pre handed over without launching ftab a second time.
             active = (
-                '[[ $- == *i* ]] && ( [ -e "$HOME/Library/Application Support/fastab/desktop.running" ] '
-                '|| [ -n "${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}" ] )'
+                '[[ $- == *i* && ( -e "$HOME/Library/Application Support/fastab/desktop.running" '
+                '|| -n "${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}" ) ]]'
             )
             rc.write(f"{active} && [ -x '{ftab}' ] && eval \"$('{ftab}' init zsh pre --rcfile zshrc)\"\n")
             rc.write(
