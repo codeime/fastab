@@ -2,6 +2,10 @@ name: CI
 
 on:
   workflow_dispatch:
+  schedule:
+    # Daily at 20:00 UTC (04:00 Beijing time): runs dist smoke, perf baselines,
+    # and binary size reports automatically while keeping the ci-dist cache warm.
+    - cron: "0 20 * * *"
   pull_request:
     types: [opened, synchronize, reopened]
   push:
@@ -17,6 +21,7 @@ concurrency:
 jobs:
   javascript:
     name: JavaScript
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -129,11 +134,11 @@ jobs:
         run: pnpm -C website build
 
   # A measurement, not a gate: per-crate attribution of the shipped binaries,
-  # so size work starts from numbers. On-demand via workflow_dispatch so every
-  # push to main does not spend 10 minutes rebuilding all four release binaries.
+  # so size work starts from numbers. Runs automatically on the nightly schedule
+  # (and on demand via workflow_dispatch) instead of every push to main.
   binary-size:
     name: Binary size
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 60
     continue-on-error: true
@@ -163,6 +168,7 @@ jobs:
 
   rust:
     name: Rust
+    if: github.event_name != 'schedule'
     # Same image as release.yml. From 2026-11-02 macos-15 arm64 jobs sat in
     # the queue until GitHub cancelled them unstarted, five runs in a row.
     # Keep per-run FASTAB_BUILD_* env vars out of this job so `fastab_util`
@@ -314,12 +320,12 @@ jobs:
       - name: Replay completion resource lifecycle in one process
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check
 
-  # Thin LTO + codegen-units=1 + perf measurements run in parallel with `rust`
-  # on main pushes (and on demand via workflow_dispatch) so they never add
-  # ~17 minutes to the blocking Clippy + Test gate.
+  # Thin LTO + codegen-units=1 + perf measurements run automatically every night
+  # (keeping the shared `ci-dist` cache warm for release.yml DMG builds) and on
+  # demand via workflow_dispatch, so everyday pushes to main finish in ~5-6 min.
   release-smoke:
     name: Release smoke & perf
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -423,7 +429,7 @@ jobs:
       - name: Measure shell startup and cold completion
         continue-on-error: true
         run: |
-          python3 scripts/shell-startup-cost.py target/dist/ftab | tee target/shell-startup.txt
+          python3 scripts/shell-startup-cost.py --rounds 10 target/dist/ftab | tee target/shell-startup.txt
           table="$(awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }' target/shell-startup.txt)"
           echo "::notice title=shell startup (ms)::${table}"
           cargo run --locked --profile dist -p fastab_engine --example cold-load -- bundle/specs-ir | tee target/cold-load.txt
