@@ -212,12 +212,12 @@ async fn handle_local_ipc<Ctx>(
                             ConnectToIbus(_) => commands::connect_to_ibus(proxy.clone(), &platform_state).await,
                             BundleMetadata(_) => commands::bundle_metadata(&ctx.context_arc()).await,
                             Update(_) => {
-                                if crate::update::check_for_update(true, false).await {
+                                if crate::update::trigger_check(&proxy, true) {
                                     Ok(LocalResponse::Success(None))
                                 } else {
                                     Err(LocalResponse::Error {
                                         code: None,
-                                        message: Some("The Sparkle updater is unavailable".to_owned()),
+                                        message: Some("Unable to open the updater window".to_owned()),
                                     })
                                 }
                             },

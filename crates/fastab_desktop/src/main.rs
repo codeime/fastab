@@ -379,19 +379,8 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     let defer_dashboard_for_modern_login_item = false;
 
     let webview_manager = WebviewManager::new(ctx, defer_dashboard_for_modern_login_item);
-    let auto_updates_enabled = !fastab_settings::settings::get_bool_or("app.disableAutoupdates", false);
-    if auto_updates_enabled {
-        // start_automatic_checks dispatches to the main thread asynchronously,
-        // so the controller is created once the event loop is running.
-        update::start_automatic_checks();
-        // Delay the explicit background check so the event loop is already
-        // processing the main GCD queue before exec_sync is called.
-        tokio::spawn(async {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let _ = update::check_for_update(false, false).await;
-        });
-    }
     let setup = webview_manager.prepare().await.expect("desktop services");
+    update::start_automatic_checks(setup.proxy.clone());
     Ok(Launch {
         setup,
         _log_guard: log_guard,

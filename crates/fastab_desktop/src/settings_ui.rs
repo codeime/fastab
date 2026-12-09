@@ -1,8 +1,12 @@
-//! Native GPUI settings window. Replaces the dashboard WKWebView.
+//! Native GPUI settings window styled after macOS System Settings & SnipLite:
+//! top preference toolbar, colored icon tiles, grouped cards with inset
+//! hairline separators, and an integrated GitHub Releases updater.
 
 #![allow(unexpected_cfgs)]
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -11,39 +15,47 @@ use gpui::{
     SharedString, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, anchored, deferred, div, point, px, rgb,
     size,
 };
-use tracing::error;
+use tao::event_loop::ControlFlow;
+use tracing::{error, info};
 
 use crate::EventLoopProxy;
 use crate::event::Event;
 use crate::permissions::{self, PermId, PermReady, PermissionSnapshot};
+use crate::update::{self, ReleaseInfo, UpdateState};
 #[cfg(target_os = "macos")]
 use crate::webview::menu::{Minimize, Zoom};
 
 pub const SETTINGS_WINDOW_TITLE: &str = "Settings";
 
-const SIDEBAR_W: f32 = 196.0;
-const SETTINGS_TITLEBAR_H: f32 = 44.0;
+const SETTINGS_TITLEBAR_H: f32 = 34.0;
 const SETTINGS_TRAFFIC_LIGHT_X: f32 = 12.0;
-const SETTINGS_TRAFFIC_LIGHT_Y: f32 = 18.0;
-// `traffic_light_position` is the close button's left edge. Reserve the full
-// close/minimize/zoom cluster, then leave a visible gap before the title.
-const SETTINGS_TRAFFIC_LIGHT_CLUSTER_W: f32 = 54.0;
-const SETTINGS_TITLE_GAP: f32 = 16.0;
-const SETTINGS_TITLE_LEFT: f32 = SETTINGS_TRAFFIC_LIGHT_X + SETTINGS_TRAFFIC_LIGHT_CLUSTER_W + SETTINGS_TITLE_GAP;
-// GPUI's traffic-light Y is the 14px button's top edge, so its center is at
-// 25px. The 44px title row centers at 22px; shift only the text down 3px so
-// both share the same horizontal centerline without moving the navigation.
-const SETTINGS_TITLE_Y_OFFSET: f32 = 3.0;
-const WIN_W: f32 = 820.0;
-const WIN_H: f32 = 640.0;
+const SETTINGS_TRAFFIC_LIGHT_Y: f32 = 11.0;
+const WIN_W: f32 = 560.0;
+const WIN_H: f32 = 620.0;
+const WIN_MIN_W: f32 = 540.0;
+const WIN_MIN_H: f32 = 480.0;
 // Temporarily hide the AI settings surface without changing saved AI consent
 // or configuration. Avoid constructing its credential/save tasks while hidden.
 const AI_SETTINGS_VISIBLE: bool = false;
 
+// macOS System Settings icon tile colors (matching SnipLite's IconTile palette).
+const TILE_BLUE: u32 = 0x007aff;
+const TILE_INDIGO: u32 = 0x5856d6;
+const TILE_PURPLE: u32 = 0xaf52de;
+const TILE_PINK: u32 = 0xff2d55;
+const TILE_RED: u32 = 0xff3b30;
+const TILE_ORANGE: u32 = 0xff9500;
+const TILE_GREEN: u32 = 0x34c759;
+const TILE_TEAL: u32 = 0x30b0c7;
+const TILE_GRAY: u32 = 0x8e8e93;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Appearance,
+    General,
     Behavior,
+    Permissions,
+    Updates,
     Ai,
     About,
 }
@@ -115,7 +127,11 @@ pub struct SettingsWindow {
     repairing: Option<PermId>,
     permission_merge: PermissionMergeState,
     copied_doctor: bool,
+    copied_version: bool,
     theme_controls: ThemeControls,
+    update_state: UpdateState,
+    update_cancel: Option<Arc<AtomicBool>>,
+    update_round: u64,
     ai: Option<Entity<ai::AiSettings>>,
 }
 
@@ -153,6 +169,233 @@ impl SettingsWindow {
     fn set_int(&mut self, key: &str, value: i64, cx: &mut Context<'_, Self>) {
         self.set_string(key, value, cx);
     }
+
+    fn start_update_check(&mut self, cx: &mut Context<'_, Self>) {
+        if matches!(
+            self.update_state,
+            UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Installing(_)
+        ) {
+            return;
+        }
+        self.update_state = UpdateState::Checking;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = tokio::spawn(update::fetch_latest_release()).await;
+            let outcome = match result {
+                Ok(res) => res,
+                Err(err) => Err(format!("Update check task failed: {err}")),
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Don't clobber an install started while this check was in flight.
+                if matches!(
+                    this.update_state,
+                    UpdateState::Downloading { .. } | UpdateState::Installing(_)
+                ) {
+                    return;
+                }
+                match outcome {
+                    Ok(release) => {
+                        update::record_last_check();
+                        if update::is_newer(&release.version, update::current_version()) {
+                            this.update_state = UpdateState::Available(release);
+                        } else {
+                            this.update_state = UpdateState::UpToDate;
+                        }
+                    },
+                    Err(message) => {
+                        this.update_state = UpdateState::Failed { message, release: None };
+                    },
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_update_install(&mut self, cx: &mut Context<'_, Self>) {
+        let release = match &self.update_state {
+            UpdateState::Available(r) => r.clone(),
+            UpdateState::Failed { release: Some(r), .. } => r.clone(),
+            _ => return,
+        };
+
+        let Some(target_app) = update::can_replace_current_app() else {
+            // App cannot be replaced where it lives (e.g. dev build or read-only volume):
+            // open the GitHub Release page instead, matching SnipLite.
+            if let Err(err) = fastab_util::open_url(&release.page_url) {
+                error!(%err, "Failed to open release page");
+            }
+            return;
+        };
+
+        self.update_round = self.update_round.wrapping_add(1);
+        let round = self.update_round;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.update_cancel = Some(cancel.clone());
+        self.update_state = UpdateState::Downloading {
+            release: release.clone(),
+            received: 0,
+            total: release.size,
+        };
+        cx.notify();
+
+        let (progress_tx, progress_rx) = flume::unbounded::<(u64, u64)>();
+        let release_for_dl = release.clone();
+        let cancel_for_dl = cancel.clone();
+
+        // Pump download progress smoothly into GPUI without flooding re-renders.
+        let progress_release = release.clone();
+        cx.spawn(async move |this, cx| {
+            while let Ok((received, total)) = progress_rx.recv_async().await {
+                // Drain any newer queued progress values so we paint the latest percentage.
+                let mut latest = (received, total);
+                while let Ok(next) = progress_rx.try_recv() {
+                    latest = next;
+                }
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if this.update_round != round {
+                            return false;
+                        }
+                        if matches!(this.update_state, UpdateState::Downloading { .. }) {
+                            this.update_state = UpdateState::Downloading {
+                                release: progress_release.clone(),
+                                received: latest.0,
+                                total: latest.1,
+                            };
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(80)).await;
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this, cx| {
+            let result = tokio::spawn(async move {
+                let mut last_sent = 0u64;
+                let staged = update::download_and_stage(&release_for_dl, target_app, cancel_for_dl, |rec, tot| {
+                    if rec == tot || rec.saturating_sub(last_sent) >= 64 * 1024 {
+                        last_sent = rec;
+                        let _ = progress_tx.send((rec, tot));
+                    }
+                })
+                .await;
+                drop(progress_tx);
+                staged
+            })
+            .await;
+
+            let outcome = match result {
+                Ok(res) => res,
+                Err(err) => Err(format!("Download task failed: {err}")),
+            };
+
+            let _ = this.update(cx, |this, cx| {
+                if this.update_round != round {
+                    if let Ok(staged) = outcome {
+                        staged.cleanup();
+                    }
+                    return;
+                }
+                this.update_cancel = None;
+                match outcome {
+                    Ok(staged) => {
+                        this.update_state = UpdateState::Installing(release.clone());
+                        cx.notify();
+                        let mut wait_pids = vec![std::process::id()];
+                        if let Some(desktop_pid) = update::desktop_running_pid() {
+                            if desktop_pid != std::process::id() {
+                                wait_pids.push(desktop_pid);
+                            }
+                        }
+                        match update::spawn_swap_and_relaunch(&staged, &wait_pids) {
+                            Ok(()) => {
+                                info!(version = %release.version, "Update staged; quitting to swap and relaunch");
+                                this.proxy.send_event(Event::ControlFlow(ControlFlow::Exit)).ok();
+                            },
+                            Err(message) => {
+                                staged.cleanup();
+                                this.update_state = UpdateState::Failed {
+                                    message,
+                                    release: Some(release),
+                                };
+                                cx.notify();
+                            },
+                        }
+                    },
+                    Err(message) if message == "cancelled" => {
+                        this.update_state = UpdateState::Available(release);
+                        cx.notify();
+                    },
+                    Err(message) => {
+                        this.update_state = UpdateState::Failed {
+                            message,
+                            release: Some(release),
+                        };
+                        cx.notify();
+                    },
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_update(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(cancel) = self.update_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.update_round = self.update_round.wrapping_add(1);
+        match &self.update_state {
+            UpdateState::Downloading { release, .. } => {
+                self.update_state = UpdateState::Available(release.clone());
+            },
+            UpdateState::Failed {
+                release: Some(release), ..
+            } => {
+                self.update_state = UpdateState::Available(release.clone());
+            },
+            _ => {},
+        }
+        cx.notify();
+    }
+
+    fn skip_update(&mut self, cx: &mut Context<'_, Self>) {
+        let version = match &self.update_state {
+            UpdateState::Available(r) => Some(r.version.clone()),
+            UpdateState::Failed { release: Some(r), .. } => Some(r.version.clone()),
+            _ => None,
+        };
+        if let Some(v) = version {
+            update::set_skipped_version(Some(&v));
+            self.update_state = UpdateState::Idle;
+            cx.notify();
+        }
+    }
+}
+
+fn section_title(section: Section, zh: bool) -> &'static str {
+    match (section, zh) {
+        (Section::Appearance, true) => "外观",
+        (Section::Appearance, false) => "Appearance",
+        (Section::General, true) => "通用",
+        (Section::General, false) => "General",
+        (Section::Behavior, true) => "补全",
+        (Section::Behavior, false) => "Completion",
+        (Section::Permissions, true) => "权限",
+        (Section::Permissions, false) => "Permissions",
+        (Section::Updates, true) => "更新",
+        (Section::Updates, false) => "Updates",
+        (Section::Ai, _) => "AI",
+        (Section::About, true) => "关于",
+        (Section::About, false) => "About",
+    }
 }
 
 impl Render for SettingsWindow {
@@ -165,7 +408,7 @@ impl Render for SettingsWindow {
         let root = div()
             .id("ec-settings")
             .flex()
-            .flex_row()
+            .flex_col()
             .w_full()
             .h_full()
             .overflow_hidden()
@@ -201,125 +444,101 @@ impl Render for SettingsWindow {
             ));
         }
 
-        root.child(sidebar(section, zh, chrome, entity.clone())).child(
-            div()
-                .id(("ec-settings-main", section as u32))
-                .flex_1()
-                .min_w(px(0.))
-                .min_h(px(0.))
-                .flex()
-                .flex_col()
-                .pt(px(48.))
-                .px(px(28.))
-                .pb(px(24.))
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(720.))
-                        .min_w(px(0.))
-                        .flex_none()
-                        .mx_auto()
-                        .child(page_header(section, zh, chrome))
-                        .child(match section {
+        root.child(preference_toolbar(section, zh, chrome, entity.clone()))
+            .child(
+                div()
+                    .id(("ec-settings-main", section as u32))
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .px(px(24.))
+                    .pt(px(18.))
+                    .pb(px(24.))
+                    .overflow_y_scroll()
+                    .child(
+                        div().w_full().min_w(px(0.)).flex_none().child(match section {
                             Section::Appearance => {
                                 appearance_page(zh, chrome, entity.clone(), theme_controls).into_any_element()
                             },
-                            Section::Behavior => {
-                                behavior_page(zh, chrome, entity, self.gate.input_method, self.repairing)
+                            Section::General => general_page(zh, chrome, entity).into_any_element(),
+                            Section::Behavior => behavior_page(zh, chrome, entity).into_any_element(),
+                            Section::Permissions => {
+                                permissions_page(zh, chrome, entity, self.gate.clone(), self.repairing)
                                     .into_any_element()
                             },
+                            Section::Updates => updates_page(zh, chrome, entity, &self.update_state).into_any_element(),
                             Section::Ai => self
                                 .ai
                                 .as_ref()
                                 .map_or_else(|| div().into_any_element(), |ai| ai.clone().into_any_element()),
-                            Section::About => about_page(zh, chrome, entity, self.copied_doctor).into_any_element(),
+                            Section::About => about_page(zh, chrome, entity, self.copied_doctor, self.copied_version)
+                                .into_any_element(),
                         }),
-                ),
-        )
+                    ),
+            )
     }
 }
 
-fn page_header(section: Section, zh: bool, chrome: Chrome) -> impl IntoElement {
-    let (title, description) = match (section, zh) {
-        (Section::Appearance, true) => ("外观", "分别设置界面与终端补全提示的外观"),
-        (Section::Appearance, false) => ("Appearance", "Personalize settings and your terminal completions"),
-        (Section::Behavior, true) => ("行为", "调整启动方式、补全习惯与键盘操作"),
-        (Section::Behavior, false) => ("Behavior", "Choose how FasTab starts and responds as you type"),
-        (Section::Ai, true) => ("AI", "配置 Jev 推荐、服务商和密钥"),
-        (Section::Ai, false) => ("AI", "Jev recommendations, providers, and API keys"),
-        (Section::About, true) => ("关于", "版本、更新与支持"),
-        (Section::About, false) => ("About", "Version, updates, and support"),
-    };
-    div()
-        .mb(px(24.))
-        .child(
-            div()
-                .text_size(px(24.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            div()
-                .mt(px(6.))
-                .text_size(px(12.))
-                .line_height(px(18.))
-                .text_color(rgb(chrome.muted))
-                .child(description),
-        )
-}
-
-fn sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
-    let items = [
-        (Section::Appearance, if zh { "外观" } else { "Appearance" }),
-        (Section::Behavior, if zh { "行为" } else { "Behavior" }),
-        (Section::Ai, "AI"),
-        (Section::About, if zh { "关于" } else { "About" }),
+/// SnipLite / macOS System Settings preference toolbar: centered active title
+/// in the titlebar strip, followed by icon-above-label tabs with a soft
+/// rounded highlight pill on the active tab.
+fn preference_toolbar(section: Section, zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
+    let tabs: &[(Section, &str)] = &[
+        (Section::Appearance, "◐"),
+        (Section::General, "⚙"),
+        (Section::Behavior, "⌘"),
+        (Section::Permissions, "🛡"),
+        (Section::Updates, "↓"),
+        (Section::Ai, "✦"),
+        (Section::About, "ⓘ"),
     ];
-    let mut nav = div().flex().flex_col().mt(px(14.)).px(px(12.)).gap(px(5.));
-    for (id, label) in items {
+
+    let mut bar = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .px(px(16.))
+        .pb(px(10.));
+
+    for &(id, glyph) in tabs {
         if id == Section::Ai && !AI_SETTINGS_VISIBLE {
             continue;
         }
         let active = section == id;
+        let label = section_title(id, zh);
         let entity = entity.clone();
-        nav = nav.child(
+        bar = bar.child(
             div()
-                .id(("ec-settings-nav", id as u32))
-                .h(px(38.))
-                .flex_none()
+                .id(("ec-settings-tab", id as u32))
+                .min_w(px(62.))
                 .px(px(10.))
-                .gap(px(10.))
+                .py(px(6.))
                 .rounded(px(8.))
                 .flex()
-                .flex_row()
+                .flex_col()
                 .items_center()
+                .justify_center()
+                .gap(px(2.))
                 .cursor_pointer()
-                .bg(rgb(if active { chrome.selection } else { chrome.sidebar }))
-                .text_color(rgb(if active { chrome.accent } else { chrome.text }))
+                .when(active, |this| this.bg(rgb(chrome.selection)))
+                .text_color(rgb(if active { chrome.accent } else { chrome.muted }))
                 .hover(|style| style.bg(rgb(chrome.selection)))
-                .font_weight(if active {
-                    gpui::FontWeight::MEDIUM
-                } else {
-                    gpui::FontWeight::NORMAL
-                })
+                .child(div().text_size(px(18.)).line_height(px(20.)).child(glyph))
                 .child(
                     div()
-                        .w(px(22.))
-                        .h(px(22.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(16.))
-                        .child(match id {
-                            Section::Appearance => "◐",
-                            Section::Behavior => "⌘",
-                            Section::Ai => "✦",
-                            Section::About => "ⓘ",
-                        }),
+                        .text_size(px(11.))
+                        .font_weight(if active {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .child(label),
                 )
-                .child(label.to_string())
                 .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
                     entity.update(cx, |this, cx| {
                         if this.section != id {
@@ -332,140 +551,233 @@ fn sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<SettingsWi
                 }),
         );
     }
+
     div()
-        .id("ec-settings-sidebar")
-        .w(px(SIDEBAR_W))
+        .id("ec-settings-toolbar")
+        .w_full()
         .flex_none()
-        .h_full()
         .flex()
         .flex_col()
         .bg(rgb(chrome.sidebar))
-        .border_r_1()
+        .border_b_1()
         .border_color(rgb(chrome.sidebar_border))
         .child(
             div()
                 .h(px(SETTINGS_TITLEBAR_H))
-                .flex_none()
+                .w_full()
                 .flex()
                 .items_center()
-                .pl(px(SETTINGS_TITLE_LEFT))
-                .pr(px(16.))
-                .text_size(px(11.))
-                .text_color(rgb(chrome.muted))
-                .child(
-                    div()
-                        .relative()
-                        .top(px(SETTINGS_TITLE_Y_OFFSET))
-                        .child(if zh { "设置" } else { "Settings" }.to_string()),
-                ),
+                .justify_center()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(chrome.text))
+                .child(section_title(section, zh)),
         )
-        .child(nav)
-        .child(
-            div()
-                .mt_auto()
-                .px(px(22.))
-                .py(px(20.))
-                .text_size(px(11.))
-                .text_color(rgb(chrome.muted))
-                .child("FasTab")
-                .child(div().mt(px(3.)).child(env!("CARGO_PKG_VERSION"))),
-        )
+        .child(bar)
 }
 
-fn card(title: &str, chrome: Chrome, children: impl IntoElement) -> impl IntoElement {
+/// SnipLite-style 26x26 colored rounded-square icon badge.
+fn icon_tile(glyph: &'static str, color: u32) -> impl IntoElement {
+    div()
+        .w(px(26.))
+        .h(px(26.))
+        .flex_none()
+        .rounded(px(6.))
+        .bg(rgb(color))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(0xffffff))
+        .child(glyph)
+}
+
+/// Grouped card with optional muted section title above and footnote below,
+/// matching SnipLite's `section(_:_:_:)`.
+fn section_card(
+    title: Option<&str>,
+    foot: Option<String>,
+    chrome: Chrome,
+    children: impl IntoElement,
+) -> impl IntoElement {
     div()
         .w_full()
         .min_w(px(0.))
         .flex_none()
-        .mb(px(22.))
-        .child(
-            div()
-                .mb(px(9.))
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(chrome.text))
-                .child(title.to_string()),
-        )
+        .mb(px(18.))
+        .when_some(title.map(str::to_string), |this, heading| {
+            this.child(
+                div()
+                    .pl(px(10.))
+                    .mb(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(chrome.muted))
+                    .child(heading),
+            )
+        })
         .child(
             div()
                 .w_full()
                 .min_w(px(0.))
-                .rounded(px(12.))
+                .rounded(px(10.))
                 .overflow_hidden()
                 .bg(rgb(chrome.card))
                 .border_1()
                 .border_color(rgb(chrome.separator))
                 .child(children),
         )
-}
-
-fn stacked_row(
-    label: &str,
-    description: Option<&str>,
-    chrome: Chrome,
-    last: bool,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    let mut body = div().w_full().min_w(px(0.)).px(px(16.)).py(px(14.));
-    if !last {
-        body = body.border_b_1().border_color(rgb(chrome.separator));
-    }
-    body.child(div().text_color(rgb(chrome.text)).child(label.to_string()))
-        .when_some(description.map(str::to_string), |this, desc| {
+        .when_some(foot, |this, note| {
             this.child(
                 div()
-                    .mt(px(3.))
-                    .text_size(px(12.))
+                    .px(px(10.))
+                    .mt(px(6.))
+                    .text_size(px(11.))
+                    .line_height(px(16.))
                     .text_color(rgb(chrome.muted))
-                    .child(desc),
+                    .child(note),
             )
         })
-        .child(div().mt(px(10.)).w_full().min_w(px(0.)).child(control))
 }
 
-fn row(
+/// Inset hairline divider inside a grouped card: starts under the text column
+/// (48px from left when rows have icon tiles), matching macOS System Settings.
+fn inset_divider(chrome: Chrome, with_icon: bool) -> impl IntoElement {
+    div()
+        .w_full()
+        .pl(px(if with_icon { 48. } else { 12. }))
+        .pr(px(12.))
+        .child(div().w_full().h(px(1.)).bg(rgb(chrome.separator)))
+}
+
+fn setting_row(
+    icon: Option<(&'static str, u32)>,
     label: &str,
     description: Option<&str>,
     chrome: Chrome,
-    last: bool,
+    first: bool,
+    dimmed: bool,
     control: impl IntoElement,
 ) -> impl IntoElement {
-    let mut body = div()
-        .w_full()
-        .min_w(px(0.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(16.))
-        .px(px(16.))
-        .py(px(14.));
-    if !last {
-        body = body.border_b_1().border_color(rgb(chrome.separator));
-    }
-    let mut left = div().flex().flex_col().flex_1().min_w(px(0.));
-    left = left.child(div().text_color(rgb(chrome.text)).child(label.to_string()));
+    let has_icon = icon.is_some();
+    let mut left = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(2.));
+    left = left.child(
+        div()
+            .text_size(px(13.))
+            .text_color(rgb(chrome.text))
+            .child(label.to_string()),
+    );
     if let Some(description) = description {
         left = left.child(
             div()
-                .mt(px(3.))
-                .text_size(px(12.))
-                .line_height(px(18.))
+                .text_size(px(11.))
+                .line_height(px(15.))
                 .whitespace_normal()
                 .text_color(rgb(chrome.muted))
                 .child(description.to_string()),
         );
     }
-    body.child(left).child(div().flex_none().child(control))
+
+    let content = div()
+        .w_full()
+        .min_w(px(0.))
+        .min_h(px(44.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(8.))
+        .when(dimmed, |this| this.opacity(0.45))
+        .when_some(icon, |this, (glyph, color)| this.child(icon_tile(glyph, color)))
+        .child(left)
+        .child(div().flex_none().child(control));
+
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .when(!first, |this| this.child(inset_divider(chrome, has_icon)))
+        .child(content)
+}
+
+fn stacked_setting_row(
+    icon: Option<(&'static str, u32)>,
+    label: &str,
+    description: Option<&str>,
+    chrome: Chrome,
+    first: bool,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    let has_icon = icon.is_some();
+    let header = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.))
+        .when_some(icon, |this, (glyph, color)| this.child(icon_tile(glyph, color)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(chrome.text))
+                        .child(label.to_string()),
+                )
+                .when_some(description.map(str::to_string), |this, desc| {
+                    this.child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(15.))
+                            .whitespace_normal()
+                            .text_color(rgb(chrome.muted))
+                            .child(desc),
+                    )
+                }),
+        );
+
+    let body = div()
+        .w_full()
+        .min_w(px(0.))
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(header)
+        .child(
+            div()
+                .pl(px(if has_icon { 36. } else { 0. }))
+                .w_full()
+                .min_w(px(0.))
+                .child(control),
+        );
+
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .when(!first, |this| this.child(inset_divider(chrome, has_icon)))
+        .child(body)
 }
 
 fn toggle(id: SharedString, checked: bool, chrome: Chrome, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     div()
         .id(id)
-        .w(px(38.))
+        .w(px(36.))
         .flex_none()
-        .h(px(22.))
-        .rounded(px(11.))
+        .h(px(20.))
+        .rounded(px(10.))
         .bg(rgb(if checked { chrome.accent } else { chrome.track_off }))
         .flex()
         .flex_row()
@@ -474,10 +786,10 @@ fn toggle(id: SharedString, checked: bool, chrome: Chrome, on_click: impl Fn(&mu
         .cursor_pointer()
         .child(
             div()
-                .w(px(18.))
+                .w(px(16.))
                 .flex_none()
-                .h(px(18.))
-                .rounded(px(10.))
+                .h(px(16.))
+                .rounded(px(8.))
                 .bg(rgb(0xffffff))
                 .when(checked, |this| this.ml(px(16.))),
         )
@@ -510,7 +822,7 @@ fn stepper(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.))
+        .gap(px(6.))
         .child(
             div()
                 .id((id, 0u32))
@@ -525,7 +837,14 @@ fn stepper(
                 .child("−")
                 .on_mouse_down(MouseButton::Left, dec),
         )
-        .child(div().min_w(px(36.)).flex().justify_center().child(value.to_string()))
+        .child(
+            div()
+                .min_w(px(34.))
+                .flex()
+                .justify_center()
+                .text_size(px(12.))
+                .child(value.to_string()),
+        )
         .child(
             div()
                 .id((id, 1u32))
@@ -550,7 +869,7 @@ fn select_chips(
     on_pick: impl Fn(&'static str, &mut App) + 'static,
 ) -> impl IntoElement {
     let on_pick = std::rc::Rc::new(on_pick);
-    let mut row = div().min_w(px(0.)).flex().flex_row().flex_wrap().gap(px(6.));
+    let mut row = div().min_w(px(0.)).flex().flex_row().flex_wrap().gap(px(5.));
     for (i, (label, value)) in options.iter().enumerate() {
         let selected = *value == current;
         let value = *value;
@@ -560,9 +879,10 @@ fn select_chips(
                 .id((id_prefix, i as u32))
                 .flex_none()
                 .whitespace_nowrap()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(7.))
+                .px(px(9.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .text_size(px(12.))
                 .border_1()
                 .border_color(rgb(if selected { chrome.accent } else { chrome.separator }))
                 .cursor_pointer()
@@ -575,6 +895,41 @@ fn select_chips(
     row
 }
 
+fn action_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    enabled: bool,
+    chrome: Chrome,
+    on_click: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(11.))
+        .py(px(5.))
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .bg(rgb(if enabled && primary {
+            chrome.accent
+        } else {
+            chrome.separator
+        }))
+        .text_color(rgb(if !enabled {
+            chrome.muted
+        } else if primary {
+            chrome.accent_text
+        } else {
+            chrome.text
+        }))
+        .when(enabled, |this| {
+            this.cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_e, _w, cx| on_click(cx))
+        })
+        .child(label.into())
+}
+
 fn theme_label(current: &str, zh: bool) -> String {
     THEMES
         .iter()
@@ -585,7 +940,7 @@ fn theme_label(current: &str, zh: bool) -> String {
 
 fn theme_color_dot(color: u32, border: u32) -> impl IntoElement {
     div()
-        .size(px(12.))
+        .size(px(11.))
         .flex_none()
         .rounded(px(6.))
         .border_1()
@@ -597,8 +952,7 @@ fn completion_theme_preview(current: &str, zh: bool) -> impl IntoElement {
     let palette = crate::overlay::overlay_theme_by_name(current);
     let mut list = div()
         .w_full()
-        .max_w(px(360.))
-        .rounded(px(9.))
+        .rounded(px(8.))
         .border_1()
         .border_color(rgb(palette.border))
         .bg(rgb(palette.background))
@@ -609,7 +963,7 @@ fn completion_theme_preview(current: &str, zh: bool) -> impl IntoElement {
         .child(
             div()
                 .px(px(12.))
-                .py(px(9.))
+                .py(px(7.))
                 .text_color(rgb(palette.muted))
                 .border_b_1()
                 .border_color(rgb(palette.border))
@@ -631,7 +985,7 @@ fn completion_theme_preview(current: &str, zh: bool) -> impl IntoElement {
                 .justify_between()
                 .gap(px(12.))
                 .px(px(12.))
-                .py(px(8.))
+                .py(px(7.))
                 .bg(rgb(if selected { palette.selected } else { palette.background }))
                 .text_color(rgb(if selected { palette.selected_text } else { palette.text }))
                 .child((*command).to_string())
@@ -661,18 +1015,19 @@ fn theme_selector(
     let click_current = current.to_string();
     let key_current = current.to_string();
     let palette = crate::overlay::overlay_theme_by_name(current);
-    let mut root = div().relative().w(px(220.)).flex_none().child(
+    let mut root = div().relative().w(px(184.)).flex_none().child(
         div()
             .id(("ec-theme-select", target as u32))
             .track_focus(&focus)
             .tab_stop(true)
             .w_full()
-            .h(px(34.))
-            .px(px(10.))
+            .h(px(28.))
+            .px(px(9.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(7.))
+            .gap(px(7.))
+            .rounded(px(6.))
+            .text_size(px(12.))
             .border_1()
             .border_color(rgb(if opened { chrome.accent } else { chrome.separator }))
             .bg(rgb(chrome.card))
@@ -744,13 +1099,13 @@ fn theme_selector(
         let outside_entity = entity.clone();
         let mut menu = div()
             .id(("ec-theme-menu", target as u32))
-            .w(px(240.))
-            .max_h(px(330.))
-            .p(px(5.))
+            .w(px(210.))
+            .max_h(px(300.))
+            .p(px(4.))
             .flex()
             .flex_col()
             .gap(px(2.))
-            .rounded(px(9.))
+            .rounded(px(8.))
             .border_1()
             .border_color(rgb(chrome.separator))
             .bg(rgb(chrome.card))
@@ -775,13 +1130,14 @@ fn theme_selector(
             menu = menu.child(
                 div()
                     .id(("ec-theme-option", index as u32))
-                    .h(px(29.))
+                    .h(px(27.))
                     .flex_none()
                     .px(px(8.))
                     .flex()
                     .items_center()
-                    .gap(px(9.))
+                    .gap(px(8.))
                     .rounded(px(5.))
+                    .text_size(px(12.))
                     .cursor_pointer()
                     .bg(rgb(if highlighted { chrome.selection } else { chrome.card }))
                     .text_color(rgb(chrome.text))
@@ -808,7 +1164,7 @@ fn theme_selector(
             deferred(
                 anchored()
                     .position_mode(AnchoredPositionMode::Local)
-                    .position(point(px(0.), px(39.)))
+                    .position(point(px(0.), px(32.)))
                     .snap_to_window_with_margin(px(12.))
                     .child(menu),
             )
@@ -846,7 +1202,7 @@ fn language_select(
     })
 }
 
-/// The permission pages render before the sidebar, so this is the only language
+/// The permission pages render before the toolbar, so this is the only language
 /// control a first-run window can reach. The chips sit under the titlebar band:
 /// that strip drags the window, and clicks there do not reach this view.
 fn permission_language_bar(
@@ -868,12 +1224,12 @@ fn permission_language_bar(
                 .flex_row()
                 .items_center()
                 .justify_end()
-                .gap(px(12.))
-                .px(px(28.))
-                .pt(px(8.))
+                .gap(px(10.))
+                .px(px(24.))
+                .pt(px(6.))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(12.))
                         .text_color(rgb(chrome.muted))
                         .child(if zh { "显示语言" } else { "Display Language" }.to_string()),
                 )
@@ -901,7 +1257,7 @@ fn appearance_page(
     }
     font_options.insert(0, (if zh { "系统默认" } else { "System default" }, String::new()));
 
-    let mut font_row = div().min_w(px(0.)).flex().flex_row().flex_wrap().gap(px(6.));
+    let mut font_row = div().min_w(px(0.)).flex().flex_row().flex_wrap().gap(px(5.));
     for (i, (label, value)) in font_options.iter().enumerate() {
         let selected = value == &font || (value.is_empty() && font.is_empty());
         let value = value.clone();
@@ -911,9 +1267,10 @@ fn appearance_page(
                 .id(("ec-font", i as u32))
                 .flex_none()
                 .whitespace_nowrap()
-                .px(px(10.))
-                .py(px(5.))
-                .rounded(px(7.))
+                .px(px(9.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .text_size(px(12.))
                 .border_1()
                 .border_color(rgb(if selected { chrome.accent } else { chrome.separator }))
                 .cursor_pointer()
@@ -941,22 +1298,18 @@ fn appearance_page(
         .min_w(px(0.))
         .flex()
         .flex_col()
-        .child(card(
-            if zh { "界面" } else { "Interface" },
+        .child(section_card(
+            Some(if zh { "外观" } else { "Theme" }),
+            None,
             chrome,
             div()
-                .child(row(
-                    if zh { "显示语言" } else { "Display Language" },
-                    None,
-                    chrome,
-                    false,
-                    language_select("ec-lang", zh, chrome, entity.clone()),
-                ))
-                .child(row(
+                .child(setting_row(
+                    Some(("◐", TILE_GRAY)),
                     if zh { "界面主题" } else { "Interface Theme" },
                     None,
                     chrome,
                     true,
+                    false,
                     theme_selector(
                         ThemeTarget::Interface,
                         &interface_theme,
@@ -965,61 +1318,52 @@ fn appearance_page(
                         &controls,
                         entity.clone(),
                     ),
-                )),
-        ))
-        .child(card(
-            if zh { "补全提示" } else { "Completions" },
-            chrome,
-            div()
-                .child(row(
-                    if zh { "提示主题" } else { "Completion Theme" },
+                ))
+                .child(setting_row(
+                    Some(("✦", TILE_INDIGO)),
+                    if zh { "补全主题" } else { "Completion Theme" },
                     Some(if zh {
-                        "仅改变终端中的补全提示外观"
+                        "仅改变终端中补全弹窗的外观"
                     } else {
                         "Appearance of terminal suggestions"
                     }),
                     chrome,
                     false,
-                    theme_selector(ThemeTarget::Completion, &theme, zh, chrome, &controls, entity.clone()),
+                    false,
+                    theme_selector(ThemeTarget::Completion, &theme, zh, chrome, &controls, entity),
                 ))
+                .child(inset_divider(chrome, false))
                 .child(
                     div()
-                        .p(px(16.))
-                        .child(
-                            div()
-                                .mb(px(12.))
-                                .text_size(px(11.))
-                                .text_color(rgb(chrome.muted))
-                                .child(if zh { "预览" } else { "Preview" }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_center()
-                                .child(completion_theme_preview(&theme, zh)),
-                        ),
+                        .px(px(12.))
+                        .py(px(12.))
+                        .child(completion_theme_preview(&theme, zh)),
                 ),
         ))
-        .child(card(
-            if zh { "字体" } else { "Typography" },
+        .child(section_card(
+            Some(if zh { "字体与尺寸" } else { "Typography & Size" }),
+            None,
             chrome,
             div()
-                .child(stacked_row(
+                .child(stacked_setting_row(
+                    Some(("Aa", TILE_BLUE)),
                     if zh { "字体名称" } else { "Font Family" },
                     Some(if zh {
-                        "补全弹窗使用的字体"
+                        "补全弹窗使用的等宽字体"
                     } else {
                         "Font used in the autocomplete popup"
                     }),
                     chrome,
-                    false,
+                    true,
                     font_row,
                 ))
-                .child(row(
+                .child(setting_row(
+                    Some(("T", TILE_TEAL)),
                     if zh { "字体大小" } else { "Font Size" },
                     None,
                     chrome,
-                    true,
+                    false,
+                    false,
                     stepper(
                         "font-size",
                         font_size.clamp(10, 24),
@@ -1031,16 +1375,13 @@ fn appearance_page(
                             size_entity.update(cx, |this, cx| this.set_int("autocomplete.fontSize", value, cx));
                         },
                     ),
-                )),
-        ))
-        .child(card(
-            if zh { "尺寸" } else { "Dimensions" },
-            chrome,
-            div()
-                .child(row(
+                ))
+                .child(setting_row(
+                    Some(("↔", TILE_PURPLE)),
                     if zh { "最大宽度" } else { "Max Width" },
                     None,
                     chrome,
+                    false,
                     false,
                     stepper(
                         "max-width",
@@ -1054,10 +1395,12 @@ fn appearance_page(
                         },
                     ),
                 ))
-                .child(row(
+                .child(setting_row(
+                    Some(("↕", TILE_PURPLE)),
                     if zh { "最大高度" } else { "Max Height" },
                     None,
                     chrome,
+                    false,
                     false,
                     stepper(
                         "max-height",
@@ -1071,15 +1414,17 @@ fn appearance_page(
                         },
                     ),
                 ))
-                .child(stacked_row(
+                .child(setting_row(
+                    Some(("…", TILE_ORANGE)),
                     if zh { "超长文本" } else { "Long Text" },
                     Some(if zh {
-                        "超长候选名称使用省略号，或只滚动选中的名称；参数提示始终静态省略，展开详情可查看完整内容"
+                        "滚动选中项，或使用省略号截断"
                     } else {
-                        "Ellipsize long names or scroll the selected name. Argument hints stay still; expand details to see them in full"
+                        "Scroll the selected item or ellipsize"
                     }),
                     chrome,
-                    true,
+                    false,
+                    false,
                     select_chips(
                         "ec-overflow",
                         if zh {
@@ -1099,16 +1444,80 @@ fn appearance_page(
         ))
 }
 
-fn behavior_page(
-    zh: bool,
-    chrome: Chrome,
-    entity: Entity<SettingsWindow>,
-    ime: PermReady,
-    repairing: Option<PermId>,
-) -> impl IntoElement {
+fn general_page(zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
     let launch = fastab_settings::settings::get_bool_or("app.launchOnStartup", false);
     let silent = fastab_settings::settings::get_bool_or("app.silentLaunch", false);
     let show_menubar_icon = !fastab_settings::settings::get_bool_or("app.hideMenubarIcon", false);
+    let e = |entity: &Entity<SettingsWindow>| entity.clone();
+
+    div().w_full().min_w(px(0.)).flex().flex_col().child(section_card(
+        Some(if zh { "应用" } else { "App" }),
+        None,
+        chrome,
+        div()
+            .child(bool_row(
+                Some(("⏻", TILE_PINK)),
+                if zh { "登录时打开" } else { "Launch at Login" },
+                None,
+                launch,
+                chrome,
+                true,
+                false,
+                e(&entity),
+                |this, value, cx| {
+                    if let Err(err) = fastab_integrations::login_item::set_enabled(value) {
+                        error!(%err, "Failed to update login item");
+                    }
+                    this.set_bool("app.launchOnStartup", value, cx);
+                },
+            ))
+            .child(bool_row(
+                Some(("☾", TILE_INDIGO)),
+                if zh { "静默启动" } else { "Silent Launch" },
+                Some(if zh {
+                    "启动时不打开设置窗口，直接在后台运行"
+                } else {
+                    "Start in the background without opening this window"
+                }),
+                silent,
+                chrome,
+                false,
+                false,
+                e(&entity),
+                |this, value, cx| this.set_bool("app.silentLaunch", value, cx),
+            ))
+            .child(bool_row(
+                Some(("☰", TILE_TEAL)),
+                if zh {
+                    "显示菜单栏图标"
+                } else {
+                    "Show Menu Bar Icon"
+                },
+                Some(if zh {
+                    "隐藏后，再次启动 FasTab 可打开设置"
+                } else {
+                    "When hidden, launch FasTab again to open settings"
+                }),
+                show_menubar_icon,
+                chrome,
+                false,
+                false,
+                e(&entity),
+                |this, value, cx| this.set_bool("app.hideMenubarIcon", !value, cx),
+            ))
+            .child(setting_row(
+                Some(("🌐", TILE_BLUE)),
+                if zh { "语言" } else { "Language" },
+                None,
+                chrome,
+                false,
+                false,
+                language_select("ec-lang", zh, chrome, entity),
+            )),
+    ))
+}
+
+fn behavior_page(zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
     let only_tab = fastab_settings::settings::get_bool_or("autocomplete.onlyShowOnTab", false);
     let fuzzy = fastab_settings::settings::get_bool_or("autocomplete.fuzzySearch", true);
     let first_token = fastab_settings::settings::get_bool_or("autocomplete.firstTokenCompletion", false);
@@ -1129,55 +1538,13 @@ fn behavior_page(
         .min_w(px(0.))
         .flex()
         .flex_col()
-        .child(card(
-            if zh { "启动与触发" } else { "Startup & Trigger" },
+        .child(section_card(
+            Some(if zh { "触发与建议" } else { "Trigger & Suggestions" }),
+            None,
             chrome,
             div()
                 .child(bool_row(
-                    if zh { "登录时启动" } else { "Launch at Login" },
-                    None,
-                    launch,
-                    chrome,
-                    false,
-                    e(&entity),
-                    |this, value, cx| {
-                        if let Err(err) = fastab_integrations::login_item::set_enabled(value) {
-                            error!(%err, "Failed to update login item");
-                        }
-                        this.set_bool("app.launchOnStartup", value, cx);
-                    },
-                ))
-                .child(bool_row(
-                    if zh { "静默启动" } else { "Silent Launch" },
-                    Some(if zh {
-                        "启动时不打开本设置窗口，直接在后台运行"
-                    } else {
-                        "Start in the background without opening this settings window"
-                    }),
-                    silent,
-                    chrome,
-                    false,
-                    e(&entity),
-                    |this, value, cx| this.set_bool("app.silentLaunch", value, cx),
-                ))
-                .child(bool_row(
-                    if zh {
-                        "显示菜单栏图标"
-                    } else {
-                        "Show Menu Bar Icon"
-                    },
-                    Some(if zh {
-                        "隐藏后，再次启动 FasTab 可打开设置"
-                    } else {
-                        "When hidden, launch FasTab again to open settings"
-                    }),
-                    show_menubar_icon,
-                    chrome,
-                    false,
-                    e(&entity),
-                    |this, value, cx| this.set_bool("app.hideMenubarIcon", !value, cx),
-                ))
-                .child(bool_row(
+                    Some(("⇥", TILE_BLUE)),
                     if zh {
                         "按 Tab 后显示建议"
                     } else {
@@ -1187,15 +1554,12 @@ fn behavior_page(
                     only_tab,
                     chrome,
                     true,
+                    false,
                     e(&entity),
                     |this, value, cx| this.set_bool("autocomplete.onlyShowOnTab", value, cx),
-                )),
-        ))
-        .child(card(
-            if zh { "补全建议" } else { "Suggestions" },
-            chrome,
-            div()
+                ))
                 .child(bool_row(
+                    Some(("≈", TILE_GREEN)),
                     if zh { "模糊匹配" } else { "Fuzzy Matching" },
                     Some(if zh {
                         "匹配相近字符序列，而非仅匹配前缀"
@@ -1205,10 +1569,12 @@ fn behavior_page(
                     fuzzy,
                     chrome,
                     false,
+                    false,
                     e(&entity),
                     |this, value, cx| this.set_bool("autocomplete.fuzzySearch", value, cx),
                 ))
                 .child(bool_row(
+                    Some((">_", TILE_INDIGO)),
                     if zh {
                         "输入时提示命令名"
                     } else {
@@ -1218,14 +1584,17 @@ fn behavior_page(
                     first_token,
                     chrome,
                     false,
+                    false,
                     e(&entity),
                     |this, value, cx| this.set_bool("autocomplete.firstTokenCompletion", value, cx),
                 ))
-                .child(stacked_row(
+                .child(setting_row(
+                    Some(("⇅", TILE_ORANGE)),
                     if zh { "排序方式" } else { "Sort Order" },
                     None,
                     chrome,
-                    true,
+                    false,
+                    false,
                     {
                         let entity = e(&entity);
                         select_chips(
@@ -1244,11 +1613,13 @@ fn behavior_page(
                     },
                 )),
         ))
-        .child(card(
-            if zh { "键盘与插入" } else { "Keyboard & Insertion" },
+        .child(section_card(
+            Some(if zh { "键盘与插入" } else { "Keyboard & Insertion" }),
+            None,
             chrome,
             div()
                 .child(bool_row(
+                    Some(("↑", TILE_TEAL)),
                     if zh {
                         "使用上方向键浏览历史"
                     } else {
@@ -1257,11 +1628,13 @@ fn behavior_page(
                     None,
                     history_nav,
                     chrome,
+                    true,
                     false,
                     e(&entity),
                     |this, value, cx| this.set_bool("autocomplete.navigateToHistory", value, cx),
                 ))
                 .child(bool_row(
+                    Some(("␣", TILE_BLUE)),
                     if zh {
                         "自动插入尾随空格"
                     } else {
@@ -1271,10 +1644,12 @@ fn behavior_page(
                     trailing,
                     chrome,
                     false,
+                    false,
                     e(&entity),
                     |this, value, cx| this.set_bool("autocomplete.insertSpaceAutomatically", value, cx),
                 ))
                 .child(bool_row(
+                    Some(("⚡", TILE_ORANGE)),
                     if zh {
                         "显示立即执行"
                     } else {
@@ -1283,66 +1658,66 @@ fn behavior_page(
                     None,
                     show_auto,
                     chrome,
-                    !show_auto,
+                    false,
+                    false,
                     e(&entity),
                     |this, value, cx| this.set_bool("autocomplete.hideAutoExecuteSuggestion", !value, cx),
                 ))
-                .when(show_auto, {
-                    let entity = e(&entity);
-                    let entity2 = e(&entity);
-                    move |this| {
-                        this.child(bool_row(
-                            if zh {
-                                "空格结尾时置顶"
-                            } else {
-                                "Pin After a Trailing Space"
-                            },
-                            None,
-                            exec_space,
-                            chrome,
-                            false,
-                            entity,
-                            |this, value, cx| this.set_bool("autocomplete.immediatelyExecuteAfterSpace", value, cx),
-                        ))
-                        .child(bool_row(
-                            if zh {
-                                "包含危险命令"
-                            } else {
-                                "Include Dangerous Commands"
-                            },
-                            None,
-                            dangerous,
-                            chrome,
-                            true,
-                            entity2,
-                            |this, value, cx| this.set_bool("autocomplete.immediatelyRunDangerousCommands", value, cx),
-                        ))
-                    }
-                }),
+                .child(bool_row(
+                    Some(("⇧", TILE_PURPLE)),
+                    if zh {
+                        "空格结尾时置顶"
+                    } else {
+                        "Pin After a Trailing Space"
+                    },
+                    None,
+                    exec_space,
+                    chrome,
+                    false,
+                    !show_auto,
+                    e(&entity),
+                    |this, value, cx| this.set_bool("autocomplete.immediatelyExecuteAfterSpace", value, cx),
+                ))
+                .child(bool_row(
+                    Some(("!", TILE_RED)),
+                    if zh {
+                        "包含危险命令"
+                    } else {
+                        "Include Dangerous Commands"
+                    },
+                    None,
+                    dangerous,
+                    chrome,
+                    false,
+                    !show_auto,
+                    e(&entity),
+                    |this, value, cx| this.set_bool("autocomplete.immediatelyRunDangerousCommands", value, cx),
+                )),
         ))
-        .child(optional_input_method_card(zh, chrome, e(&entity), ime, repairing))
-        .child(card(
-            if zh { "历史记录" } else { "History" },
+        .child(section_card(
+            Some(if zh { "历史记录" } else { "History" }),
+            None,
             chrome,
             div()
-                .child(stacked_row(
+                .child(stacked_setting_row(
+                    Some(("◷", TILE_GREEN)),
                     if zh { "历史记录模式" } else { "History Mode" },
                     None,
                     chrome,
-                    false,
+                    true,
                     {
                         let entity = e(&entity);
                         select_chips(
                             "ec-history",
                             if zh {
                                 &[
-                                    ("与补全建议一起显示", "show"),
-                                    ("仅显示历史记录", "history_only"),
+                                    ("与补全一起显示", "show"),
+                                    ("仅显示历史", "history_only"),
                                     ("关闭", "off"),
                                 ]
                             } else {
                                 &[
-                                    ("Show with completions", "show"),
+                                    ("With completions", "show"),
                                     ("History only", "history_only"),
                                     ("Off", "off"),
                                 ]
@@ -1356,313 +1731,911 @@ fn behavior_page(
                     },
                 ))
                 .child(bool_row(
+                    Some(("∞", TILE_INDIGO)),
                     if zh { "合并所有 Shell" } else { "Merge All Shells" },
                     Some(if zh {
-                        "包含所有 Shell（bash、zsh、fish）的历史记录"
+                        "包含 bash、zsh、fish 的历史记录"
                     } else {
-                        "Include history from all shells (bash, zsh, fish)"
+                        "Include history from bash, zsh, and fish"
                     }),
                     merge,
                     chrome,
-                    true,
+                    false,
+                    false,
                     e(&entity),
                     |this, value, cx| this.set_bool("beta.history.allShells", value, cx),
                 )),
         ))
 }
 
-fn optional_input_method_card(
+fn permissions_page(
     zh: bool,
     chrome: Chrome,
     entity: Entity<SettingsWindow>,
-    ime: PermReady,
+    gate: PermissionSnapshot,
     repairing: Option<PermId>,
 ) -> impl IntoElement {
-    let (title, description, repair_label) = perm_label(PermId::InputMethod, zh);
-    let busy = repairing == Some(PermId::InputMethod);
-    let can_repair = matches!(ime, PermReady::Missing | PermReady::Error);
-    let enabled = can_repair && !busy;
-    card(
-        title,
-        chrome,
-        div()
-            .px(px(16.))
-            .py(px(14.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(chrome.muted))
-                            .child(description.to_string()),
-                    )
-                    .child(
-                        div()
-                            .mt(px(6.))
-                            .text_size(px(12.))
-                            .text_color(rgb(if ime == PermReady::Ready {
-                                0x30d158
-                            } else {
-                                chrome.muted
-                            }))
-                            .child(perm_status_label(PermId::InputMethod, ime, zh).to_string()),
-                    ),
+    let rows: &[(PermId, (&'static str, u32), PermReady)] = &[
+        (PermId::Accessibility, ("🛡", TILE_BLUE), gate.accessibility),
+        (PermId::Shell, (">_", TILE_PURPLE), gate.shell),
+        (PermId::InputMethod, ("⌨", TILE_GREEN), gate.input_method),
+    ];
+    let busy = repairing.is_some();
+
+    let mut card_body = div().w_full().flex().flex_col();
+    for (idx, &(id, icon, state)) in rows.iter().enumerate() {
+        let (title, description, repair_label) = perm_label(id, zh);
+        let this_busy = repairing == Some(id);
+        let can_repair = matches!(state, PermReady::Missing | PermReady::Error);
+        let entity_btn = entity.clone();
+
+        let right_control = if state == PermReady::Ready {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(TILE_GREEN))
+                        .child("✓"),
+                )
+                .child(div().text_size(px(12.)).text_color(rgb(chrome.muted)).child(if zh {
+                    "已授予"
+                } else {
+                    "Granted"
+                }))
+                .into_any_element()
+        } else {
+            let label = if this_busy {
+                if zh { "处理中…" } else { "Working…" }
+            } else if state == PermReady::Checking {
+                if zh { "检查中…" } else { "Checking…" }
+            } else {
+                repair_label
+            };
+            action_button(
+                ("ec-perm-tab-btn", idx as u32),
+                label,
+                can_repair && !busy,
+                can_repair && !busy,
+                chrome,
+                move |cx| {
+                    entity_btn.update(cx, |this, cx| {
+                        this.repairing = Some(id);
+                        this.permission_merge.active_repair_generation =
+                            Some(permissions::spawn_repair(&this.proxy, id));
+                        cx.notify();
+                    });
+                },
             )
-            .child(
-                div()
-                    .id("ec-ime-install")
-                    .min_w(px(130.))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .rounded(px(9.))
-                    .bg(rgb(if enabled { chrome.accent } else { chrome.separator }))
-                    .text_color(rgb(if enabled { chrome.accent_text } else { chrome.muted }))
-                    .when(enabled, |this| this.cursor_pointer())
-                    .child(if busy {
-                        if zh { "处理中…" } else { "Working..." }.to_string()
-                    } else if ime == PermReady::Ready {
-                        if zh { "已启用" } else { "Enabled" }.to_string()
-                    } else {
-                        repair_label.to_string()
-                    })
-                    .when(enabled, |this| {
-                        this.on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.repairing = Some(PermId::InputMethod);
-                                this.permission_merge.active_repair_generation =
-                                    Some(permissions::spawn_repair(&this.proxy, PermId::InputMethod));
-                                cx.notify();
-                            });
-                        })
-                    }),
-            ),
-    )
-}
+            .into_any_element()
+        };
 
-fn bool_row(
-    label: &str,
-    description: Option<&str>,
-    checked: bool,
-    chrome: Chrome,
-    last: bool,
-    entity: Entity<SettingsWindow>,
-    on_change: impl Fn(&mut SettingsWindow, bool, &mut Context<'_, SettingsWindow>) + 'static,
-) -> impl IntoElement {
-    let next = !checked;
-    row(
-        label,
-        description,
-        chrome,
-        last,
-        toggle(
-            SharedString::from(format!("toggle-{label}")),
-            checked,
+        card_body = card_body.child(setting_row(
+            Some(icon),
+            title,
+            Some(description),
             chrome,
-            move |cx| {
-                entity.update(cx, |this, cx| on_change(this, next, cx));
-            },
-        ),
-    )
-}
+            idx == 0,
+            false,
+            right_control,
+        ));
+    }
 
-fn about_page(zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>, copied_doctor: bool) -> impl IntoElement {
-    let version = env!("CARGO_PKG_VERSION");
-    let auto_updates = !fastab_settings::settings::get_bool_or("app.disableAutoupdates", false);
-    let entity_copy = entity.clone();
-    let entity_updates = entity.clone();
-    let entity_auto = entity.clone();
+    let refresh_entity = entity.clone();
+    let foot = if zh {
+        "输入法集成仅在 Kitty、Alacritty、Zed、Ghostty、WezTerm、Otty 等终端中用于光标定位。"
+    } else {
+        "Input Method is optional and used for caret tracking in Kitty, Alacritty, Zed, Ghostty, WezTerm, and Otty."
+    };
 
     div()
         .w_full()
         .min_w(px(0.))
         .flex()
         .flex_col()
-        .child(card(
-            "FasTab",
+        .child(section_card(None, Some(foot.to_string()), chrome, card_body))
+        .child(div().flex().flex_row().justify_end().child(action_button(
+            "ec-perm-tab-refresh",
+            if zh { "重新检查" } else { "Check Again" },
+            false,
+            !busy,
+            chrome,
+            move |cx| {
+                refresh_entity.update(cx, |this, cx| {
+                    if this.repairing.is_some() {
+                        return;
+                    }
+                    permissions::spawn_check(&this.proxy);
+                    cx.notify();
+                });
+            },
+        )))
+}
+
+fn updates_page(zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>, state: &UpdateState) -> impl IntoElement {
+    let auto_check = update::auto_check_enabled();
+    let interval = update::update_interval();
+    let current_ver = update::current_version();
+
+    let (status_text, status_color, btn_label, btn_primary, btn_enabled) = match state {
+        UpdateState::Idle => {
+            let text = match update::last_update_check() {
+                Some(ts) => {
+                    let formatted = update::format_check_time(ts, zh);
+                    if zh {
+                        format!("上次检查：{formatted}")
+                    } else {
+                        format!("Last checked: {formatted}")
+                    }
+                },
+                None => if zh { "尚未检查过更新" } else { "Never checked" }.to_string(),
+            };
+            (
+                text,
+                chrome.muted,
+                if zh { "检查更新" } else { "Check Now" },
+                false,
+                true,
+            )
+        },
+        UpdateState::Checking => (
+            if zh {
+                "正在检查更新…"
+            } else {
+                "Checking for updates…"
+            }
+            .to_string(),
+            chrome.muted,
+            if zh { "检查中…" } else { "Checking…" },
+            false,
+            false,
+        ),
+        UpdateState::UpToDate => (
+            if zh {
+                "已是最新版本"
+            } else {
+                "FasTab is up to date"
+            }
+            .to_string(),
+            TILE_GREEN,
+            if zh { "检查更新" } else { "Check Now" },
+            false,
+            true,
+        ),
+        UpdateState::Available(r) => (
+            if zh {
+                format!("有新版本可用：v{}", r.version)
+            } else {
+                format!("Version {} is available", r.version)
+            },
+            chrome.accent,
+            if zh { "安装更新" } else { "Install Update" },
+            true,
+            true,
+        ),
+        UpdateState::Downloading { received, total, .. } => {
+            let pct = if *total > 0 {
+                ((*received as f64 / *total as f64) * 100.0).clamp(0.0, 100.0) as u32
+            } else {
+                0
+            };
+            (
+                if zh {
+                    format!("正在下载更新… {pct}%")
+                } else {
+                    format!("Downloading update… {pct}%")
+                },
+                chrome.accent,
+                if zh { "取消" } else { "Cancel" },
+                false,
+                true,
+            )
+        },
+        UpdateState::Installing(_) => (
+            if zh {
+                "正在验证并安装更新…"
+            } else {
+                "Verifying and installing…"
+            }
+            .to_string(),
+            chrome.accent,
+            if zh { "安装中…" } else { "Installing…" },
+            false,
+            false,
+        ),
+        UpdateState::Failed { message, release } => (
+            message.clone(),
+            TILE_RED,
+            if release.is_some() {
+                if zh { "重试安装" } else { "Retry" }
+            } else if zh {
+                "重试检查"
+            } else {
+                "Try Again"
+            },
+            false,
+            true,
+        ),
+    };
+
+    let btn_entity = entity.clone();
+    let is_available_or_retry = matches!(
+        state,
+        UpdateState::Available(_) | UpdateState::Failed { release: Some(_), .. }
+    );
+    let is_downloading = matches!(state, UpdateState::Downloading { .. });
+
+    let update_row = {
+        let mut left = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(2.));
+        left = left
+            .child(div().text_size(px(13.)).text_color(rgb(chrome.text)).child(if zh {
+                "软件更新"
+            } else {
+                "Software Update"
+            }))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(px(15.))
+                    .text_color(rgb(status_color))
+                    .truncate()
+                    .child(status_text),
+            );
+        div()
+            .w_full()
+            .min_h(px(48.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .px(px(12.))
+            .py(px(8.))
+            .child(icon_tile("↓", TILE_BLUE))
+            .child(left)
+            .child(action_button(
+                "ec-update-primary-btn",
+                btn_label,
+                btn_primary,
+                btn_enabled,
+                chrome,
+                move |cx| {
+                    btn_entity.update(cx, |this, cx| {
+                        if is_downloading {
+                            this.cancel_update(cx);
+                        } else if is_available_or_retry {
+                            this.start_update_install(cx);
+                        } else {
+                            this.start_update_check(cx);
+                        }
+                    });
+                },
+            ))
+    };
+
+    let auto_entity = entity.clone();
+    let interval_entity = entity.clone();
+    let version_foot = if zh {
+        format!("当前版本：v{current_ver}")
+    } else {
+        format!("Current version: v{current_ver}")
+    };
+
+    let release_card = match state {
+        UpdateState::Available(r) => Some(update_release_card(r, None, false, None, zh, chrome, entity.clone())),
+        UpdateState::Downloading {
+            release,
+            received,
+            total,
+        } => Some(update_release_card(
+            release,
+            Some((*received, *total)),
+            false,
+            None,
+            zh,
+            chrome,
+            entity.clone(),
+        )),
+        UpdateState::Installing(r) => Some(update_release_card(r, None, true, None, zh, chrome, entity.clone())),
+        UpdateState::Failed {
+            message,
+            release: Some(r),
+        } => Some(update_release_card(
+            r,
+            None,
+            false,
+            Some(message.as_str()),
+            zh,
+            chrome,
+            entity.clone(),
+        )),
+        _ => None,
+    };
+
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .child(section_card(
+            None,
+            Some(version_foot),
             chrome,
             div()
-                .px(px(16.))
-                .py(px(16.))
+                .child(update_row)
+                .child(bool_row(
+                    Some(("↻", TILE_GREEN)),
+                    if zh {
+                        "自动检查更新"
+                    } else {
+                        "Check Automatically"
+                    },
+                    Some(if zh {
+                        "在后台定期检查新版本"
+                    } else {
+                        "Periodically check for new versions in the background"
+                    }),
+                    auto_check,
+                    chrome,
+                    false,
+                    false,
+                    auto_entity,
+                    |this, value, cx| this.set_bool(update::KEY_DISABLE_AUTO_UPDATES, !value, cx),
+                ))
+                .child(setting_row(
+                    Some(("◷", TILE_ORANGE)),
+                    if zh { "检查频率" } else { "Check Frequency" },
+                    None,
+                    chrome,
+                    false,
+                    !auto_check,
+                    select_chips(
+                        "ec-update-interval",
+                        if zh {
+                            &[("每天", "daily"), ("每周", "weekly"), ("每月", "monthly")]
+                        } else {
+                            &[("Daily", "daily"), ("Weekly", "weekly"), ("Monthly", "monthly")]
+                        },
+                        interval.as_str(),
+                        chrome,
+                        move |value, cx| {
+                            if !update::auto_check_enabled() {
+                                return;
+                            }
+                            interval_entity.update(cx, |this, cx| {
+                                this.set_string(update::KEY_UPDATE_INTERVAL, value, cx);
+                            });
+                        },
+                    ),
+                )),
+        ))
+        .when_some(release_card, |this, card| this.child(card))
+}
+
+/// SnipLite `UpdateWindow`-inspired release card: version header, scrollable
+/// bulleted release notes, security note, and fixed-height action/progress bar.
+fn update_release_card(
+    release: &ReleaseInfo,
+    download: Option<(u64, u64)>,
+    installing: bool,
+    error_msg: Option<&str>,
+    zh: bool,
+    chrome: Chrome,
+    entity: Entity<SettingsWindow>,
+) -> impl IntoElement {
+    let notes = release.notes(zh);
+    let page_url = release.page_url.clone();
+    let is_working = download.is_some() || installing;
+
+    let header = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .w(px(40.))
+                .h(px(40.))
+                .flex_none()
+                .rounded(px(9.))
+                .bg(rgb(chrome.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(18.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(chrome.accent_text))
+                .child("F"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(20.))
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(chrome.text))
+                        .child(if zh {
+                            format!("发现新版本 FasTab v{}", release.version)
+                        } else {
+                            format!("FasTab v{} is available", release.version)
+                        }),
+                )
+                .child(div().text_size(px(11.)).text_color(rgb(chrome.muted)).child(if zh {
+                    format!("当前版本 v{} · 将自动替换并重启", update::current_version())
+                } else {
+                    format!(
+                        "Currently on v{} · Replaces in place and relaunches",
+                        update::current_version()
+                    )
+                })),
+        );
+
+    let notes_section = if notes.is_empty() {
+        div()
+            .id("ec-update-notes-link")
+            .text_size(px(12.))
+            .text_color(rgb(chrome.accent))
+            .cursor_pointer()
+            .child(if zh {
+                "在 GitHub 查看更新说明 ↗"
+            } else {
+                "View Release Notes on GitHub ↗"
+            })
+            .on_mouse_down(MouseButton::Left, move |_e, _w, _cx| {
+                let _ = fastab_util::open_url(&page_url);
+            })
+            .into_any_element()
+    } else {
+        let mut list = div()
+            .id("ec-update-notes-box")
+            .w_full()
+            .max_h(px(160.))
+            .overflow_y_scroll()
+            .p(px(10.))
+            .rounded(px(8.))
+            .bg(rgb(chrome.sidebar))
+            .border_1()
+            .border_color(rgb(chrome.separator))
+            .flex()
+            .flex_col()
+            .gap(px(5.));
+        for item in notes {
+            list = list.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(rgb(chrome.text))
+                    .child(div().flex_none().text_color(rgb(chrome.muted)).child("•"))
+                    .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(item)),
+            );
+        }
+        list.into_any_element()
+    };
+
+    let skip_entity = entity.clone();
+    let install_entity = entity.clone();
+    let cancel_entity = entity;
+
+    let footer = if is_working {
+        let (fraction, detail) = if let Some((received, total)) = download {
+            let f = if total > 0 {
+                (received as f32 / total as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let text = if total > 0 {
+                format!(
+                    "{} / {}",
+                    update::format_megabytes(received),
+                    update::format_megabytes(total)
+                )
+            } else {
+                update::format_megabytes(received)
+            };
+            (f, text)
+        } else {
+            (
+                1.0,
+                if zh {
+                    "正在校验签名并安装…"
+                } else {
+                    "Verifying signature and installing…"
+                }
+                .to_string(),
+            )
+        };
+        let bar_w: f32 = 360.0;
+        let fill_w = (bar_w * fraction).round();
+        div()
+            .w_full()
+            .h(px(34.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(
+                div()
+                    .w(px(bar_w))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .w(px(bar_w))
+                            .h(px(6.))
+                            .rounded(px(3.))
+                            .bg(rgb(chrome.separator))
+                            .overflow_hidden()
+                            .child(div().h_full().w(px(fill_w)).rounded(px(3.)).bg(rgb(chrome.accent))),
+                    )
+                    .child(div().text_size(px(11.)).text_color(rgb(chrome.muted)).child(detail)),
+            )
+            .child(action_button(
+                "ec-update-cancel-btn",
+                if zh { "取消" } else { "Cancel" },
+                false,
+                !installing,
+                chrome,
+                move |cx| {
+                    cancel_entity.update(cx, |this, cx| this.cancel_update(cx));
+                },
+            ))
+            .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .h(px(34.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .child(action_button(
+                "ec-update-skip-btn",
+                if zh { "跳过此版本" } else { "Skip This Version" },
+                false,
+                true,
+                chrome,
+                move |cx| {
+                    skip_entity.update(cx, |this, cx| this.skip_update(cx));
+                },
+            ))
+            .child(action_button(
+                "ec-update-install-btn",
+                if error_msg.is_some() {
+                    if zh { "重试安装" } else { "Retry Install" }
+                } else if zh {
+                    "安装并重启"
+                } else {
+                    "Install & Relaunch"
+                },
+                true,
+                true,
+                chrome,
+                move |cx| {
+                    install_entity.update(cx, |this, cx| this.start_update_install(cx));
+                },
+            ))
+            .into_any_element()
+    };
+
+    section_card(
+        Some(if zh { "更新详情" } else { "Release Details" }),
+        None,
+        chrome,
+        div()
+            .w_full()
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(header)
+            .child(notes_section)
+            .when_some(error_msg.map(str::to_string), |this, err| {
+                this.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(TILE_RED))
+                        .whitespace_normal()
+                        .child(err),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(11.))
+                    .text_color(rgb(chrome.muted))
+                    .child("🛡")
+                    .child(if zh {
+                        "更新前会校验签名并保留现有配置；若输入法未变化，已打开的终端无需重连。"
+                    } else {
+                        "Signature-verified before replacing. Settings and unchanged IME sessions stay intact."
+                    }),
+            )
+            .child(footer),
+    )
+}
+
+fn bool_row(
+    icon: Option<(&'static str, u32)>,
+    label: &str,
+    description: Option<&str>,
+    checked: bool,
+    chrome: Chrome,
+    first: bool,
+    dimmed: bool,
+    entity: Entity<SettingsWindow>,
+    on_change: impl Fn(&mut SettingsWindow, bool, &mut Context<'_, SettingsWindow>) + 'static,
+) -> impl IntoElement {
+    let next = !checked;
+    setting_row(
+        icon,
+        label,
+        description,
+        chrome,
+        first,
+        dimmed,
+        toggle(
+            SharedString::from(format!("toggle-{label}")),
+            checked,
+            chrome,
+            move |cx| {
+                if dimmed {
+                    return;
+                }
+                entity.update(cx, |this, cx| on_change(this, next, cx));
+            },
+        ),
+    )
+}
+
+fn about_page(
+    zh: bool,
+    chrome: Chrome,
+    entity: Entity<SettingsWindow>,
+    copied_doctor: bool,
+    copied_version: bool,
+) -> impl IntoElement {
+    let version = update::current_version();
+    let entity_ver = entity.clone();
+
+    // SnipLite-style compact app identity header above cards.
+    let head = div()
+        .w_full()
+        .px(px(6.))
+        .mb(px(18.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .w(px(44.))
+                .h(px(44.))
+                .flex_none()
+                .rounded(px(10.))
+                .bg(rgb(chrome.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(20.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(chrome.accent_text))
+                .child("F"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(17.))
                         .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(chrome.text))
                         .child("FasTab"),
                 )
-                .child(div().mt(px(4.)).text_color(rgb(chrome.muted)).child(if zh {
-                    "适用于 macOS 的终端自动补全".to_string()
-                } else {
-                    "Terminal autocomplete for macOS".to_string()
-                }))
                 .child(
                     div()
-                        .mt(px(10.))
-                        .flex()
-                        .flex_row()
-                        .gap(px(8.))
-                        .child(pill(
-                            format!("{} {version}", if zh { "版本" } else { "Version" }),
-                            chrome,
-                            move |cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(format!("FasTab {version}")));
-                                entity_copy.update(cx, |_, cx| cx.notify());
-                            },
-                        ))
-                        .child(pill(
+                        .id("ec-about-version")
+                        .text_size(px(12.))
+                        .text_color(rgb(chrome.muted))
+                        .cursor_pointer()
+                        .child(if copied_version {
                             if zh {
-                                "检查更新".to_string()
+                                format!("已复制 · FasTab v{version}")
                             } else {
-                                "Check for Updates".to_string()
-                            },
-                            chrome,
-                            move |cx| {
-                                entity_updates.read(cx).proxy.send_event(Event::CheckForUpdates).ok();
-                            },
-                        )),
+                                format!("Copied · FasTab v{version}")
+                            }
+                        } else {
+                            format!("FasTab for Mac · v{version}")
+                        })
+                        .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(format!("FasTab {version}")));
+                            entity_ver.update(cx, |this, cx| {
+                                this.copied_version = true;
+                                cx.notify();
+                            });
+                            let reset = entity_ver.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor().timer(Duration::from_secs(2)).await;
+                                let _ = cx.update(|cx| {
+                                    reset.update(cx, |this, cx| {
+                                        this.copied_version = false;
+                                        cx.notify();
+                                    });
+                                });
+                            })
+                            .detach();
+                        }),
                 ),
-        ))
-        .child(card(
-            if zh { "更新" } else { "Updates" },
+        );
+
+    let entity_cmd = entity.clone();
+    let entity_btn = entity;
+
+    let links_foot = if zh {
+        "MIT 许可。Fork 自 Easy Complete，基于 Amazon Q Developer CLI 与 Fig。"
+    } else {
+        "MIT License. Forked from Easy Complete, based on Amazon Q Developer CLI and Fig."
+    };
+
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .child(head)
+        .child(section_card(
+            Some(if zh { "故障排查" } else { "Troubleshooting" }),
+            None,
             chrome,
-            bool_row(
+            setting_row(
+                Some(("🩺", TILE_TEAL)),
                 if zh {
-                    "自动检查更新"
+                    "内置诊断命令"
                 } else {
-                    "Check for Updates Automatically"
+                    "Built-in Diagnostic"
                 },
-                None,
-                auto_updates,
+                Some(if zh {
+                    "在终端运行以检查权限、Shell 集成和补全引擎"
+                } else {
+                    "Run in your terminal to inspect permissions and engine status"
+                }),
                 chrome,
                 true,
-                entity_auto,
-                |this, value, cx| this.set_bool("app.disableAutoupdates", !value, cx),
+                false,
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .id("ec-doctor-cmd")
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .bg(rgb(chrome.sidebar))
+                            .font_family("Menlo")
+                            .text_size(px(11.))
+                            .cursor_pointer()
+                            .child(format!("{} doctor", fastab_util::CLI_BINARY_NAME))
+                            .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
+                                copy_doctor(&entity_cmd, cx);
+                            }),
+                    )
+                    .child(action_button(
+                        "ec-doctor-copy",
+                        if copied_doctor {
+                            if zh { "已复制" } else { "Copied" }
+                        } else if zh {
+                            "复制"
+                        } else {
+                            "Copy"
+                        },
+                        copied_doctor,
+                        true,
+                        chrome,
+                        move |cx| copy_doctor(&entity_btn, cx),
+                    )),
             ),
         ))
-        .child(card(
-            if zh { "故障排查" } else { "Troubleshooting" },
-            chrome,
-            div()
-                .px(px(16.))
-                .py(px(14.))
-                .child(div().child(if zh {
-                    "在终端中运行内置诊断：".to_string()
-                } else {
-                    "Run the built-in diagnostic in your terminal:".to_string()
-                }))
-                .child({
-                    let entity_cmd = entity.clone();
-                    let entity_btn = entity.clone();
-                    div()
-                        .mt(px(8.))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .id("ec-doctor-cmd")
-                                .flex_1()
-                                .px(px(12.))
-                                .py(px(8.))
-                                .rounded(px(8.))
-                                .bg(rgb(chrome.sidebar))
-                                .font_family("Menlo")
-                                .cursor_pointer()
-                                .child(format!("{} doctor", fastab_util::CLI_BINARY_NAME))
-                                .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                                    copy_doctor(&entity_cmd, cx);
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id("ec-doctor-copy")
-                                .px(px(12.))
-                                .py(px(8.))
-                                .rounded(px(8.))
-                                .bg(rgb(if copied_doctor { chrome.accent } else { chrome.separator }))
-                                .text_color(rgb(if copied_doctor { chrome.accent_text } else { chrome.text }))
-                                .cursor_pointer()
-                                .child(if copied_doctor {
-                                    if zh { "已复制" } else { "Copied" }.to_string()
-                                } else if zh {
-                                    "复制".to_string()
-                                } else {
-                                    "Copy".to_string()
-                                })
-                                .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                                    copy_doctor(&entity_btn, cx);
-                                }),
-                        )
-                }),
-        ))
-        .child(card(
-            if zh { "链接" } else { "Links" },
+        .child(section_card(
+            Some(if zh { "链接" } else { "Links" }),
+            Some(links_foot.to_string()),
             chrome,
             div()
                 .child(link_row(
+                    Some(("⌂", TILE_BLUE)),
+                    if zh { "项目主页" } else { "Homepage" },
+                    "codeime/easy-complete ›",
+                    fastab_util::consts::url::USER_MANUAL,
+                    chrome,
+                    true,
+                ))
+                .child(link_row(
+                    Some(("★", TILE_PURPLE)),
                     if zh { "发行说明" } else { "Release Notes" },
+                    "Releases ›",
                     fastab_util::consts::url::RELEASE_NOTES,
                     chrome,
                     false,
                 ))
                 .child(link_row(
-                    if zh { "报告问题" } else { "Report an Issue" },
+                    Some(("!", TILE_ORANGE)),
+                    if zh { "反馈问题" } else { "Feedback" },
+                    "Issues ›",
                     fastab_util::consts::url::ISSUE_TRACKER,
                     chrome,
                     false,
                 ))
                 .child(link_row(
+                    Some(("🛡", TILE_GREEN)),
                     if zh { "隐私政策" } else { "Privacy Policy" },
+                    "fastab.app ›",
                     "https://fastab.app/privacy-policy",
                     chrome,
                     false,
                 ))
                 .child(link_row(
+                    Some(("§", TILE_GRAY)),
                     if zh { "开源许可证" } else { "Open Source Licenses" },
+                    "MIT ›",
                     "file",
                     chrome,
-                    true,
+                    false,
                 )),
         ))
-        .child(card(
-            if zh { "许可与致谢" } else { "License & acknowledgments" },
+        .child(section_card(
+            Some(if zh { "致谢" } else { "Acknowledgments" }),
+            None,
             chrome,
             div()
-                .px(px(16.))
-                .py(px(14.))
-                .text_size(px(13.))
-                .text_color(rgb(chrome.muted))
-                .child(if zh {
-                    "MIT 许可。Fork 自 Easy Complete，基于 Amazon Q Developer CLI 与 Fig。感谢 Easy Complete、Amazon 与 Fig 的贡献者。"
-                        .to_string()
-                } else {
-                    "MIT License. Forked from Easy Complete, based on Amazon Q Developer CLI and Fig. Thanks to the Easy Complete, Amazon, and Fig contributors."
-                        .to_string()
-                })
                 .child(link_row(
+                    None,
                     "Easy Complete",
+                    "chen86860/easy-complete ›",
                     "https://github.com/chen86860/easy-complete",
                     chrome,
-                    false,
+                    true,
                 ))
                 .child(link_row(
+                    None,
                     "Amazon Q Developer CLI",
+                    "aws/amazon-q-developer-cli ›",
                     "https://github.com/aws/amazon-q-developer-cli",
                     chrome,
                     false,
                 ))
                 .child(link_row(
+                    None,
                     "Fig",
+                    "withfig/autocomplete ›",
                     "https://github.com/withfig/autocomplete",
                     chrome,
-                    true,
+                    false,
                 )),
         ))
 }
@@ -1707,31 +2680,27 @@ fn accessibility_hint(zh: bool) -> &'static str {
 
 fn perm_label(id: PermId, zh: bool) -> (&'static str, &'static str, &'static str) {
     match (id, zh) {
-        (PermId::Accessibility, true) => ("辅助功能权限", accessibility_hint(true), "授予辅助功能权限"),
-        (PermId::Accessibility, false) => (
-            "Accessibility Permission",
-            accessibility_hint(false),
-            "Grant Accessibility",
-        ),
+        (PermId::Accessibility, true) => ("辅助功能权限", accessibility_hint(true), "授予权限"),
+        (PermId::Accessibility, false) => ("Accessibility", accessibility_hint(false), "Grant"),
         (PermId::Shell, true) => (
             "Shell 集成",
             "向 .zshrc / .bashrc 注入钩子，使 FasTab 能够跟踪 Shell 状态。",
-            "安装 Shell 钩子",
+            "安装钩子",
         ),
         (PermId::Shell, false) => (
             "Shell Integration",
             "Injects hooks into .zshrc / .bashrc so FasTab can track your shell state.",
-            "Install Shell Hooks",
+            "Install",
         ),
         (PermId::InputMethod, true) => (
             "输入法集成",
-            "可选：用于 Kitty、Alacritty、Zed、Ghostty、WezTerm 和 Otty 的光标跟踪。启用后随 FasTab 启动自动恢复。",
-            "启用输入法",
+            "可选：用于 Kitty、Alacritty、Zed、Ghostty、WezTerm 和 Otty 的光标跟踪。",
+            "启用",
         ),
         (PermId::InputMethod, false) => (
             "Input Method",
-            "Optional cursor tracking in Kitty, Alacritty, Zed, Ghostty, WezTerm, and Otty. Restored automatically when FasTab starts.",
-            "Enable Input Method",
+            "Optional cursor tracking in Kitty, Alacritty, Zed, Ghostty, WezTerm, and Otty.",
+            "Enable",
         ),
     }
 }
@@ -1775,8 +2744,8 @@ fn permission_checking_page(zh: bool, chrome: Chrome, entity: Entity<SettingsWin
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .px(px(40.))
-                .child(div().text_size(px(15.)).text_color(rgb(chrome.muted)).child(if zh {
+                .px(px(32.))
+                .child(div().text_size(px(14.)).text_color(rgb(chrome.muted)).child(if zh {
                     "正在检查权限…"
                 } else {
                     "Checking permissions…"
@@ -1792,19 +2761,19 @@ fn permission_gate_page(
     entity: Entity<SettingsWindow>,
 ) -> impl IntoElement {
     let rows = [
-        (PermId::Accessibility, gate.accessibility),
-        (PermId::Shell, gate.shell),
-        (PermId::InputMethod, gate.input_method),
+        (PermId::Accessibility, ("🛡", TILE_BLUE), gate.accessibility),
+        (PermId::Shell, (">_", TILE_PURPLE), gate.shell),
+        (PermId::InputMethod, ("⌨", TILE_GREEN), gate.input_method),
     ];
     let busy = repairing.is_some();
     let ax_ready = gate.accessibility == PermReady::Ready;
 
     let mut list = div()
-        .rounded(px(14.))
+        .rounded(px(10.))
         .bg(rgb(chrome.card))
         .border_1()
         .border_color(rgb(chrome.separator));
-    for (i, (id, state)) in rows.iter().enumerate() {
+    for (i, (id, icon, state)) in rows.iter().enumerate() {
         let id = *id;
         let state = *state;
         let (title, description, repair_label) = perm_label(id, zh);
@@ -1812,22 +2781,19 @@ fn permission_gate_page(
         let blocked = id == PermId::Shell && !ax_ready;
         let this_busy = repairing == Some(id);
         let enabled = can_repair && !busy && !blocked;
-        let last = i + 1 == rows.len();
         let entity_row = entity.clone();
-        let mut row = div()
+
+        let row_body = div()
             .id(("ec-perm-row", i as u32))
-            .px(px(18.))
-            .py(px(16.))
+            .px(px(14.))
+            .py(px(12.))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(16.));
-        if !last {
-            row = row.border_b_1().border_color(rgb(chrome.separator));
-        }
-        list = list.child(
-            row.child(
+            .gap(px(12.))
+            .child(icon_tile(icon.0, icon.1))
+            .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
@@ -1836,29 +2802,29 @@ fn permission_gate_page(
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(6.))
                             .child(
                                 div()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_size(px(14.))
+                                    .text_size(px(13.))
                                     .child(title.to_string()),
                             )
                             .when(id == PermId::InputMethod, |this| {
                                 this.child(
                                     div()
-                                        .px(px(8.))
-                                        .py(px(3.))
+                                        .px(px(6.))
+                                        .py(px(2.))
                                         .rounded(px(999.))
                                         .bg(rgb(chrome.separator))
                                         .text_color(rgb(chrome.muted))
-                                        .text_size(px(12.))
+                                        .text_size(px(10.))
                                         .child(if zh { "非必选" } else { "Optional" }.to_string()),
                                 )
                             })
                             .child(
                                 div()
-                                    .px(px(8.))
-                                    .py(px(3.))
+                                    .px(px(6.))
+                                    .py(px(2.))
                                     .rounded(px(999.))
                                     .bg(rgb(if state == PermReady::Ready {
                                         0x1c3d2a
@@ -1874,22 +2840,23 @@ fn permission_gate_page(
                                     } else {
                                         0xff9f0a
                                     }))
-                                    .text_size(px(12.))
+                                    .text_size(px(10.))
                                     .child(perm_status_label(id, state, zh).to_string()),
                             ),
                     )
                     .child(
                         div()
-                            .mt(px(4.))
-                            .text_size(px(12.))
+                            .mt(px(3.))
+                            .text_size(px(11.))
+                            .line_height(px(15.))
                             .text_color(rgb(chrome.muted))
                             .child(description.to_string()),
                     )
                     .when(blocked, |this| {
                         this.child(
                             div()
-                                .mt(px(4.))
-                                .text_size(px(12.))
+                                .mt(px(3.))
+                                .text_size(px(11.))
                                 .text_color(rgb(chrome.muted))
                                 .child(if zh {
                                     "请先授予辅助功能权限，再执行此步骤。"
@@ -1899,36 +2866,33 @@ fn permission_gate_page(
                         )
                     }),
             )
-            .child(
-                div()
-                    .id(("ec-perm-repair", i as u32))
-                    .min_w(px(130.))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .rounded(px(9.))
-                    .bg(rgb(if enabled { chrome.accent } else { chrome.separator }))
-                    .text_color(rgb(if enabled { chrome.accent_text } else { chrome.muted }))
-                    .cursor_pointer()
-                    .child(if this_busy {
-                        if zh { "处理中…" } else { "Working..." }.to_string()
-                    } else {
-                        repair_label.to_string()
-                    })
-                    .when(enabled, |this| {
-                        this.on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                            entity_row.update(cx, |this, cx| {
-                                this.repairing = Some(id);
-                                // repair() owns starting the Accessibility guide. A second
-                                // queued start here could reopen a card the user just closed.
-                                this.permission_merge.active_repair_generation =
-                                    Some(permissions::spawn_repair(&this.proxy, id));
-                                this.gate.error = None;
-                                cx.notify();
-                            });
-                        })
-                    }),
-            ),
-        );
+            .child(action_button(
+                ("ec-perm-repair", i as u32),
+                if this_busy {
+                    if zh { "处理中…" } else { "Working…" }
+                } else {
+                    repair_label
+                },
+                enabled,
+                enabled,
+                chrome,
+                move |cx| {
+                    entity_row.update(cx, |this, cx| {
+                        this.repairing = Some(id);
+                        // repair() owns starting the Accessibility guide. A second
+                        // queued start here could reopen a card the user just closed.
+                        this.permission_merge.active_repair_generation =
+                            Some(permissions::spawn_repair(&this.proxy, id));
+                        this.gate.error = None;
+                        cx.notify();
+                    });
+                },
+            ));
+
+        if i > 0 {
+            list = list.child(inset_divider(chrome, true));
+        }
+        list = list.child(row_body);
     }
 
     let entity_refresh = entity.clone();
@@ -1943,7 +2907,7 @@ fn permission_gate_page(
             "ec-perm-lang",
             zh,
             chrome,
-            entity.clone(),
+            entity,
         ))
         .child(
             div()
@@ -1952,23 +2916,23 @@ fn permission_gate_page(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .px(px(40.))
+                .px(px(24.))
                 .child(
                     div()
-                        .w(px(640.))
+                        .w_full()
                         .child(
                             div()
-                                .mb(px(16.))
+                                .mb(px(14.))
                                 .child(
                                     div()
-                                        .text_size(px(22.))
+                                        .text_size(px(19.))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .child(if zh { "完成设置" } else { "Finish Setup" }.to_string()),
                                 )
                                 .child(
                                     div()
-                                        .mt(px(6.))
-                                        .text_size(px(13.))
+                                        .mt(px(4.))
+                                        .text_size(px(12.))
                                         .text_color(rgb(chrome.muted))
                                         .child(if zh {
                                             "使用设置前需要辅助功能和 Shell 集成。输入法为非必选，仅部分终端需要。"
@@ -1983,99 +2947,82 @@ fn permission_gate_page(
                                 div()
                                     .mt(px(8.))
                                     .text_size(px(12.))
-                                    .text_color(rgb(0xff453a))
+                                    .text_color(rgb(TILE_RED))
                                     .child(err),
                             )
                         })
                         .child(
                             div()
-                                .mt(px(16.))
+                                .mt(px(14.))
                                 .flex()
                                 .flex_row()
                                 .justify_end()
                                 .gap(px(8.))
-                                .child(
-                                    div()
-                                        .id("ec-perm-refresh")
-                                        .px(px(12.))
-                                        .py(px(6.))
-                                        .rounded(px(9.))
-                                        .bg(rgb(chrome.separator))
-                                        .cursor_pointer()
-                                        .child(if zh {
-                                            "重新检查".to_string()
-                                        } else {
-                                            "Check Again".to_string()
-                                        })
-                                        .when(!busy, |this| {
-                                            this.on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                                                entity_refresh.update(cx, |this, cx| {
-                                                    if this.repairing.is_some() {
-                                                        return;
-                                                    }
-                                                    this.gate = PermissionSnapshot::checking();
-                                                    cx.notify();
-                                                    permissions::spawn_check(&this.proxy);
-                                                });
-                                            })
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id("ec-perm-fix-all")
-                                        .px(px(12.))
-                                        .py(px(6.))
-                                        .rounded(px(9.))
-                                        .bg(rgb(if busy { chrome.separator } else { chrome.accent }))
-                                        .text_color(rgb(if busy { chrome.muted } else { chrome.accent_text }))
-                                        .cursor_pointer()
-                                        .child(if repairing.is_some() {
-                                            if zh { "处理中…" } else { "Working..." }.to_string()
-                                        } else if zh {
-                                            "全部修复".to_string()
-                                        } else {
-                                            "Fix All".to_string()
-                                        })
-                                        .when(!busy, |this| {
-                                            this.on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                                                entity_all.update(cx, |this, cx| {
-                                                    this.repairing = Some(PermId::Accessibility);
-                                                    this.permission_merge.active_repair_generation =
-                                                        Some(permissions::spawn_repair_all(&this.proxy));
-                                                    cx.notify();
-                                                });
-                                            })
-                                        }),
-                                ),
+                                .child(action_button(
+                                    "ec-perm-refresh",
+                                    if zh { "重新检查" } else { "Check Again" },
+                                    false,
+                                    !busy,
+                                    chrome,
+                                    move |cx| {
+                                        entity_refresh.update(cx, |this, cx| {
+                                            if this.repairing.is_some() {
+                                                return;
+                                            }
+                                            this.gate = PermissionSnapshot::checking();
+                                            cx.notify();
+                                            permissions::spawn_check(&this.proxy);
+                                        });
+                                    },
+                                ))
+                                .child(action_button(
+                                    "ec-perm-fix-all",
+                                    if repairing.is_some() {
+                                        if zh { "处理中…" } else { "Working…" }
+                                    } else if zh {
+                                        "全部修复"
+                                    } else {
+                                        "Fix All"
+                                    },
+                                    true,
+                                    !busy,
+                                    chrome,
+                                    move |cx| {
+                                        entity_all.update(cx, |this, cx| {
+                                            this.repairing = Some(PermId::Accessibility);
+                                            this.permission_merge.active_repair_generation =
+                                                Some(permissions::spawn_repair_all(&this.proxy));
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
                         ),
                 ),
         )
 }
 
-fn pill(label: String, chrome: Chrome, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
-    div()
-        .id(SharedString::from(label.clone()))
-        .px(px(10.))
-        .py(px(5.))
-        .rounded(px(999.))
-        .bg(rgb(chrome.separator))
-        .cursor_pointer()
-        .child(label)
-        .on_mouse_down(MouseButton::Left, move |_e, _w, cx| on_click(cx))
-}
-
-fn link_row(label: &str, url: &str, chrome: Chrome, last: bool) -> impl IntoElement {
+fn link_row(
+    icon: Option<(&'static str, u32)>,
+    label: &str,
+    right_label: &str,
+    url: &str,
+    chrome: Chrome,
+    first: bool,
+) -> impl IntoElement {
     let url = url.to_string();
-    row(
+    setting_row(
+        icon,
         label,
         None,
         chrome,
-        last,
+        first,
+        false,
         div()
             .id(SharedString::from(format!("link-{label}")))
+            .text_size(px(12.))
             .text_color(rgb(chrome.accent))
             .cursor_pointer()
-            .child("↗")
+            .child(right_label.to_string())
             .on_mouse_down(MouseButton::Left, move |_e, _w, _cx| {
                 if url == "file" {
                     if let Some(path) = notices_path() {
@@ -2154,7 +3101,7 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
             kind: gpui::WindowKind::Normal,
             is_movable: true,
             is_resizable: true,
-            window_min_size: Some(size(px(WIN_W), px(520.))),
+            window_min_size: Some(size(px(WIN_MIN_W), px(WIN_MIN_H))),
             ..Default::default()
         },
         move |window, cx| {
@@ -2166,18 +3113,26 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
                 repairing: None,
                 permission_merge: PermissionMergeState::default(),
                 copied_doctor: false,
+                copied_version: false,
                 theme_controls: ThemeControls::new(cx),
+                update_state: UpdateState::Idle,
+                update_cancel: None,
+                update_round: 0,
                 ai: AI_SETTINGS_VISIBLE.then(|| cx.new(|cx| ai::AiSettings::new(proxy.clone(), cx))),
             });
             let weak = entity.downgrade();
             window.on_window_should_close(cx, move |_window, cx| {
+                let mut allow_close = true;
                 let _ = weak.update(cx, |this, cx| {
+                    // Don't interrupt the final bundle-swap step.
+                    if matches!(this.update_state, UpdateState::Installing(_)) {
+                        allow_close = false;
+                        return;
+                    }
+                    this.cancel_update(cx);
                     this.clear_ai_draft(cx);
                 });
-                // GPUI removes this exact window after returning true. The
-                // host observes that removal; a queued unqualified Close could
-                // otherwise close a new window opened before it is dispatched.
-                true
+                allow_close
             });
             entity
         },
@@ -2258,11 +3213,6 @@ fn merge_permission_snapshot(
     let enriched = is_enriched_snapshot(&snapshot);
 
     if snapshot.completes_repair {
-        // A repair task is detached from the settings window, so its result
-        // can arrive after that window has been closed and a new one opened.
-        // Only the generation registered by this window may release its
-        // repair barrier. This also rejects a completion with no active repair
-        // (for example, a result left over from the previous window).
         if merge_state.active_repair_generation != Some(generation) {
             return;
         }
@@ -2282,11 +3232,6 @@ fn merge_permission_snapshot(
         return;
     }
 
-    // `publish_check` emits required fields first and an enriched IME result
-    // second. Once the repair-complete required snapshot landed, only its own
-    // enriched companion may update the gate; a late snapshot from an older
-    // check must not put stale AX/Shell/IME values back into the UI. A newer
-    // required generation supersedes that pending companion and is accepted.
     if let Some(pending) = merge_state.pending_repair_generation {
         if generation == pending {
             if enriched {
@@ -2302,8 +3247,6 @@ fn merge_permission_snapshot(
     }
 
     if repairing.is_some() {
-        // Keep the old repair result authoritative until its required snapshot
-        // arrives; an unrelated check may still finish while repair is running.
         if merge_state
             .active_repair_generation
             .is_some_and(|active| generation < active)
@@ -2322,9 +3265,6 @@ fn merge_permission_snapshot(
                 merge_state.latest_is_enriched = true;
             },
             Some(latest) if generation > latest => {
-                // The required half can be delivered after its enrichment on
-                // a different producer. The generation still proves this is
-                // newer than the current gate, so apply the complete result.
                 *gate = snapshot;
                 merge_state.latest_generation = Some(generation);
                 merge_state.latest_is_enriched = true;
@@ -2382,6 +3322,7 @@ pub fn focus_settings(handle: &SettingsHandle, cx: &mut App) -> bool {
 pub fn close_settings(handle: &SettingsHandle, cx: &mut App) {
     handle
         .update(cx, |view, window, cx| {
+            view.cancel_update(cx);
             view.clear_ai_draft(cx);
             window.remove_window();
         })
@@ -2392,7 +3333,13 @@ fn settings_section_from_path(path: &str) -> Section {
     let path = path.to_ascii_lowercase();
     // Tray / CLI still send the WebView-era paths. Map them onto the
     // native pages that actually hold that content.
-    if path.contains("behavior") || path.contains("autocomplete") {
+    if path.contains("update") {
+        Section::Updates
+    } else if path.contains("permission") {
+        Section::Permissions
+    } else if path.contains("general") {
+        Section::General
+    } else if path.contains("behavior") || path.contains("autocomplete") {
         Section::Behavior
     } else if path.contains("jev") || path.ends_with("/ai") || path == "ai" {
         if AI_SETTINGS_VISIBLE {
@@ -2409,6 +3356,7 @@ fn settings_section_from_path(path: &str) -> Section {
 
 pub fn set_settings_section(handle: &SettingsHandle, path: &str, cx: &mut App) {
     let section = settings_section_from_path(path);
+    let trigger_update_check = section == Section::Updates && path.contains("check=1");
     handle
         .update(cx, |view, _window, cx| {
             if view.section != section {
@@ -2416,6 +3364,9 @@ pub fn set_settings_section(handle: &SettingsHandle, path: &str, cx: &mut App) {
             }
             view.section = section;
             view.theme_controls.menu = None;
+            if trigger_update_check {
+                view.start_update_check(cx);
+            }
             cx.notify();
         })
         .ok();
@@ -2451,8 +3402,12 @@ mod tests {
         assert_eq!(settings_section_from_path("/"), Section::Appearance);
         assert_eq!(settings_section_from_path("/appearance"), Section::Appearance);
         assert_eq!(settings_section_from_path("/preferences"), Section::Appearance);
+        assert_eq!(settings_section_from_path("/general"), Section::General);
         assert_eq!(settings_section_from_path("/behavior"), Section::Behavior);
         assert_eq!(settings_section_from_path("/autocomplete"), Section::Behavior);
+        assert_eq!(settings_section_from_path("/permissions"), Section::Permissions);
+        assert_eq!(settings_section_from_path("/updates"), Section::Updates);
+        assert_eq!(settings_section_from_path("/updates?check=1"), Section::Updates);
         assert_eq!(settings_section_from_path("/ai"), Section::Appearance);
         assert_eq!(settings_section_from_path("/jev"), Section::Appearance);
         assert_eq!(settings_section_from_path("/about"), Section::About);
@@ -2498,7 +3453,6 @@ mod tests {
             ..Default::default()
         };
 
-        // An older check may finish its enriched IME query while repair is in flight.
         merge_permission_snapshot(
             &mut gate,
             &mut repairing,
@@ -2514,8 +3468,6 @@ mod tests {
         assert_eq!(gate.shell, PermReady::Ready);
         assert_eq!(gate.input_method, PermReady::Checking);
 
-        // This is the old enriched result. Its AX/Shell base is stale, so it
-        // must not replace the repair-complete state (including IME).
         merge_permission_snapshot(
             &mut gate,
             &mut repairing,
@@ -2526,8 +3478,6 @@ mod tests {
         assert_eq!(gate.shell, PermReady::Ready);
         assert_eq!(gate.input_method, PermReady::Checking);
 
-        // The companion enriched result from the repair has the same required
-        // base and is still allowed to fill in the optional IME status.
         merge_permission_snapshot(
             &mut gate,
             &mut repairing,
@@ -2577,8 +3527,6 @@ mod tests {
         merge_permission_snapshot(&mut gate, &mut repairing, &mut merge_state, repaired);
         assert_eq!(merge_state.pending_repair_generation, Some(2));
 
-        // A new check may have the same AX/Shell values. Its generation, not
-        // the values, is what releases the old repair barrier.
         merge_permission_snapshot(
             &mut gate,
             &mut repairing,
@@ -2588,8 +3536,6 @@ mod tests {
         assert_eq!(merge_state.pending_repair_generation, None);
         assert_eq!(merge_state.latest_generation, Some(3));
 
-        // The old enriched result has the same readiness values but is still
-        // rejected by generation ordering.
         merge_permission_snapshot(
             &mut gate,
             &mut repairing,
@@ -2616,8 +3562,6 @@ mod tests {
             ..Default::default()
         };
 
-        // This ordinary check is newer, but it must not poison the active
-        // repair's completion marker or its required AX/Shell values.
         merge_permission_snapshot(
             &mut gate,
             &mut repairing,
@@ -2641,8 +3585,6 @@ mod tests {
 
     #[test]
     fn previous_window_repair_completion_cannot_clear_current_window_repair() {
-        // Window A owned generation 1 and was closed while its detached repair
-        // task was still running. Window B starts generation 2 after opening.
         let mut gate_b = snapshot_with_generation(2, PermReady::Ready, PermReady::Ready, PermReady::Checking);
         let mut repairing_b = Some(PermId::Accessibility);
         let mut merge_state_b = PermissionMergeState {
@@ -2650,8 +3592,6 @@ mod tests {
             ..Default::default()
         };
 
-        // Keep the readiness values identical to B's state: generation is the
-        // only reliable identity once the old window and its merge state are gone.
         let mut old_completion = snapshot_with_generation(1, PermReady::Ready, PermReady::Ready, PermReady::Checking);
         old_completion.completes_repair = true;
         merge_permission_snapshot(&mut gate_b, &mut repairing_b, &mut merge_state_b, old_completion);
@@ -2660,7 +3600,6 @@ mod tests {
         assert_eq!(gate_b.accessibility, PermReady::Ready);
         assert_eq!(gate_b.shell, PermReady::Ready);
 
-        // B's own completion still releases the barrier.
         let mut current_completion =
             snapshot_with_generation(2, PermReady::Ready, PermReady::Ready, PermReady::Checking);
         current_completion.completes_repair = true;
@@ -2676,10 +3615,7 @@ mod tests {
             .map(|(src, _)| src)
             .expect("production source");
         let start = production.find("fn permission_gate_page").expect("gate");
-        let body = production[start..]
-            .split("fn optional_input_method_card")
-            .next()
-            .expect("gate body");
+        let body = production[start..].split("fn link_row").next().expect("gate body");
         assert!(body.contains("PermId::Accessibility"));
         assert!(body.contains("PermId::Shell"));
         assert!(
@@ -2750,19 +3686,19 @@ mod tests {
         let gate = production
             .split("fn permission_gate_page")
             .nth(1)
-            .and_then(|rest| rest.split("fn pill").next())
+            .and_then(|rest| rest.split("fn link_row").next())
             .expect("gate page");
         assert!(gate.contains("permission_language_bar"));
         assert!(gate.contains("ec-perm-lang"));
 
-        let appearance = production
-            .split("fn appearance_page")
+        let general = production
+            .split("fn general_page")
             .nth(1)
             .and_then(|rest| rest.split("fn behavior_page").next())
-            .expect("appearance page");
+            .expect("general page");
         assert!(
-            appearance.contains("language_select(\"ec-lang\""),
-            "appearance must keep the same language control"
+            general.contains("language_select(\"ec-lang\""),
+            "general must keep the same language control"
         );
     }
 
@@ -2833,9 +3769,6 @@ mod tests {
         );
     }
 
-    /// A swatch whose id has no theme file falls back to [`OverlayTheme::dark`]
-    /// without a word (`load_named_theme` swallows the miss), so the picker would
-    /// silently offer the wrong colors.
     #[test]
     fn every_offered_theme_has_a_file_or_is_built_in() {
         for theme in THEMES {

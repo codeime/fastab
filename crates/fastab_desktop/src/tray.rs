@@ -50,19 +50,16 @@ fn accessibility_is_missing() -> bool {
 }
 
 fn tray_update(proxy: &EventLoopProxy) {
-    let proxy = proxy.clone();
-    tokio::runtime::Handle::current().spawn(async move {
-        if !crate::update::check_for_update(true, true).await {
-            let _ = proxy.send_event(
-                ShowMessageNotification {
-                    title: format!("{PRODUCT_NAME} updates are unavailable").into(),
-                    body: "The Sparkle updater could not start — the framework may be missing from this build or failed to initialize. Check the logs for details.".into(),
-                    ..Default::default()
-                }
-                .into(),
-            );
-        }
-    });
+    if !crate::update::trigger_check(proxy, true) {
+        let _ = proxy.send_event(
+            ShowMessageNotification {
+                title: format!("{PRODUCT_NAME} updates are unavailable").into(),
+                body: "Unable to open the updater window. Check the logs for details.".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    }
 }
 
 pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {

@@ -194,9 +194,7 @@ impl DesktopHost {
                 }
             },
             Event::CheckForUpdates => {
-                tokio::spawn(async {
-                    crate::update::check_for_update(true, false).await;
-                });
+                crate::update::trigger_check(&self.proxy, true);
             },
             Event::MenuClicked(id) => {
                 info!(%id, "Menu Event");
