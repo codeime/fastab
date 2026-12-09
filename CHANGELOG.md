@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.0.27-beta.4
+
+- perf: resident `fterm` memory per terminal tab drops below 2 MB (40×120: 2.98 → 1.89 MB idle, 60×240: 3.17 → 1.98 MB idle) via 8 B `Cell`, 40 B `Row`, algorithmic CSI-u parsing (eliminating 2,176 trie nodes per tab), single-threaded `HashMap` key interceptor, and zero-copy IPC frame decoding.
+- perf: faster keystroke completions (0.6–1.1 ms warm) and lower engine memory via stack-allocated ASCII fuzzy scoring, `Arc<[String]>` first-token cache, `Arc<Spec>` generated-spec cache, interned `u32` history trie edges, in-place history appends, and GPUI per-row text width caching.
+- fix: shell integration now stands down cleanly for globally disabled autocomplete or per-terminal disables (VS Code, Otty, etc.), gates `post` prompt hooks / `OSC 697` strictly on active `fterm` sessions, skips launching `ftab` in pure shell when non-interactive or when FasTab is closed, and uses a synchronous zero-Tokio fast path for shell hot commands.
+- fix: Accessibility permission guide updated to SnipLite-style interaction with automatic macOS 27.3+ non-drag fallback.
+- fix: terminal grid `Storage::swap` safety and right-margin / `delete_chars` / combining-mark edge cases.
+
 ## v0.0.26
 
 - perf: closing Settings now gives its memory back. Settings runs in its own process, which exits when the window closes, so FasTab's main process no longer stays about 12 MB larger after you open it. While the window is open, Activity Monitor shows a second FasTab with about 50 MB. On the machine we tested, opening the window took about 0.3 s, or about 0.75 s when nothing was cached. The first time you open the menu bar menu still adds about 6 MB to the main process, once.
