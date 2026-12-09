@@ -15,9 +15,25 @@ static ACCESSIBILITY_SETTINGS_URL_LEGACY: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
 /// macOS 27 renamed the Privacy list that holds the Accessibility TCC toggle.
+/// macOS 27.3 further renamed it to System & App Protection Override and
+/// removed dragging an `.app` directly into the preference pane.
 /// The deep-link query stays `Privacy_Accessibility` — that is the TCC service
 /// id, not the sidebar label.
 pub const ACCESSIBILITY_PANE_RENAME_MAJOR: isize = 27;
+pub const ACCESSIBILITY_DRAG_REMOVED_MINOR: isize = 3;
+
+/// Whether System Settings still accepts dragging an `.app` bundle into the
+/// Accessibility / Device Control list. macOS 27.3 removed drag-and-drop
+/// whitelisting in favor of the system prompt and explicit list selection.
+pub const fn supports_accessibility_drag(major: isize, minor: isize) -> bool {
+    major < ACCESSIBILITY_PANE_RENAME_MAJOR
+        || (major == ACCESSIBILITY_PANE_RENAME_MAJOR && minor < ACCESSIBILITY_DRAG_REMOVED_MINOR)
+}
+
+pub fn current_os_supports_accessibility_drag() -> bool {
+    let ver = crate::os::OperatingSystemVersion::get();
+    supports_accessibility_drag(ver.major(), ver.minor())
+}
 
 pub fn open_accessibility() -> bool {
     let primary = accessibility_settings_url(crate::os::OperatingSystemVersion::get().major());
@@ -41,7 +57,17 @@ pub(crate) fn accessibility_settings_url(major: isize) -> &'static str {
 }
 
 pub fn accessibility_settings_pane_name(major: isize, zh: bool) -> &'static str {
-    if major >= ACCESSIBILITY_PANE_RENAME_MAJOR {
+    accessibility_settings_pane_name_for_version(major, 0, zh)
+}
+
+pub fn accessibility_settings_pane_name_for_version(major: isize, minor: isize, zh: bool) -> &'static str {
+    if !supports_accessibility_drag(major, minor) {
+        if zh {
+            "系统和应用保护覆盖"
+        } else {
+            "System & App Protection Override"
+        }
+    } else if major >= ACCESSIBILITY_PANE_RENAME_MAJOR {
         if zh {
             "设备控制和数据访问"
         } else {
@@ -65,6 +91,17 @@ pub fn accessibility_settings_parent_name(major: isize, zh: bool) -> &'static st
 }
 
 pub fn accessibility_permission_hint(major: isize, zh: bool) -> &'static str {
+    accessibility_permission_hint_for_version(major, 0, zh)
+}
+
+pub fn accessibility_permission_hint_for_version(major: isize, minor: isize, zh: bool) -> &'static str {
+    if !supports_accessibility_drag(major, minor) {
+        return if zh {
+            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后触发系统授权提示并打开系统设置 → 隐私与安全 → 系统和应用保护覆盖；失效的旧条目会先被移除，在列表中找到 FasTab（或点 + 添加）并打开开关即可。"
+        } else {
+            "Required to read the focused terminal window and position completions. Click to raise the system prompt and open System Settings → Privacy & Security → System & App Protection Override. A stale list row is removed first; enable FasTab in the list (or add it with +)."
+        };
+    }
     match (major >= ACCESSIBILITY_PANE_RENAME_MAJOR, zh) {
         (true, false) => {
             "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Device Control and Data Access. A stale list row is removed first, then drag FasTab into the list beside the card. FasTab has its own TCC identity and can sit beside Easy Complete."
@@ -132,5 +169,23 @@ mod tests {
         assert!(accessibility_permission_hint(26, false).contains("→ Accessibility"));
         assert!(accessibility_permission_hint(27, false).contains("→ Device Control and Data Access"));
         assert!(!accessibility_settings_url(27).contains("DeviceControl"));
+    }
+
+    #[test]
+    fn macos_27_3_disables_drag_and_uses_override_pane_label() {
+        assert!(supports_accessibility_drag(26, 5));
+        assert!(supports_accessibility_drag(27, 2));
+        assert!(!supports_accessibility_drag(27, 3));
+        assert!(!supports_accessibility_drag(28, 0));
+        assert_eq!(
+            accessibility_settings_pane_name_for_version(27, 2, false),
+            "Device Control and Data Access"
+        );
+        assert_eq!(
+            accessibility_settings_pane_name_for_version(27, 3, false),
+            "System & App Protection Override"
+        );
+        assert!(!accessibility_permission_hint_for_version(27, 3, false).contains("drag FasTab"));
+        assert!(!accessibility_permission_hint_for_version(27, 3, true).contains("拖进"));
     }
 }

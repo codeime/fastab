@@ -1692,10 +1692,8 @@ fn copy_doctor(entity: &Entity<SettingsWindow>, cx: &mut App) {
 fn accessibility_hint(zh: bool) -> &'static str {
     #[cfg(target_os = "macos")]
     {
-        macos_utils::accessibility::accessibility_permission_hint(
-            macos_utils::os::OperatingSystemVersion::get().major(),
-            zh,
-        )
+        let ver = macos_utils::os::OperatingSystemVersion::get();
+        macos_utils::accessibility::accessibility_permission_hint_for_version(ver.major(), ver.minor(), zh)
     }
     #[cfg(not(target_os = "macos"))]
     {
