@@ -365,7 +365,7 @@ jobs:
             fi
           done
 
-      - name: Extract release notes from CHANGELOG.md
+      - name: Extract release notes from CHANGELOG.md and CHANGELOG.zh-CN.md
         if: startsWith(github.ref, 'refs/tags/')
         id: changelog
         run: |
@@ -374,8 +374,16 @@ jobs:
           if [ -z "$NOTES" ]; then
             NOTES="See the [GitHub release](https://github.com/${{ github.repository }}/releases/tag/${VERSION}) for details."
           fi
+          NOTES_ZH=""
+          if [ -f CHANGELOG.zh-CN.md ]; then
+            NOTES_ZH=$(awk "/^## ${VERSION}$/{flag=1; next} /^## /{flag=0} flag" CHANGELOG.zh-CN.md | sed '/^[[:space:]]*$/d')
+          fi
+          if [ -z "$NOTES_ZH" ]; then
+            NOTES_ZH="详情请查看 [GitHub Release](https://github.com/${{ github.repository }}/releases/tag/${VERSION})。"
+          fi
           mkdir -p dist
           printf '%s\n' "$NOTES" > dist/changelog-notes.md
+          printf '%s\n' "$NOTES_ZH" > dist/changelog-notes-zh.md
           echo "SPARKLE_RELEASE_NOTES<<EOF" >> "$GITHUB_ENV"
           echo "$NOTES" >> "$GITHUB_ENV"
           echo "EOF" >> "$GITHUB_ENV"
@@ -460,49 +468,64 @@ jobs:
         run: |
           set -euo pipefail
           {
+            printf '### 更新内容\n\n'
+            cat dist/changelog-notes-zh.md
+            printf '\n### What'\''s new\n\n'
             cat dist/changelog-notes.md
-            printf '\n---\n\n### Install\n\n'
-            printf '%s\n' "1. Download \`Fastab-arm64.dmg\`, open it, and drag **FasTab** to Applications."
+            printf '\n---\n\n### 安装说明\n\n'
+            printf '%s\n' "1. 下载 \`Fastab-arm64.dmg\`，打开后将 **FasTab** 拖入「应用程序」文件夹。"
             if [ "$SIGNING" = "true" ]; then
               cat <<'EOF'
-          2. Launch **FasTab**, open FasTab Settings, and click **Grant
-             Accessibility**. Follow the drag guide in System Settings -> Privacy &
-             Security -> Device Control and Data Access (named Accessibility on macOS 26
-             and earlier). The input method is optional and can be installed in Settings.
-          3. Reload your shell: `exec $SHELL`
+          2. 启动 **FasTab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
+          3. 重载终端配置：`exec $SHELL`
           EOF
             else
               cat <<'EOF'
-          2. This build is ad-hoc signed, so macOS Gatekeeper will quarantine it. After
-             copying to Applications, clear the quarantine flag once:
+          2. 本构建为 ad-hoc 签名，首次放入「应用程序」后请执行一次命令清除隔离属性：
 
              ```bash
              xattr -dr com.apple.quarantine "/Applications/Fastab.app"
              ```
 
-          3. Launch **FasTab**, open FasTab Settings, and click **Grant
-             Accessibility**. Follow the drag guide in System Settings -> Privacy &
-             Security -> Device Control and Data Access (named Accessibility on macOS 26
-             and earlier). The input method is optional and can be installed in Settings.
+          3. 启动 **FasTab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
+          4. 重载终端配置：`exec $SHELL`
+          EOF
+            fi
+            printf '\n'
+            if [ "$SIGNING" = "true" ] && [ "$NOTARIZE" = "true" ]; then
+              printf '%s\n' "此 DMG 已通过 Developer ID 签名并完成 Apple 公证。"
+            elif [ "$SIGNING" = "true" ]; then
+              printf '%s\n' "此 DMG 已使用 Developer ID 签名（未配置公证密钥）。"
+            else
+              printf '%s\n' "此 DMG 为 ad-hoc 签名且未公证，需先清除隔离属性后打开。"
+            fi
+
+            printf '\n### Install\n\n'
+            printf '%s\n' "1. Download \`Fastab-arm64.dmg\`, open it, and drag **FasTab** to Applications."
+            if [ "$SIGNING" = "true" ]; then
+              cat <<'EOF'
+          2. Launch **FasTab**, open FasTab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
+          3. Reload your shell: `exec $SHELL`
+          EOF
+            else
+              cat <<'EOF'
+          2. This build is ad-hoc signed, so macOS Gatekeeper will quarantine it. After copying to Applications, clear the quarantine flag once:
+
+             ```bash
+             xattr -dr com.apple.quarantine "/Applications/Fastab.app"
+             ```
+
+          3. Launch **FasTab**, open FasTab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
           4. Reload your shell: `exec $SHELL`
           EOF
             fi
             printf '\n'
             if [ "$SIGNING" = "true" ] && [ "$NOTARIZE" = "true" ]; then
-              printf '%s' "This DMG is Developer ID signed and notarized."
+              printf '%s\n' "This DMG is Developer ID signed and notarized."
             elif [ "$SIGNING" = "true" ]; then
-              printf '%s' "This DMG is Developer ID signed, but notarization secrets were not configured."
+              printf '%s\n' "This DMG is Developer ID signed, but notarization secrets were not configured."
             else
-              printf '%s' "This DMG is ad-hoc signed and is not notarized. Gatekeeper will block it until the quarantine flag is cleared."
-            fi
-            if [ "$SPARKLE" = "true" ]; then
-              if [ "$PRERELEASE" = "true" ]; then
-                printf '%s\n' " A signed Sparkle appcast is attached to this tag, but beta builds do not have an automatic beta update feed; download the next beta from its release page."
-              else
-                printf '%s\n' " A Sparkle appcast is attached for future stable updates."
-              fi
-            else
-              printf '\n'
+              printf '%s\n' "This DMG is ad-hoc signed and is not notarized. Gatekeeper will block it until the quarantine flag is cleared."
             fi
           } > dist/release-notes.md
 
