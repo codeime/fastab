@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   javascript:
@@ -236,7 +236,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: bundle/specs-ir
-          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/*.mjs') }}
 
       - name: Set up pnpm
         if: steps.specs-ir-cache.outputs.cache-hit != 'true'
@@ -335,7 +335,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: bundle/specs-ir
-          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/*.mjs') }}
 
       - name: Set up pnpm
         if: steps.specs-ir-cache.outputs.cache-hit != 'true'

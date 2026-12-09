@@ -146,7 +146,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: bundle/specs-ir
-          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/compile-spec-ir.mjs', 'scripts/filepaths-helper.mjs', 'scripts/typed-hook-ir.mjs', 'scripts/spec-pair.mjs') }}
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/*.mjs') }}
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v6.0.10
