@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.27-beta.10
+
+- change: the "All set" page now has Done and Open Settings buttons. Done closes the window, and so does waiting 6 seconds; it no longer opens the settings by itself.
+- fix: the permission page no longer opens large and then shrinks. The window only animates when you move between pages.
+- fix: pop-up menus in Settings open right below their button instead of leaving a gap.
+
 ## v0.0.27-beta.9
 
 - change: the Settings window is smaller while the permission page or the "All set" page is on show, and grows back in place when the settings open.
