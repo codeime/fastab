@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.27-beta.8
+
+- change: the Settings sidebar is larger and easier to read, and is headed "Settings". Rows on every page now fill their card, so status labels and dividers line up.
+- change: the Permissions page shows a one-line description for each permission, and the full steps only for one that still needs setting up.
+- change: the "All set" page is a centered card with an "Open Settings" button; it still opens the settings by itself after 6 seconds.
+
 ## v0.0.27-beta.7
 
 - change: Settings use a sidebar on the left, as macOS System Settings does, with the page title above the content. Pages and their options are unchanged.
