@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.0.27-beta.9
+
+- change: the Settings window is smaller while the permission page or the "All set" page is on show, and grows back in place when the settings open.
+- fix: the step numbers on the Accessibility guide card are centered in their circles.
+
 ## v0.0.27-beta.8
 
 - change: the Settings sidebar is larger and easier to read, and is headed "Settings". Rows on every page now fill their card, so status labels and dividers line up.
