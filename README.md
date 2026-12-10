@@ -22,6 +22,10 @@
   <b>English</b> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
+> Forked from [chen86860/easy-complete](https://github.com/chen86860/easy-complete), which is
+> based on the [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli)
+> and [Fig](https://github.com/withfig/autocomplete). FasTab is developed independently.
+
 **FasTab (Native)** is a macOS terminal autocomplete app — IDE-style inline
 completions for your shell, rendered in a native GPUI overlay that follows your
 cursor. The popup and the settings window are real native views, not WKWebView.
@@ -295,7 +299,8 @@ Process memory: `./scripts/memory-usage.sh` (`--watch 5`, `--peak`, `--csv mem.c
 ## 📜 License
 
 Licensed under the MIT License. FasTab is a separate product forked from
-Easy Complete, based on the Amazon Q Developer CLI and Fig; those copyright
-notices stay in
+[Easy Complete](https://github.com/chen86860/easy-complete), based on the
+[Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) and
+[Fig](https://github.com/withfig/autocomplete); those copyright notices stay in
 [LICENSE](./LICENSE). Third-party terms are collected in
 [THIRD_PARTY_NOTICES.txt](./THIRD_PARTY_NOTICES.txt).

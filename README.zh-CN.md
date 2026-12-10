@@ -22,6 +22,10 @@
   <a href="./README.md">English</a> · <b>简体中文</b>
 </p>
 
+> Fork 自 [chen86860/easy-complete](https://github.com/chen86860/easy-complete)，后者基于
+> [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) 与
+> [Fig](https://github.com/withfig/autocomplete)。FasTab 现为独立开发。
+
 **FasTab (Native)** 是一款 macOS 终端自动补全应用——以原生 GPUI 浮层跟随光标，
 为你的 shell 提供 IDE 风格的行内补全。补全列表和设置窗口都是真正的原生视图，不是
 WKWebView。补全引擎在本地 Rust 里运行。它只专注于终端自动补全这一件事——是一款轻量、
@@ -278,7 +282,8 @@ pnpm test                                   # 运行 Vitest
 
 ## 📜 许可证
 
-采用 MIT 许可证。FasTab 是独立产品，fork 自 Easy Complete，基于 Amazon Q
-Developer CLI 与 Fig；这些版权声明保留在 [LICENSE](./LICENSE)。
+采用 MIT 许可证。FasTab 是独立产品，fork 自 [Easy Complete](https://github.com/chen86860/easy-complete)，
+基于 [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) 与
+[Fig](https://github.com/withfig/autocomplete)；这些版权声明保留在 [LICENSE](./LICENSE)。
 第三方版权与许可证条款集中收录于
 [THIRD_PARTY_NOTICES.txt](./THIRD_PARTY_NOTICES.txt)。
