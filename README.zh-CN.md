@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **FasTab fork 自 [chen86860/easy-complete](https://github.com/chen86860/easy-complete)**，后者基于 [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) 与 [Fig](https://github.com/withfig/autocomplete)。感谢原作者们的工作，FasTab 正是在此基础上发展而来。
+>
+> 本仓库单独维护，尝试走 macOS 原生路线：界面改用 GPUI，补全由本地 Rust 引擎完成，希望用起来更轻量、更流畅。请从 [Releases](https://github.com/codeime/fastab/releases) 下载。
+
 <p align="center">
   <img src="./assets/logo.png" alt="FasTab" width="140px">
 </p>
@@ -21,10 +26,6 @@
 <p align="center">
   <a href="./README.md">English</a> · <b>简体中文</b>
 </p>
-
-> Fork 自 [chen86860/easy-complete](https://github.com/chen86860/easy-complete)，后者基于
-> [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) 与
-> [Fig](https://github.com/withfig/autocomplete)。FasTab 现为独立开发。
 
 **FasTab (Native)** 是一款 macOS 终端自动补全应用——以原生 GPUI 浮层跟随光标，
 为你的 shell 提供 IDE 风格的行内补全。补全列表和设置窗口都是真正的原生视图，不是
@@ -68,7 +69,7 @@ spec hook（`postProcess`、`script`、`custom`、`generateSpec`）同样在构�
 
 Native 构建是本仓库的 Apple Silicon DMG：
 
-[下载最新版 DMG](https://github.com/codeime/easy-complete/releases/download/v0.0.27-beta.10/Fastab-arm64.dmg) ·
+[下载最新版 DMG](https://github.com/codeime/easy-complete/releases/download/v1.0.0/Fastab-arm64.dmg) ·
 [所有 Releases](https://github.com/codeime/easy-complete/releases)
 
 然后：

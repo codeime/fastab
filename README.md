@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **FasTab is forked from [chen86860/easy-complete](https://github.com/chen86860/easy-complete)**, which is based on the [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) and [Fig](https://github.com/withfig/autocomplete). Many thanks to their authors: FasTab builds on their work.
+>
+> This repository is maintained separately and explores a native macOS direction: the interface uses GPUI, completions run in a local Rust engine, and we aim to keep it light and responsive. Download it from [Releases](https://github.com/codeime/fastab/releases).
+
 <p align="center">
   <img src="./assets/logo.png" alt="FasTab" width="140px">
 </p>
@@ -21,10 +26,6 @@
 <p align="center">
   <b>English</b> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
-
-> Forked from [chen86860/easy-complete](https://github.com/chen86860/easy-complete), which is
-> based on the [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli)
-> and [Fig](https://github.com/withfig/autocomplete). FasTab is developed independently.
 
 **FasTab (Native)** is a macOS terminal autocomplete app — IDE-style inline
 completions for your shell, rendered in a native GPUI overlay that follows your
@@ -71,7 +72,7 @@ a named Rust adapter at build time too.
 
 Native builds are the Apple Silicon DMGs from this repository:
 
-[Download latest DMG](https://github.com/codeime/easy-complete/releases/download/v0.0.27-beta.10/Fastab-arm64.dmg) ·
+[Download latest DMG](https://github.com/codeime/easy-complete/releases/download/v1.0.0/Fastab-arm64.dmg) ·
 [All releases](https://github.com/codeime/easy-complete/releases)
 
 Then:

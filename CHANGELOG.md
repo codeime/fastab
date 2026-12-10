@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.0.0
+
+Everything since v0.0.26:
+
+- feat: updates install from inside the app. Settings → Updates shows the release notes, then downloads, checks and installs the new version. Checks can run daily, weekly, monthly or not at all, and a version can be skipped. Stable versions are only offered stable versions.
+- feat: Settings have a new look, with a sidebar on the left as in macOS System Settings, line icons and pop-up menus.
+- feat: the first-run permission page fits on one screen, and an "All set" page appears when setup is done. A guide card beside System Settings walks you through the Accessibility grant, with separate steps for macOS 27.3 and later, where apps can no longer be dragged into the list.
+- fix: completions that run a command now use your terminal's environment. Tools outside the system directories, such as `brew`, `docker`, `kubectl` and `cargo`, are found, and variables such as `KUBECONFIG` and `AWS_PROFILE` reach them.
+- fix: file and branch names that contain `;`, a backquote or a `$` of their own are quoted when inserted, so the shell no longer runs part of the name.
+- fix: a `settings.json` that cannot be read is no longer overwritten with defaults, and a symlinked one is followed.
+- fix: "Launch at Login" shows what macOS actually has, and a permission revoked while Settings is open shows right away.
+- fix: `ftab restart` no longer leaves FasTab closed when the Settings window was open.
+- fix: uninstalling no longer replaces symlinked shell configuration files with copies or changes their permissions.
+- fix: closing a terminal no longer leaves a crash report from `fterm`.
+- perf: less work at shell startup and while typing. When completions are turned off, for everything or for one terminal, new shells there skip FasTab's shell integration.
+
 ## v0.0.27-beta.10
 
 - change: the "All set" page now has Done and Open Settings buttons. Done closes the window, and so does waiting 6 seconds; it no longer opens the settings by itself.
