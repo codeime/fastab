@@ -608,10 +608,10 @@ pub(crate) fn step_labels(
     }
 }
 
+/// Adds one line of text, vertically centered in `frame`.
 fn add_single_line_label(parent: id, text: &str, size: f64, weight: f64, color: id, frame: NSRect) -> id {
     unsafe {
         let label: id = msg_send![class!(NSTextField), labelWithString: ns_string(text)];
-        let _: () = msg_send![label, setFrame: frame];
         let font: id = msg_send![class!(NSFont), systemFontOfSize: size weight: weight];
         if !font.is_null() {
             let _: () = msg_send![label, setFont: font];
@@ -624,6 +624,13 @@ fn add_single_line_label(parent: id, text: &str, size: f64, weight: f64, color: 
         let _: () = msg_send![label, setLineBreakMode: 4i64];
         let _: () = msg_send![label, setUsesSingleLineMode: YES];
         let _: () = msg_send![label, setMaximumNumberOfLines: 1i64];
+        // A text field draws from the top of its frame, so give it its own line
+        // height, centered in the space the caller set aside.
+        let _: () = msg_send![label, sizeToFit];
+        let fitted: NSRect = msg_send![label, frame];
+        let height = fitted.size.height.min(frame.size.height);
+        let origin = NSPoint::new(frame.origin.x, frame.origin.y + (frame.size.height - height) / 2.0);
+        let _: () = msg_send![label, setFrame: NSRect::new(origin, NSSize::new(frame.size.width, height))];
         let _: () = msg_send![parent, addSubview: label];
         label
     }
