@@ -127,8 +127,12 @@ fn open_settings_url(url: &str) -> bool {
     unsafe { workspace.openURL(&nsurl) }
 }
 
-/// Raises the system TCC sheet. Product flows must not call this — they use
-/// [`begin_accessibility_guide`] from the settings Grant button instead.
+/// Raises the system TCC sheet. Product flows must not call this on their
+/// own — never on launch, install, the tray or a revoked-grant reconcile. Its
+/// one caller is [`begin_accessibility_guide`], started by the settings Grant
+/// button, and only on macOS 27.3+ (see [`supports_accessibility_drag`]),
+/// where an `.app` can no longer be dragged into the list and the prompt is
+/// how FasTab gets a row to switch on.
 pub fn prompt_for_accessibility() -> bool {
     unsafe {
         let prompt_key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
