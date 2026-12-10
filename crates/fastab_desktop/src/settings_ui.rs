@@ -38,6 +38,10 @@ const SETTINGS_TRAFFIC_LIGHT_Y: f32 = 11.0;
 const SIDEBAR_W: f32 = 220.0;
 const WIN_W: f32 = 760.0;
 const WIN_H: f32 = 600.0;
+/// The permission gate and "All set" pages hold a few rows, so the window
+/// shrinks to this while they are on show and grows back for the settings.
+const SETUP_W: f32 = 560.0;
+const SETUP_H: f32 = 520.0;
 /// Seconds the "All set" page stays before the settings open by themselves.
 const SETUP_DONE_SECONDS: u32 = 6;
 // Temporarily hide the AI settings surface without changing saved AI consent
@@ -184,6 +188,8 @@ pub struct SettingsWindow {
     login_enabled: bool,
     /// A "Launch at Login" change the system refused, shown under that card.
     login_error: Option<String>,
+    /// Whether the window has the smaller setup size.
+    compact: bool,
     update_state: UpdateState,
     update_cancel: Option<Arc<AtomicBool>>,
     update_round: u64,
@@ -552,6 +558,21 @@ impl Render for SettingsWindow {
         if title != self.window_title {
             window.set_window_title(&title);
             self.window_title = title;
+        }
+
+        // A check in progress keeps whatever size the window has, so "Check
+        // Again" on the gate does not grow and shrink it.
+        let compact = match page {
+            Page::Gate | Page::Done(_) => Some(true),
+            Page::Settings => Some(false),
+            Page::Checking => None,
+        };
+        if let Some(compact) = compact.filter(|&compact| compact != self.compact) {
+            self.compact = compact;
+            let (width, height) = if compact { (SETUP_W, SETUP_H) } else { (WIN_W, WIN_H) };
+            // Outside this frame: resizing calls back into the window.
+            cx.spawn(async move |_, _| resize_settings_window(width, height))
+                .detach();
         }
 
         let root = div()
@@ -3445,6 +3466,50 @@ pub(crate) fn locale_is_zh() -> bool {
     }
 }
 
+/// Resizes the Settings window keeping its top edge and horizontal center, so
+/// it grows or shrinks in place rather than from the bottom-left corner as
+/// `Window::resize` (`setContentSize:`) does. The Settings process has one
+/// GPUI window; the Accessibility guide card is not one.
+fn resize_settings_window(width: f32, height: f32) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use cocoa::base::{YES, id, nil};
+        use cocoa::foundation::{NSPoint, NSRect, NSSize};
+        use objc::runtime::{BOOL, Class, NO};
+        use objc::{class, msg_send, sel, sel_impl};
+
+        let Some(gpui_window) = Class::get("GPUIWindow") else {
+            return;
+        };
+        let app: id = msg_send![class!(NSApplication), sharedApplication];
+        let windows: id = msg_send![app, windows];
+        if windows == nil {
+            return;
+        }
+        let count: usize = msg_send![windows, count];
+        for index in 0..count {
+            let window: id = msg_send![windows, objectAtIndex: index];
+            let ours: BOOL = msg_send![window, isKindOfClass: gpui_window];
+            if ours == NO {
+                continue;
+            }
+            let frame: NSRect = msg_send![window, frame];
+            let content: NSRect = msg_send![window, contentRectForFrameRect: frame];
+            let wanted = NSRect::new(content.origin, NSSize::new(f64::from(width), f64::from(height)));
+            let mut next: NSRect = msg_send![window, frameRectForContentRect: wanted];
+            let top = frame.origin.y + frame.size.height;
+            next.origin = NSPoint::new(
+                frame.origin.x + (frame.size.width - next.size.width) / 2.0,
+                top - next.size.height,
+            );
+            let _: () = msg_send![window, setFrame: next display: YES animate: YES];
+            return;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (width, height);
+}
+
 fn system_locale_is_zh() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -3529,6 +3594,7 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
                     window_title: SETTINGS_WINDOW_TITLE.into(),
                     login_enabled: launch_at_login_enabled(),
                     login_error: None,
+                    compact: false,
                     update_state: UpdateState::Idle,
                     update_cancel: None,
                     update_round: 0,

@@ -561,12 +561,21 @@ fn add_step_dot(parent: id, x: f64, y: f64, num: u8) {
         }
         let white: id = msg_send![class!(NSColor), whiteColor];
         let _: () = msg_send![dot, setTextColor: white];
-        let _: () = msg_send![dot, setAlignment: 2i64];
+        // NSTextAlignmentCenter is 1 on Apple silicon and 2 on Intel; 2 on
+        // arm64 is Right, which pushed the number off center.
+        let center: i64 = if cfg!(target_arch = "aarch64") { 1 } else { 2 };
+        let _: () = msg_send![dot, setAlignment: center];
         let _: () = msg_send![dot, setDrawsBackground: NO];
         let _: () = msg_send![dot, setBezeled: NO];
         let _: () = msg_send![dot, setEditable: NO];
         let _: () = msg_send![dot, setSelectable: NO];
-        let _: () = msg_send![dot, setFrame: NSRect::new(NSPoint::new(0.0, 1.0), NSSize::new(16.0, 14.0))];
+        // Center the text field's own fitting height in the circle; the
+        // field's line height, not the circle's, decides where the digit sits.
+        let _: () = msg_send![dot, sizeToFit];
+        let fitted: NSRect = msg_send![dot, frame];
+        let height = fitted.size.height;
+        let _: () =
+            msg_send![dot, setFrame: NSRect::new(NSPoint::new(0.0, (16.0 - height) / 2.0), NSSize::new(16.0, height))];
         let _: () = msg_send![circle, addSubview: dot];
         adopt_subview(parent, circle);
     }
