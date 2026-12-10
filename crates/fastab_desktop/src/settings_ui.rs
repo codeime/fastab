@@ -35,8 +35,8 @@ const SETTINGS_TRAFFIC_LIGHT_Y: f32 = 11.0;
 // A sidebar beside ~500pt of content, as macOS System Settings lays itself
 // out. The window keeps one size, so a page change never jumps it around, and
 // a long page scrolls.
-const SIDEBAR_W: f32 = 200.0;
-const WIN_W: f32 = 740.0;
+const SIDEBAR_W: f32 = 220.0;
+const WIN_W: f32 = 760.0;
 const WIN_H: f32 = 600.0;
 /// Seconds the "All set" page stays before the settings open by themselves.
 const SETUP_DONE_SECONDS: u32 = 6;
@@ -618,29 +618,44 @@ impl Render for SettingsWindow {
                     .pb(px(24.))
                     .overflow_y_scroll()
                     .child(
-                        div().w_full().min_w(px(0.)).flex_none().child(match section {
-                            Section::Appearance => {
-                                appearance_page(zh, chrome, entity.clone(), &menus).into_any_element()
-                            },
-                            Section::General => {
-                                general_page(zh, chrome, entity, &menus, self.login_enabled, self.login_error.clone())
-                                    .into_any_element()
-                            },
-                            Section::Behavior => behavior_page(zh, chrome, entity, &menus).into_any_element(),
-                            Section::Permissions => {
-                                permissions_page(zh, chrome, entity, self.gate.clone(), self.repairing)
-                                    .into_any_element()
-                            },
-                            Section::Updates => {
-                                updates_page(zh, chrome, entity, &menus, &self.update_state).into_any_element()
-                            },
-                            Section::Ai => self
-                                .ai
-                                .as_ref()
-                                .map_or_else(|| div().into_any_element(), |ai| ai.clone().into_any_element()),
-                            Section::About => about_page(zh, chrome, entity, self.copied_doctor, self.copied_version)
+                        // A flex column stretches each page to the full width;
+                        // in block layout a row was as wide as its own text.
+                        div()
+                            .w_full()
+                            .min_w(px(0.))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .child(match section {
+                                Section::Appearance => {
+                                    appearance_page(zh, chrome, entity.clone(), &menus).into_any_element()
+                                },
+                                Section::General => general_page(
+                                    zh,
+                                    chrome,
+                                    entity,
+                                    &menus,
+                                    self.login_enabled,
+                                    self.login_error.clone(),
+                                )
                                 .into_any_element(),
-                        }),
+                                Section::Behavior => behavior_page(zh, chrome, entity, &menus).into_any_element(),
+                                Section::Permissions => {
+                                    permissions_page(zh, chrome, entity, self.gate.clone(), self.repairing)
+                                        .into_any_element()
+                                },
+                                Section::Updates => {
+                                    updates_page(zh, chrome, entity, &menus, &self.update_state).into_any_element()
+                                },
+                                Section::Ai => self
+                                    .ai
+                                    .as_ref()
+                                    .map_or_else(|| div().into_any_element(), |ai| ai.clone().into_any_element()),
+                                Section::About => {
+                                    about_page(zh, chrome, entity, self.copied_doctor, self.copied_version)
+                                        .into_any_element()
+                                },
+                            }),
                     ),
             );
 
@@ -648,7 +663,7 @@ impl Render for SettingsWindow {
     }
 }
 
-/// The left column of macOS System Settings: the app at the top under the
+/// The left column of macOS System Settings: a "Settings" heading under the
 /// traffic lights, then one row per page with its colored tile, the page on
 /// show filled with the accent color.
 fn settings_sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<SettingsWindow>) -> impl IntoElement {
@@ -657,12 +672,12 @@ fn settings_sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<S
         (Section::General, Icon::Gear, TILE_GRAY),
         (Section::Behavior, Icon::Keyboard, TILE_BLUE),
         (Section::Permissions, Icon::ShieldCheck, TILE_GREEN),
-        (Section::Updates, Icon::Download, TILE_RED),
+        (Section::Updates, Icon::Download, TILE_TEAL),
         (Section::Ai, Icon::Sparkle, TILE_PURPLE),
         (Section::About, Icon::Info, TILE_GRAY),
     ];
 
-    let mut list = div().w_full().flex().flex_col().gap(px(2.)).px(px(10.));
+    let mut list = div().w_full().flex().flex_col().gap(px(4.)).px(px(10.));
     for &(id, glyph, color) in tabs {
         if id == Section::Ai && !AI_SETTINGS_VISIBLE {
             continue;
@@ -673,23 +688,23 @@ fn settings_sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<S
             div()
                 .id(("ec-settings-tab", id as u32))
                 .w_full()
-                .h(px(30.))
-                .px(px(6.))
-                .rounded(px(7.))
+                .h(px(36.))
+                .px(px(8.))
+                .rounded(px(8.))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(10.))
                 .cursor_pointer()
                 .when(active, |this| this.bg(rgb(chrome.accent)))
                 .when(!active, |this| this.hover(|style| style.bg(rgb(chrome.selection))))
-                .child(sized_icon_tile(glyph, color, 20., 12.))
+                .child(sized_icon_tile(glyph, color, 24., 14.))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(px(14.))
                         .text_color(rgb(if active { 0xffffff } else { chrome.text }))
                         .child(section_title(id, zh)),
                 )
@@ -720,31 +735,12 @@ fn settings_sidebar(section: Section, zh: bool, chrome: Chrome, entity: Entity<S
         .child(div().h(px(SETTINGS_TITLEBAR_H + 8.)).flex_none())
         .child(
             div()
-                .mx(px(16.))
-                .mb(px(14.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.))
-                .child(app_icon(34.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w(px(0.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("FasTab"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(chrome.muted))
-                                .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
-                        ),
-                ),
+                .mx(px(18.))
+                .mb(px(12.))
+                .text_size(px(20.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(chrome.text))
+                .child(if zh { "设置" } else { "Settings" }),
         )
         .child(list)
 }
@@ -837,6 +833,8 @@ fn section_card_with_note(
         .w_full()
         .min_w(px(0.))
         .flex_none()
+        .flex()
+        .flex_col()
         .mb(px(18.))
         .when_some(title.map(str::to_string), |this, heading| {
             this.child(
@@ -853,6 +851,8 @@ fn section_card_with_note(
             div()
                 .w_full()
                 .min_w(px(0.))
+                .flex()
+                .flex_col()
                 .rounded(px(10.))
                 .overflow_hidden()
                 .bg(rgb(chrome.card))
@@ -2022,24 +2022,26 @@ fn permissions_page(
 
     let mut card_body = div().w_full().flex().flex_col();
     for (idx, &(id, tile, state)) in rows.iter().enumerate() {
-        let (title, description, repair_label) = perm_label(id, zh);
+        let (title, guide, repair_label) = perm_label(id, zh);
+        // The how-to text matters only while there is something to do; a
+        // check in progress keeps the short line so the row does not jump.
+        let description = if matches!(state, PermReady::Missing | PermReady::Error) {
+            guide
+        } else {
+            perm_short_description(id, zh)
+        };
         let this_busy = repairing == Some(id);
         let can_repair = matches!(state, PermReady::Missing | PermReady::Error);
         let entity_btn = entity.clone();
 
         let right_control = if state == PermReady::Ready {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(5.))
-                .child(icon(Icon::CheckSeal, 14., chrome.success))
-                .child(div().text_size(px(12.)).text_color(rgb(chrome.muted)).child(if zh {
-                    "已授予"
-                } else {
-                    "Granted"
-                }))
-                .into_any_element()
+            status_pill(
+                if zh { "已允许" } else { "Allowed" },
+                Some(Icon::Check),
+                chrome.success,
+                chrome.success_bg,
+            )
+            .into_any_element()
         } else {
             let label = if this_busy {
                 if zh { "处理中…" } else { "Working…" }
@@ -2079,9 +2081,9 @@ fn permissions_page(
 
     let refresh_entity = entity.clone();
     let foot = if zh {
-        "输入法集成仅在 Kitty、Alacritty、Zed、Ghostty、WezTerm、Otty 等终端中用于光标定位。"
+        "授权或安装完成后，这里会自动更新。"
     } else {
-        "Input Method is optional and used for caret tracking in Kitty, Alacritty, Zed, Ghostty, WezTerm, and Otty."
+        "This page updates on its own once a permission is granted or installed."
     };
 
     div()
@@ -3328,28 +3330,36 @@ fn accessibility_short_hint(zh: bool) -> &'static str {
 /// Shown once the last required permission arrives: the user sees that setup
 /// is finished, then the settings open by themselves.
 fn permission_done_page(zh: bool, chrome: Chrome, remaining: u32, entity: Entity<SettingsWindow>) -> impl IntoElement {
-    div()
-        .id("ec-permission-done")
+    // One centered card, so the short message does not float in the middle of
+    // a window sized for the settings pages.
+    let card = div()
+        .w(px(420.))
+        .flex_none()
+        .px(px(36.))
+        .pt(px(36.))
+        .pb(px(28.))
+        .rounded(px(16.))
+        .bg(rgb(chrome.card))
+        .border_1()
+        .border_color(rgb(chrome.separator))
+        .shadow_lg()
         .flex()
-        .flex_1()
         .flex_col()
         .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .px(px(40.))
-        .child(icon(Icon::CheckSeal, 64., chrome.success))
+        .gap(px(10.))
+        // The system green, as the mark carries no text that needs contrast.
+        .child(icon(Icon::CheckSeal, 80., TILE_GREEN))
         .child(
             div()
-                .mt(px(8.))
-                .text_size(px(22.))
+                .mt(px(6.))
+                .text_size(px(24.))
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(if zh { "设置完成" } else { "All Set" }),
         )
         .child(
             div()
-                .max_w(px(400.))
                 .text_size(px(13.))
-                .line_height(px(18.))
+                .line_height(px(19.))
                 .text_center()
                 .whitespace_normal()
                 .text_color(rgb(chrome.muted))
@@ -3360,26 +3370,30 @@ fn permission_done_page(zh: bool, chrome: Chrome, remaining: u32, entity: Entity
                 }),
         )
         .child(
-            div()
-                .mt(px(18.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.))
-                .child(div().text_size(px(11.)).text_color(rgb(chrome.muted)).child(if zh {
-                    format!("{remaining} 秒后打开设置")
-                } else {
-                    format!("Opening settings in {remaining}s")
-                }))
-                .child(action_button(
-                    "ec-perm-done",
-                    if zh { "完成" } else { "Done" },
-                    true,
-                    true,
-                    chrome,
-                    move |cx| entity.update(cx, |this, cx| this.finish_setup(cx)),
-                )),
+            div().mt(px(16.)).child(action_button(
+                "ec-perm-done",
+                if zh { "打开设置" } else { "Open Settings" },
+                true,
+                true,
+                chrome,
+                move |cx| entity.update(cx, |this, cx| this.finish_setup(cx)),
+            )),
         )
+        .child(div().text_size(px(11.)).text_color(rgb(chrome.muted)).child(if zh {
+            format!("{remaining} 秒后自动打开")
+        } else {
+            format!("Opens automatically in {remaining}s")
+        }));
+
+    div()
+        .id("ec-permission-done")
+        .flex()
+        .flex_1()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .px(px(40.))
+        .child(card)
 }
 
 fn link_row(
