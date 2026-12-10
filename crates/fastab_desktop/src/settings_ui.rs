@@ -4181,8 +4181,17 @@ mod tests {
             body.contains("PermId::InputMethod"),
             "Finish Setup still lists the input method"
         );
-        assert!(body.contains("非必选"));
-        assert!(body.contains("Optional"));
+        assert!(
+            body.contains("let required = id != PermId::InputMethod;") && body.contains("requirement_tag(required, zh"),
+            "only the input method is tagged optional"
+        );
+        let tag = production
+            .split("fn requirement_tag")
+            .nth(1)
+            .and_then(|rest| rest.split("fn permission_gate_page").next())
+            .expect("requirement tag");
+        assert!(tag.contains("(false, true) => \"非必选\""));
+        assert!(tag.contains("(false, false) => \"Optional\""));
         let rows = body
             .split("let rows = [")
             .nth(1)
