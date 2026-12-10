@@ -42,7 +42,7 @@ const WIN_H: f32 = 600.0;
 /// shrinks to this while they are on show and grows back for the settings.
 const SETUP_W: f32 = 560.0;
 const SETUP_H: f32 = 520.0;
-/// Seconds the "All set" page stays before the settings open by themselves.
+/// Seconds the "All set" page stays before the window closes by itself.
 const SETUP_DONE_SECONDS: u32 = 6;
 // Temporarily hide the AI settings surface without changing saved AI consent
 // or configuration. Avoid constructing its credential/save tasks while hidden.
@@ -148,8 +148,8 @@ impl MenuControls {
 
 /// Where the first-run permission flow stands. Settings open straight away
 /// when nothing was ever missing; once the gate has been shown, granting the
-/// last required permission shows an "All set" page before the settings, as
-/// SnipLite's permission window does.
+/// last required permission shows an "All set" page that closes the window, as
+/// SnipLite's permission window does, or opens the settings on request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SetupFlow {
     NotShown,
@@ -190,6 +190,9 @@ pub struct SettingsWindow {
     login_error: Option<String>,
     /// Whether the window has the smaller setup size.
     compact: bool,
+    /// Whether a page other than "Checking" has been shown. The first one only
+    /// corrects the size the window opened with, so it must not animate.
+    size_settled: bool,
     update_state: UpdateState,
     update_cancel: Option<Arc<AtomicBool>>,
     update_round: u64,
@@ -481,39 +484,46 @@ fn section_title(section: Section, zh: bool) -> &'static str {
 }
 
 impl SettingsWindow {
-    /// Starts the "All set" countdown; it opens the settings when it runs out.
-    fn start_setup_countdown(&mut self, cx: &mut Context<'_, Self>) {
+    /// Starts the "All set" countdown; the window closes when it runs out.
+    fn start_setup_countdown(&mut self, handle: Option<SettingsHandle>, cx: &mut Context<'_, Self>) {
         self.setup = SetupFlow::Done {
             remaining: SETUP_DONE_SECONDS,
         };
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                let keep_going = this
-                    .update(cx, |this, cx| match this.setup {
-                        SetupFlow::Done { remaining } if remaining > 1 => {
-                            this.setup = SetupFlow::Done {
-                                remaining: remaining - 1,
-                            };
+                // `None`: "Open Settings" was chosen, a permission went missing
+                // again, or the window is gone.
+                let left = this
+                    .update(cx, |this, cx| {
+                        let SetupFlow::Done { remaining } = this.setup else {
+                            return None;
+                        };
+                        let remaining = remaining.saturating_sub(1);
+                        if remaining > 0 {
+                            this.setup = SetupFlow::Done { remaining };
                             cx.notify();
-                            true
-                        },
-                        SetupFlow::Done { .. } => {
-                            this.setup = SetupFlow::Finished;
-                            cx.notify();
-                            false
-                        },
-                        _ => false,
+                        }
+                        Some(remaining)
                     })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+                    .ok()
+                    .flatten();
+                match left {
+                    Some(0) => {
+                        if let Some(handle) = handle {
+                            cx.update(|cx| close_after_setup(&handle, cx)).ok();
+                        }
+                        break;
+                    },
+                    Some(_) => {},
+                    None => break,
                 }
             }
         })
         .detach();
     }
 
+    /// Leaves the setup pages for the settings.
     fn finish_setup(&mut self, cx: &mut Context<'_, Self>) {
         self.setup = SetupFlow::Finished;
         cx.notify();
@@ -527,6 +537,8 @@ impl Render for SettingsWindow {
         let zh = Self::zh();
         let section = self.section;
         let menus = self.menus.clone();
+
+        let handle = window.window_handle().downcast::<SettingsWindow>();
 
         // The page decides what the user sees; the permission pages come first.
         enum Page {
@@ -542,7 +554,7 @@ impl Render for SettingsWindow {
             Page::Gate
         } else {
             if self.setup == SetupFlow::Gate {
-                self.start_setup_countdown(cx);
+                self.start_setup_countdown(handle, cx);
             }
             match self.setup {
                 SetupFlow::Done { remaining } => Page::Done(remaining),
@@ -567,12 +579,15 @@ impl Render for SettingsWindow {
             Page::Settings => Some(false),
             Page::Checking => None,
         };
-        if let Some(compact) = compact.filter(|&compact| compact != self.compact) {
-            self.compact = compact;
-            let (width, height) = if compact { (SETUP_W, SETUP_H) } else { (WIN_W, WIN_H) };
-            // Outside this frame: resizing calls back into the window.
-            cx.spawn(async move |_, _| resize_settings_window(width, height))
-                .detach();
+        if let Some(compact) = compact {
+            let animate = std::mem::replace(&mut self.size_settled, true);
+            if compact != self.compact {
+                self.compact = compact;
+                let (width, height) = window_size(compact);
+                // Outside this frame: resizing calls back into the window.
+                cx.spawn(async move |_, _| resize_settings_window(width, height, animate))
+                    .detach();
+            }
         }
 
         let root = div()
@@ -613,7 +628,7 @@ impl Render for SettingsWindow {
                     entity,
                 ));
             },
-            Page::Done(remaining) => return root.child(permission_done_page(zh, chrome, remaining, entity)),
+            Page::Done(remaining) => return root.child(permission_done_page(zh, chrome, remaining, handle, entity)),
             Page::Settings => {},
         }
 
@@ -1356,15 +1371,20 @@ fn dropdown(
                     }),
             );
         }
+        // `Local` counts from where layout would put the menu, which as the
+        // trigger's sibling is already below it. This layer over the trigger
+        // makes that the trigger's own top-left: 26pt of trigger, 4pt of gap.
         root = root.child(
-            deferred(
-                anchored()
-                    .position_mode(AnchoredPositionMode::Local)
-                    .position(point(px(0.), px(30.)))
-                    .snap_to_window_with_margin(px(12.))
-                    .child(list),
-            )
-            .with_priority(1),
+            div().absolute().top_0().left_0().size_full().child(
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .position(point(px(0.), px(30.)))
+                        .snap_to_window_with_margin(px(12.))
+                        .child(list),
+                )
+                .with_priority(1),
+            ),
         );
     }
     root
@@ -3349,8 +3369,14 @@ fn accessibility_short_hint(zh: bool) -> &'static str {
 }
 
 /// Shown once the last required permission arrives: the user sees that setup
-/// is finished, then the settings open by themselves.
-fn permission_done_page(zh: bool, chrome: Chrome, remaining: u32, entity: Entity<SettingsWindow>) -> impl IntoElement {
+/// is finished, and the window closes by itself unless they open the settings.
+fn permission_done_page(
+    zh: bool,
+    chrome: Chrome,
+    remaining: u32,
+    handle: Option<SettingsHandle>,
+    entity: Entity<SettingsWindow>,
+) -> impl IntoElement {
     // One centered card, so the short message does not float in the middle of
     // a window sized for the settings pages.
     let card = div()
@@ -3391,19 +3417,38 @@ fn permission_done_page(zh: bool, chrome: Chrome, remaining: u32, entity: Entity
                 }),
         )
         .child(
-            div().mt(px(16.)).child(action_button(
-                "ec-perm-done",
-                if zh { "打开设置" } else { "Open Settings" },
-                true,
-                true,
-                chrome,
-                move |cx| entity.update(cx, |this, cx| this.finish_setup(cx)),
-            )),
+            div()
+                .mt(px(16.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.))
+                .child(action_button(
+                    "ec-perm-open-settings",
+                    if zh { "打开设置" } else { "Open Settings" },
+                    false,
+                    true,
+                    chrome,
+                    move |cx| entity.update(cx, |this, cx| this.finish_setup(cx)),
+                ))
+                .child(action_button(
+                    "ec-perm-done",
+                    if zh { "完成" } else { "Done" },
+                    true,
+                    true,
+                    chrome,
+                    move |cx| {
+                        if let Some(handle) = handle {
+                            // The window is busy with this click until it returns.
+                            cx.defer(move |cx| close_after_setup(&handle, cx));
+                        }
+                    },
+                )),
         )
         .child(div().text_size(px(11.)).text_color(rgb(chrome.muted)).child(if zh {
-            format!("{remaining} 秒后自动打开")
+            format!("{remaining} 秒后自动关闭")
         } else {
-            format!("Opens automatically in {remaining}s")
+            format!("Closes automatically in {remaining}s")
         }));
 
     div()
@@ -3466,11 +3511,16 @@ pub(crate) fn locale_is_zh() -> bool {
     }
 }
 
+/// The content size for the setup pages (`compact`) or the settings.
+fn window_size(compact: bool) -> (f32, f32) {
+    if compact { (SETUP_W, SETUP_H) } else { (WIN_W, WIN_H) }
+}
+
 /// Resizes the Settings window keeping its top edge and horizontal center, so
 /// it grows or shrinks in place rather than from the bottom-left corner as
 /// `Window::resize` (`setContentSize:`) does. The Settings process has one
 /// GPUI window; the Accessibility guide card is not one.
-fn resize_settings_window(width: f32, height: f32) {
+fn resize_settings_window(width: f32, height: f32, animate: bool) {
     #[cfg(target_os = "macos")]
     unsafe {
         use cocoa::base::{YES, id, nil};
@@ -3502,12 +3552,13 @@ fn resize_settings_window(width: f32, height: f32) {
                 frame.origin.x + (frame.size.width - next.size.width) / 2.0,
                 top - next.size.height,
             );
-            let _: () = msg_send![window, setFrame: next display: YES animate: YES];
+            let animate: BOOL = if animate { YES } else { NO };
+            let _: () = msg_send![window, setFrame: next display: YES animate: animate];
             return;
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (width, height);
+    let _ = (width, height, animate);
 }
 
 fn system_locale_is_zh() -> bool {
@@ -3547,7 +3598,12 @@ fn activate_app() {
 }
 
 pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Result<SettingsHandle> {
-    let bounds = Bounds::centered(None, size(px(WIN_W), px(WIN_H)), cx);
+    // Without Accessibility the gate is certain, so open at its size. The Shell
+    // check is asynchronous; if only that is missing, the first page corrects
+    // the size without an animation.
+    let compact = permissions::accessibility_is_missing();
+    let (width, height) = window_size(compact);
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
     let handle = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -3560,7 +3616,7 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
             show: true,
             kind: gpui::WindowKind::Normal,
             is_movable: true,
-            // One size for every page, as SnipLite's settings; long pages scroll.
+            // Only the app changes the size (`window_size`); long pages scroll.
             is_resizable: false,
             ..Default::default()
         },
@@ -3594,7 +3650,8 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
                     window_title: SETTINGS_WINDOW_TITLE.into(),
                     login_enabled: launch_at_login_enabled(),
                     login_error: None,
-                    compact: false,
+                    compact,
+                    size_settled: false,
                     update_state: UpdateState::Idle,
                     update_cancel: None,
                     update_round: 0,
@@ -3798,6 +3855,27 @@ pub fn focus_settings(handle: &SettingsHandle, cx: &mut App) -> bool {
         activate_app();
     }
     ok
+}
+
+/// Closes the window from the "All set" page. A permission revoked and granted
+/// again can bring that page up over a running update, which closing would
+/// cancel; the settings come back instead.
+fn close_after_setup(handle: &SettingsHandle, cx: &mut App) {
+    let updating = handle
+        .update(cx, |view, _window, cx| {
+            let updating = matches!(
+                view.update_state,
+                UpdateState::Downloading { .. } | UpdateState::Installing(_)
+            );
+            if updating {
+                view.finish_setup(cx);
+            }
+            updating
+        })
+        .unwrap_or(true);
+    if !updating {
+        close_settings(handle, cx);
+    }
 }
 
 pub fn close_settings(handle: &SettingsHandle, cx: &mut App) {
