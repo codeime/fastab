@@ -7,5 +7,6 @@
 #![allow(clippy::all)]
 #![allow(unnecessary_transmutes)]
 #![allow(unsafe_op_in_unsafe_fn)]
+#![allow(suspicious_runtime_symbol_definitions)]
 #[cfg(target_os = "macos")]
 include!(concat!(env!("OUT_DIR"), "/nsworkspace.rs"));
