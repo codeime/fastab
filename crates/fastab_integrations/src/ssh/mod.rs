@@ -82,7 +82,7 @@ impl SshIntegration {
         let regex = format!(
             r#"(?:{}\n)?{}\n{{0,2}}"#,
             regex::escape(&self.description_text()),
-            &self.match_text_regex()?
+            self.match_text_regex()?
         );
         Ok(Regex::new(&regex)?)
     }

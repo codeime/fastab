@@ -28,6 +28,7 @@ use tracing::{debug, info, trace, warn};
 use crate::Integration;
 use crate::error::{Error, ErrorExt, Result};
 
+#[allow(clippy::empty_enums)]
 pub enum __TISInputSource {}
 pub type TISInputSourceRef = *const __TISInputSource;
 
