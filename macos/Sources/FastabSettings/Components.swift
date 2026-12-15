@@ -78,7 +78,7 @@ struct TileSection<Content: View>: View {
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
                 .accessibilityAddTraits(.isHeader)
-            content
+            VStack(spacing: PageLayout.gap) { content }
         }
     }
 }
