@@ -24,6 +24,7 @@ fn main() {
         cx.set_menus(vec![Menu {
             name: "Easy Complete Overlay".into(),
             items: vec![MenuItem::action("Quit", Quit)],
+            disabled: false,
         }]);
 
         let state = cx.new(|_| {
