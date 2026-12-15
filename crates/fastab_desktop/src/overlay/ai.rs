@@ -16,9 +16,9 @@ use super::{LastInput, OverlayController};
 use crate::event::Event;
 use crate::jev::cache::{CacheKey, RecommendationCache};
 use crate::jev::client::{ClientError, ClientErrorKind, JevClient};
-use crate::jev::config::{self, AiConfig, ResolvedProfile};
+use crate::jev::config::{AiConfig, ResolvedProfile};
 use crate::jev::context;
-use crate::jev::credentials::{self, CredentialError};
+use crate::jev::credentials;
 use crate::jev::diagnostics::{self, Metric, Status, Ticket};
 use crate::jev::policy::{KEEP_LOCAL, MAX_CANDIDATES, MAX_DESCRIPTION_BYTES, REQUESTS_PER_MINUTE};
 use crate::jev::types::{Candidate, Recommendation, RecommendationInput, encode_request};
@@ -47,7 +47,7 @@ pub enum Completed {
 }
 
 /// Event itself derives Debug; credential bytes must never inherit that logging.
-pub struct LoadedCredentials(Result<Option<Vec<u8>>, CredentialError>);
+pub struct LoadedCredentials(anyhow::Result<Option<Vec<u8>>>);
 
 impl fmt::Debug for LoadedCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -91,7 +91,6 @@ struct Exposure {
 #[derive(Default)]
 pub(super) struct JevRuntime {
     config: Option<AiConfig>,
-    config_revision: u64,
     profile: Option<ResolvedProfile>,
     client: Option<JevClient>,
     key: Option<Arc<Vec<u8>>>,
@@ -101,7 +100,6 @@ pub(super) struct JevRuntime {
     snapshot: Option<Snapshot>,
     exposure: Option<Exposure>,
     debounce: Option<gpui::Task<()>>,
-    credentials: Option<gpui::Task<()>>,
     flight: Option<tokio::task::JoinHandle<()>>,
     admitted: Arc<Mutex<VecDeque<Instant>>>,
     cache: Arc<Mutex<RecommendationCache>>,
@@ -112,11 +110,7 @@ pub(super) struct JevRuntime {
 
 impl JevRuntime {
     pub(super) fn is_ready(&self) -> bool {
-        self.config_revision == config::runtime_revision()
-            && self.profile.is_some()
-            && self.client.is_some()
-            && self.key.is_some()
-            && !self.blocked
+        self.profile.is_some() && self.client.is_some() && self.key.is_some() && !self.blocked
     }
 }
 
@@ -129,20 +123,11 @@ impl Drop for JevRuntime {
 }
 
 impl OverlayController {
-    pub(crate) fn reload_jev_if_changed(&mut self, cx: &mut App) {
-        let config = AiConfig::load().ok();
-        if config != self.jev.config || config::runtime_revision() != self.jev.config_revision {
-            self.reload_jev(cx);
-        }
-    }
-
-    /// Also called for a same-profile key replacement, which changes no JSON.
-    pub(crate) fn reload_jev(&mut self, cx: &mut App) {
-        let revision = config::runtime_revision();
+    pub(super) fn reload_jev(&mut self, cx: &mut App) {
         let config = AiConfig::load().ok();
         // Several settings notifications may describe the same saved state.
         // Keep its pending credential operation instead of starting a Busy read.
-        if config == self.jev.config && revision == self.jev.config_revision {
+        if config == self.jev.config {
             return;
         }
         self.cancel_jev(cx);
@@ -151,11 +136,9 @@ impl OverlayController {
         self.jev.key = None;
         self.jev.profile = None;
         self.jev.client = None;
-        self.jev.credentials = None;
         self.jev.request_context = None;
         self.jev.blocked = false;
         self.jev.config = config;
-        self.jev.config_revision = revision;
         let Some(config) = &self.jev.config else {
             return;
         };
@@ -168,22 +151,22 @@ impl OverlayController {
         let Ok(client) = JevClient::new() else {
             return;
         };
-        let task = credentials::read_runtime(&profile.credential_service, cx);
+        let service = profile.credential_service.clone();
         self.jev.client = Some(client);
         self.jev.profile = Some(profile);
         let epoch = self.jev.epoch;
         let proxy = self.proxy.clone();
-        self.jev.credentials = Some(cx.spawn(async move |_cx| {
-            let credentials = LoadedCredentials(task.await);
+        // A replaced configuration has another epoch, which drops a late key.
+        tokio::task::spawn_blocking(move || {
+            let credentials = LoadedCredentials(credentials::read(&service));
             let _ = proxy.send_event(Event::JevCredentialsLoaded { epoch, credentials });
-        }));
+        });
     }
 
     pub(crate) fn jev_credentials_loaded(&mut self, epoch: u64, credentials: LoadedCredentials) {
         if epoch != self.jev.epoch {
             return;
         }
-        self.jev.credentials = None;
         match credentials.0 {
             Ok(Some(key)) if !key.is_empty() && key.len() <= 4096 && key.iter().all(u8::is_ascii_graphic) => {
                 self.jev.key = Some(Arc::new(key));
@@ -537,7 +520,7 @@ impl OverlayController {
         let ticket = snapshot.prepared.ticket;
         diagnostics::status(ticket, Status::Collecting);
         let cwd = snapshot.context.input.cwd.clone();
-        let cache_seed = cache_seed(snapshot, &profile, self.jev.config_revision);
+        let cache_seed = cache_seed(snapshot, &profile);
         let cache = self.jev.cache.clone();
         let admitted = self.jev.admitted.clone();
         let share_git_status = self.jev.config.as_ref().is_some_and(|config| config.share_git_status);
@@ -547,7 +530,6 @@ impl OverlayController {
         });
         self.relayout_and_sync(cx);
         let proxy = self.proxy.clone();
-        let revision = self.jev.config_revision;
         self.jev.flight = Some(tokio::spawn(async move {
             let work = RecommendationWork {
                 input,
@@ -559,12 +541,7 @@ impl OverlayController {
             let result = resolve_recommendation(
                 work,
                 || context::collect_for_request(&cwd, share_git_status),
-                |input| async move {
-                    client
-                        .recommend_observed(&profile, key.as_slice(), &input, Some(ticket))
-                        .await
-                },
-                || config::runtime_revision() == revision,
+                |input| async move { client.recommend(&profile, key.as_slice(), &input, ticket).await },
             )
             .await;
             let _ = proxy.send_event(Event::JevComplete { token, result });
@@ -594,9 +571,7 @@ impl OverlayController {
         // A completed response may be queued just before typing invalidates
         // its snapshot. Its account/rate policy still governs this same
         // configuration, but must never affect a replacement configuration.
-        let same_settings = token.settings_epoch == self.jev.epoch
-            && self.jev.config_revision == config::runtime_revision()
-            && AiConfig::load().ok() == self.jev.config;
+        let same_settings = token.settings_epoch == self.jev.epoch && AiConfig::load().ok() == self.jev.config;
         let current = same_settings && self.token_is_current(&token, cx);
         if current && result.is_ok() && !context_current {
             self.skip_jev(Status::ChangedContext, cx);
@@ -763,12 +738,7 @@ struct RecommendationWork {
     admitted: Arc<Mutex<VecDeque<Instant>>>,
 }
 
-async fn resolve_recommendation<C, CF, R, RF>(
-    mut work: RecommendationWork,
-    mut collect: C,
-    recommend: R,
-    settings_current: impl Fn() -> bool,
-) -> Completed
+async fn resolve_recommendation<C, CF, R, RF>(mut work: RecommendationWork, mut collect: C, recommend: R) -> Completed
 where
     C: FnMut() -> CF,
     CF: std::future::Future<Output = context::CollectedContext>,
@@ -776,7 +746,7 @@ where
     RF: std::future::Future<Output = Result<Recommendation, ClientError>>,
 {
     let collected = collect().await;
-    if !collected.complete || !settings_current() {
+    if !collected.complete {
         return Completed::Skipped(Status::ChangedContext);
     }
     work.input.terminal_context = collected.terminal;
@@ -802,7 +772,7 @@ where
         return Completed::Skipped(Status::RateLimited);
     }
     let result = recommend(work.input).await;
-    let context_current = if result.is_ok() && settings_current() {
+    let context_current = if result.is_ok() {
         let after = collect().await;
         after.complete && after.fingerprint == collected.fingerprint
     } else {
@@ -836,7 +806,7 @@ fn digest_part(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
-fn cache_seed(snapshot: &Snapshot, profile: &ResolvedProfile, revision: u64) -> [u8; 32] {
+fn cache_seed(snapshot: &Snapshot, profile: &ResolvedProfile) -> [u8; 32] {
     let mut hash = Sha256::new();
     for bytes in [
         snapshot.context.input.session_id.as_bytes().as_slice(),
@@ -844,7 +814,6 @@ fn cache_seed(snapshot: &Snapshot, profile: &ResolvedProfile, revision: u64) -> 
         &snapshot.context.input.cursor.to_le_bytes(),
         &snapshot.context.details,
         profile.credential_service.as_bytes(),
-        &revision.to_le_bytes(),
     ] {
         digest_part(&mut hash, bytes);
     }
@@ -964,7 +933,7 @@ fn truncate_utf8(value: &str, bytes: usize) -> String {
 }
 
 fn text(zh: &str, en: &str) -> String {
-    if crate::settings_ui::locale_is_zh() {
+    if crate::utils::locale_is_zh() {
         zh.into()
     } else {
         en.into()
@@ -1046,9 +1015,9 @@ mod tests {
         )
     }
 
-    fn key(snapshot: &Snapshot, profile: &ResolvedProfile, revision: u64, context: [u8; 32]) -> CacheKey {
+    fn key(snapshot: &Snapshot, profile: &ResolvedProfile, context: [u8; 32]) -> CacheKey {
         cache_key(
-            cache_seed(snapshot, profile, revision),
+            cache_seed(snapshot, profile),
             &encode_request(profile, &snapshot.prepared.input).unwrap(),
             context,
         )
@@ -1057,12 +1026,12 @@ mod tests {
     #[test]
     fn cached_recommendation_requires_the_complete_local_and_wire_identity() {
         let (original, profile) = fixture();
-        let original_key = key(&original, &profile, 1, [0; 32]);
+        let original_key = key(&original, &profile, [0; 32]);
         let now = Instant::now();
         let mut cache = RecommendationCache::default();
         cache.insert(original_key, "c1".into(), now);
         assert_eq!(
-            cache.get(key(&fixture().0, &profile, 1, [0; 32]), now).as_deref(),
+            cache.get(key(&fixture().0, &profile, [0; 32]), now).as_deref(),
             Some("c1")
         );
 
@@ -1094,17 +1063,16 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(
-                cache.get(key(&snapshot, &profile, 1, [0; 32]), now).is_none(),
+                cache.get(key(&snapshot, &profile, [0; 32]), now).is_none(),
                 "dimension {change}"
             );
         }
-        assert!(cache.get(key(&original, &profile, 2, [0; 32]), now).is_none());
-        assert!(cache.get(key(&original, &profile, 1, [1; 32]), now).is_none());
+        assert!(cache.get(key(&original, &profile, [1; 32]), now).is_none());
         let mut router = Profile::openrouter();
         router.data_policy_version = DATA_POLICY_VERSION;
         assert!(
             cache
-                .get(key(&original, &router.validate().unwrap(), 1, [0; 32]), now)
+                .get(key(&original, &router.validate().unwrap(), [0; 32]), now)
                 .is_none()
         );
     }
@@ -1124,7 +1092,7 @@ mod tests {
     fn work(cache: &Arc<Mutex<RecommendationCache>>, admitted: &Arc<Mutex<VecDeque<Instant>>>) -> RecommendationWork {
         let (snapshot, profile) = fixture();
         RecommendationWork {
-            cache_seed: cache_seed(&snapshot, &profile, 1),
+            cache_seed: cache_seed(&snapshot, &profile),
             input: snapshot.prepared.input,
             profile,
             cache: cache.clone(),
@@ -1154,7 +1122,6 @@ mod tests {
                     choice: KEEP_LOCAL.into(),
                 }))
             },
-            || true,
         )
         .await;
         let Completed::Result {
@@ -1176,7 +1143,6 @@ mod tests {
                 calls.set(calls.get() + 1);
                 std::future::ready(Ok(Recommendation { choice: "c0".into() }))
             },
-            || true,
         )
         .await;
         assert!(matches!(hit, Completed::Result { cached: true, .. }));
@@ -1189,7 +1155,6 @@ mod tests {
                 calls.set(calls.get() + 1);
                 std::future::ready(Ok(Recommendation { choice: "c0".into() }))
             },
-            || true,
         )
         .await;
         assert!(matches!(incomplete, Completed::Skipped(Status::ChangedContext)));
@@ -1206,7 +1171,6 @@ mod tests {
                 work(&cache, &admitted),
                 || std::future::ready(contexts.pop_front().unwrap()),
                 |_| std::future::ready(Ok(Recommendation { choice: "c1".into() })),
-                || true,
             )
             .await;
             assert!(matches!(
@@ -1229,7 +1193,6 @@ mod tests {
                     cooldown: None,
                 }))
             },
-            || true,
         )
         .await;
         assert!(matches!(
@@ -1240,13 +1203,5 @@ mod tests {
                 ..
             }
         ));
-        let blocked = resolve_recommendation(
-            work(&cache, &admitted),
-            || std::future::ready(collected(1, true)),
-            |_| std::future::ready(Ok(Recommendation { choice: "c1".into() })),
-            || false,
-        )
-        .await;
-        assert!(matches!(blocked, Completed::Skipped(Status::ChangedContext)));
     }
 }

@@ -437,7 +437,7 @@ impl OverlayController {
             cx.notify();
             configured
         });
-        self.reload_jev_if_changed(cx);
+        self.reload_jev(cx);
     }
 
     /// `ftab hook clear-autocomplete-cache`. The WebView answered its

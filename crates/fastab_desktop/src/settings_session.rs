@@ -374,10 +374,24 @@ fn popup(theme: &str) -> Popup {
 
 /// How to grant Accessibility on this macOS version, in one line.
 fn accessibility_hint() -> Localized {
-    let hint = crate::settings_ui::accessibility_short_hint;
+    #[cfg(target_os = "macos")]
+    let drag = macos_utils::accessibility::current_os_supports_accessibility_drag();
+    #[cfg(not(target_os = "macos"))]
+    let drag = true;
+    let (en, zh) = if drag {
+        (
+            "For Accessibility, drag Fastab from the card into the System Settings list. This page updates on its own.",
+            "授予辅助功能时，把系统设置旁卡片里的 Fastab 拖进列表。授权后这里会自动更新。",
+        )
+    } else {
+        (
+            "For Accessibility, turn Fastab on in the System Settings list (or add it with +). This page updates on its own.",
+            "授予辅助功能时，在系统设置的列表里打开 Fastab 的开关（或点 + 添加）。授权后这里会自动更新。",
+        )
+    };
     Localized {
-        en: hint(false).to_owned(),
-        zh: hint(true).to_owned(),
+        en: en.to_owned(),
+        zh: zh.to_owned(),
     }
 }
 

@@ -30,7 +30,6 @@ pub enum Event {
         revision: (u64, u64),
         range: std::ops::Range<usize>,
     },
-    JevSettingsChanged,
     JevCredentialsLoaded {
         epoch: u64,
         credentials: crate::overlay::ai::LoadedCredentials,

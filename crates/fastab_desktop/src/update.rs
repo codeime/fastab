@@ -703,13 +703,6 @@ pub fn spawn_swap_and_relaunch(_staged: &StagedApp, _wait_pids: &[u32]) -> Resul
     Err("In-app updates are only supported on macOS".to_string())
 }
 
-/// Reads the live desktop app PID from its `desktop.running` marker if present.
-pub fn desktop_running_pid() -> Option<u32> {
-    let path = fastab_util::directories::desktop_running_marker_path().ok()?;
-    let text = std::fs::read_to_string(path).ok()?;
-    text.trim().parse::<u32>().ok().filter(|&pid| pid > 1)
-}
-
 /// Starts the lightweight background update checker in the desktop daemon.
 ///
 /// Runs 15 seconds after startup and then every 3 hours. Only performs a
@@ -786,39 +779,6 @@ pub fn trigger_check(proxy: &EventLoopProxy, interactive: bool) -> bool {
         }
     });
     true
-}
-
-/// Formats a byte count in megabytes (e.g. `"14.2 MB"`).
-pub fn format_megabytes(bytes: u64) -> String {
-    let mb = bytes as f64 / 1_000_000.0;
-    format!("{mb:.1} MB")
-}
-
-/// Formats a Unix timestamp (seconds) as a readable local date/time string.
-pub fn format_check_time(unix_secs: i64, zh: bool) -> String {
-    let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(unix_secs) else {
-        return String::new();
-    };
-    let local = time::UtcOffset::current_local_offset().map_or(dt, |off| dt.to_offset(off));
-    if zh {
-        format!(
-            "{:04}年{:02}月{:02}日 {:02}:{:02}",
-            local.year(),
-            u8::from(local.month()),
-            local.day(),
-            local.hour(),
-            local.minute()
-        )
-    } else {
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}",
-            local.year(),
-            u8::from(local.month()),
-            local.day(),
-            local.hour(),
-            local.minute()
-        )
-    }
 }
 
 #[cfg(test)]

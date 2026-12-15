@@ -14,7 +14,6 @@ mod settings_process;
 mod settings_refresh;
 mod settings_session;
 mod settings_theme;
-mod settings_ui;
 // mod figterm;
 mod file_watcher;
 mod install;
@@ -69,7 +68,7 @@ const LOG_FILE_NAME: &str = "fastab.log";
 /// the app just vanished from the menu bar. That includes a panic inside a
 /// completion attempt: the engine's `catch_unwind` isolates one only in a
 /// build that unwinds, and the hook names the command it was completing.
-fn record_panics(log_file_name: &'static str) {
+fn record_panics() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Ok(dir) = directories::logs_dir() {
@@ -80,7 +79,7 @@ fn record_panics(log_file_name: &'static str) {
                 None => String::new(),
             };
             let message = format!("panic on thread {thread:?}{attempt}: {info}");
-            let _ = fastab_log::write_error_now(&dir.join(log_file_name), &message);
+            let _ = fastab_log::write_error_now(&dir.join(LOG_FILE_NAME), &message);
         }
         default_hook(info);
     }));
@@ -117,26 +116,16 @@ fn main() -> ExitCode {
     fastab_util::malloc::clear_space_efficient();
     fastab_util::build_identity::initialize();
     let cli = cli::Cli::parse();
-    record_panics(if cli.settings_window.is_some() {
-        settings_process::LOG_FILE_NAME
-    } else {
-        LOG_FILE_NAME
-    });
+    record_panics();
     // The desktop process is I/O bound: GPUI owns the UI thread, and the
-    // completion engine has its own worker. The short-lived Settings process
-    // only needs a single background worker for file watching and updates.
-    let is_settings = cli.settings_window.is_some();
+    // completion engine has its own worker.
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(if is_settings { 1 } else { 2 })
-        .max_blocking_threads(if is_settings { 2 } else { 8 })
+        .worker_threads(2)
+        .max_blocking_threads(8)
         .thread_name("ec-tokio")
         .enable_all()
         .build()
         .expect("tokio runtime");
-
-    if let Some(socket) = &cli.settings_window {
-        return settings_process::run_window_process(socket, &runtime);
-    }
 
     // The prelude runs on this thread before AppKit starts managing event
     // pools. Drain its temporaries before entering the long-lived UI loop.

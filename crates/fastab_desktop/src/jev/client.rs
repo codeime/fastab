@@ -7,7 +7,7 @@ use reqwest::header::{ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, 
 use super::config::ResolvedProfile;
 use super::diagnostics::{self, Metric, Status, Ticket};
 use super::policy::{MAX_RESPONSE_BYTES, REQUEST_TIMEOUT, cooldown};
-use super::types::{Candidate, Recommendation, RecommendationInput, decode_response, encode_request};
+use super::types::{Recommendation, RecommendationInput, decode_response, encode_request};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientErrorKind {
@@ -84,16 +84,6 @@ impl JevClient {
         })
     }
 
-    /// Send one fixed, public example through the real System One request path.
-    /// This can validate a settings draft before AI is enabled. The caller must
-    /// supply a validated profile and the credential being tested; this method
-    /// does not load or persist either one. A successful HTTP status alone is
-    /// insufficient: the response must also satisfy the System One contract.
-    pub async fn probe(&self, profile: &ResolvedProfile, key: &[u8]) -> Result<(), ClientError> {
-        let input = probe_input();
-        self.recommend(profile, key, &input).await.map(|_| ())
-    }
-
     /// Dropping this future cancels this attempt. The caller owns single-flight,
     /// debouncing, per-minute admission, snapshot identity and error cooldowns.
     /// The key is borrowed for this request and never installed as a default header.
@@ -102,16 +92,7 @@ impl JevClient {
         profile: &ResolvedProfile,
         key: &[u8],
         input: &RecommendationInput,
-    ) -> Result<Recommendation, ClientError> {
-        self.recommend_observed(profile, key, input, None).await
-    }
-
-    pub async fn recommend_observed(
-        &self,
-        profile: &ResolvedProfile,
-        key: &[u8],
-        input: &RecommendationInput,
-        ticket: Option<Ticket>,
+        ticket: Ticket,
     ) -> Result<Recommendation, ClientError> {
         if !profile.integrity_is_valid() {
             return Err(ClientError::new(ClientErrorKind::InvalidRequest));
@@ -131,20 +112,16 @@ impl JevClient {
         // Admission and context collection are not HTTP requests. Count only
         // after validation, immediately before polling the actual send future.
         let started = Instant::now();
-        if let Some(ticket) = ticket {
-            diagnostics::record(ticket, Metric::Request, Status::Requesting);
-        }
+        diagnostics::record(ticket, Metric::Request, Status::Requesting);
         let result =
             match tokio::time::timeout(REQUEST_TIMEOUT, self.attempt(profile, authorization, body, input)).await {
                 Ok(result) => result,
                 Err(_elapsed) => Err(ClientError::new(ClientErrorKind::Timeout)),
             };
-        if let Some(ticket) = ticket {
-            diagnostics::latency(ticket, started.elapsed());
-            match &result {
-                Ok(_) => diagnostics::record(ticket, Metric::Response, Status::Collecting),
-                Err(error) => diagnostics::record(ticket, Metric::Failed, error.diagnostic_status()),
-            }
+        diagnostics::latency(ticket, started.elapsed());
+        match &result {
+            Ok(_) => diagnostics::record(ticket, Metric::Response, Status::Collecting),
+            Err(error) => diagnostics::record(ticket, Metric::Failed, error.diagnostic_status()),
         }
         result
     }
@@ -208,28 +185,6 @@ impl JevClient {
     }
 }
 
-fn probe_input() -> RecommendationInput {
-    RecommendationInput {
-        shell: "zsh".into(),
-        command_path: vec!["git".into()],
-        token_prefix: "ch".into(),
-        current_input: "git ch".into(),
-        terminal_context: Default::default(),
-        candidates: vec![
-            Candidate {
-                id: "checkout".into(),
-                name: "checkout".into(),
-                description: "Switch to a branch in an example repository".into(),
-            },
-            Candidate {
-                id: "cherry_pick".into(),
-                name: "cherry-pick".into(),
-                description: "Apply an example commit to the current branch".into(),
-            },
-        ],
-    }
-}
-
 fn status_error(status: StatusCode, headers: &HeaderMap) -> ClientError {
     let kind = match status.as_u16() {
         401 => ClientErrorKind::Authentication,
@@ -263,13 +218,36 @@ mod tests {
     use super::*;
     use crate::jev::config::Profile;
     use crate::jev::policy::{DATA_POLICY_VERSION, MAX_REQUEST_BYTES};
+    use crate::jev::types::Candidate;
+
+    fn example_input() -> RecommendationInput {
+        RecommendationInput {
+            shell: "zsh".into(),
+            command_path: vec!["git".into()],
+            token_prefix: "ch".into(),
+            current_input: "git ch".into(),
+            terminal_context: Default::default(),
+            candidates: vec![
+                Candidate {
+                    id: "checkout".into(),
+                    name: "checkout".into(),
+                    description: "Switch to a branch in an example repository".into(),
+                },
+                Candidate {
+                    id: "cherry_pick".into(),
+                    name: "cherry-pick".into(),
+                    description: "Apply an example commit to the current branch".into(),
+                },
+            ],
+        }
+    }
 
     #[test]
-    fn probe_fixture_is_public_bounded_and_accepted_by_the_response_contract() {
+    fn an_example_request_is_bounded_and_accepted_by_the_response_contract() {
         let mut draft = Profile::typesafe();
         draft.data_policy_version = DATA_POLICY_VERSION;
         let profile = draft.validate().unwrap();
-        let input = probe_input();
+        let input = example_input();
         let body = encode_request(&profile, &input).unwrap();
         assert!(body.len() <= MAX_REQUEST_BYTES);
 
@@ -322,7 +300,7 @@ mod tests {
         let mut draft = Profile::typesafe();
         draft.data_policy_version = DATA_POLICY_VERSION;
         let profile = draft.validate().unwrap();
-        let mut input = probe_input();
+        let mut input = example_input();
         input.terminal_context.current_branch = Some("feat/example".into());
         input.terminal_context.recent_commands = vec!["git status".into(), "git diff".into()];
 
@@ -344,18 +322,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_reuses_credential_and_endpoint_integrity_guards() {
+    async fn an_invalid_key_or_endpoint_is_refused_before_any_request() {
         let mut draft = Profile::typesafe();
         draft.data_policy_version = DATA_POLICY_VERSION;
         let profile = draft.validate().unwrap();
         let client = JevClient::new().unwrap();
 
-        let error = client.probe(&profile, b"invalid key with spaces").await.unwrap_err();
+        let input = example_input();
+        let ticket = diagnostics::begin();
+        let error = client
+            .recommend(&profile, b"invalid key with spaces", &input, ticket)
+            .await
+            .unwrap_err();
         assert_eq!(error.kind, ClientErrorKind::InvalidCredential);
 
         let mut altered = profile.clone();
         altered.endpoint.set_path("/v1/unreviewed");
-        let error = client.probe(&altered, b"synthetic-test-key").await.unwrap_err();
+        let error = client
+            .recommend(&altered, b"synthetic-test-key", &input, ticket)
+            .await
+            .unwrap_err();
         assert_eq!(error.kind, ClientErrorKind::InvalidRequest);
     }
 

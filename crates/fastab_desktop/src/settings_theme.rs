@@ -6,46 +6,7 @@
 //! derive those surfaces from the popup palette here so selecting a named
 //! theme keeps the two parts of the product visually related.
 
-use fastab_gpui::system_appearance_is_dark;
 use serde::Serialize;
-
-const BUILTIN_LIGHT: Chrome = Chrome {
-    bg: 0xf7f8fa,
-    sidebar: 0xeff1f5,
-    sidebar_border: 0xe0e4eb,
-    text: 0x1d1d1f,
-    muted: 0x6e6e73,
-    card: 0xffffff,
-    separator: 0xe5e5ea,
-    accent: 0x007aff,
-    accent_text: 0xffffff,
-    track_off: 0xd1d1d6,
-    selection: 0xe1edfc,
-    success: LIGHT_STATUS.0,
-    success_bg: LIGHT_STATUS.1,
-    warning: LIGHT_STATUS.2,
-    warning_bg: LIGHT_STATUS.3,
-    danger: LIGHT_STATUS.4,
-};
-
-const BUILTIN_DARK: Chrome = Chrome {
-    bg: 0x1c1c1e,
-    sidebar: 0x161618,
-    sidebar_border: 0x2c2c2e,
-    text: 0xf5f5f7,
-    muted: 0x8e8e93,
-    card: 0x2c2c2e,
-    separator: 0x3a3a3c,
-    accent: 0x0a84ff,
-    accent_text: 0xffffff,
-    track_off: 0x48484a,
-    selection: 0x19364f,
-    success: DARK_STATUS.0,
-    success_bg: DARK_STATUS.1,
-    warning: DARK_STATUS.2,
-    warning_bg: DARK_STATUS.3,
-    danger: DARK_STATUS.4,
-};
 
 /// Status colors (success, its soft fill, warning, its soft fill, danger).
 /// The foregrounds are the system greens/oranges/reds, darkened on light
@@ -58,16 +19,6 @@ pub(crate) enum ThemeAppearance {
     System,
     Light,
     Dark,
-}
-
-impl ThemeAppearance {
-    fn is_dark(self, system_dark: bool) -> bool {
-        match self {
-            Self::System => system_dark,
-            Self::Light => false,
-            Self::Dark => true,
-        }
-    }
 }
 
 pub(crate) struct ThemeSwatch {
@@ -177,34 +128,6 @@ pub(crate) struct Chrome {
     pub(crate) danger: u32,
 }
 
-impl Chrome {
-    /// Resolve the current dashboard theme without changing user settings.
-    pub(crate) fn current() -> Self {
-        let theme = fastab_settings::settings::get_string_or("dashboard.theme", "system".into());
-        Self::for_theme(&theme, system_appearance_is_dark())
-    }
-
-    /// Pure theme-name-to-chrome mapping. `system_dark` is supplied by the
-    /// caller so the mapping remains deterministic and easy to test.
-    fn for_theme(name: &str, system_dark: bool) -> Self {
-        let name = name.trim().to_ascii_lowercase();
-        match name.as_str() {
-            "light" => BUILTIN_LIGHT,
-            "dark" => BUILTIN_DARK,
-            "system" => {
-                if system_dark {
-                    BUILTIN_DARK
-                } else {
-                    BUILTIN_LIGHT
-                }
-            },
-            name => named_palette(name).map_or(if system_dark { BUILTIN_DARK } else { BUILTIN_LIGHT }, |palette| {
-                palette.to_chrome()
-            }),
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Palette {
     appearance: ThemeAppearance,
@@ -218,7 +141,7 @@ struct Palette {
 
 impl Palette {
     fn to_chrome(self) -> Chrome {
-        let dark = self.appearance.is_dark(false);
+        let dark = self.appearance == ThemeAppearance::Dark;
         let sidebar = if dark {
             mix(self.background, 0x000000, 0.18)
         } else {
@@ -479,116 +402,43 @@ mod tests {
         }
     }
 
-    #[test]
-    fn light_and_dark_catalog_entries_have_matching_appearance() {
-        for theme in THEMES {
-            match theme.appearance {
-                ThemeAppearance::Light => {
-                    let chrome = Chrome::for_theme(theme.id, false);
-                    assert!(relative_luminance(chrome.bg) > 0.5, "{}", theme.id);
-                },
-                ThemeAppearance::Dark => {
-                    let chrome = Chrome::for_theme(theme.id, true);
-                    assert!(relative_luminance(chrome.bg) < 0.5, "{}", theme.id);
-                },
-                ThemeAppearance::System => {
-                    assert_eq!(Chrome::for_theme(theme.id, false).bg, BUILTIN_LIGHT.bg);
-                    assert_eq!(Chrome::for_theme(theme.id, true).bg, BUILTIN_DARK.bg);
-                },
-            }
-        }
+    fn named() -> impl Iterator<Item = (&'static str, ThemeAppearance, Chrome)> {
+        THEMES
+            .iter()
+            .filter_map(|theme| Some((theme.id, theme.appearance, named_chrome(theme.id)?)))
     }
 
     #[test]
-    fn interactive_accent_has_readable_selected_surface() {
-        for theme in THEMES {
-            let chrome = Chrome::for_theme(theme.id, false);
-            assert!(
-                contrast_ratio(chrome.selection, chrome.accent) >= 3.0,
-                "{} selection {:06x} / accent {:06x}",
-                theme.id,
-                chrome.selection,
-                chrome.accent
-            );
+    fn named_themes_look_the_way_the_catalog_says() {
+        for (id, appearance, chrome) in named() {
+            let light = relative_luminance(chrome.bg) > 0.5;
+            assert_eq!(light, appearance == ThemeAppearance::Light, "{id}");
         }
+        assert!(named_chrome("system").is_none() && named_chrome("future-theme").is_none());
     }
 
     #[test]
     fn chrome_surfaces_keep_text_and_layers_distinct() {
-        for system_dark in [false, true] {
-            for theme in THEMES {
-                let chrome = Chrome::for_theme(theme.id, system_dark);
+        for (id, _, chrome) in named() {
+            for (what, surface, text, wanted) in [
+                ("text/background", chrome.bg, chrome.text, 4.5),
+                ("muted/background", chrome.bg, chrome.muted, 3.0),
+                ("accent/selection", chrome.selection, chrome.accent, 3.0),
+                ("muted/card", chrome.card, chrome.muted, 3.0),
+                ("text/selection", chrome.selection, chrome.text, 4.5),
+                ("filled button text", chrome.accent, chrome.accent_text, 4.5),
+                ("success label", chrome.success_bg, chrome.success, 3.0),
+                ("warning label", chrome.warning_bg, chrome.warning, 3.0),
+            ] {
                 assert!(
-                    contrast_ratio(chrome.bg, chrome.text) >= 4.5,
-                    "{} text {:06x} / background {:06x}",
-                    theme.id,
-                    chrome.text,
-                    chrome.bg
-                );
-                assert!(
-                    contrast_ratio(chrome.bg, chrome.muted) >= 3.0,
-                    "{} muted {:06x} / background {:06x}",
-                    theme.id,
-                    chrome.muted,
-                    chrome.bg
-                );
-                assert!(
-                    contrast_ratio(chrome.selection, chrome.accent) >= 3.0,
-                    "{} selection {:06x} / accent {:06x}",
-                    theme.id,
-                    chrome.selection,
-                    chrome.accent
-                );
-                assert!(
-                    contrast_ratio(chrome.card, chrome.muted) >= 3.0,
-                    "{} muted/card",
-                    theme.id
-                );
-                assert!(
-                    contrast_ratio(chrome.selection, chrome.text) >= 4.5,
-                    "{} menu text/selection",
-                    theme.id
-                );
-                if named_palette(theme.id).is_some() {
-                    assert!(
-                        contrast_ratio(chrome.accent, chrome.accent_text) >= 4.5,
-                        "{} filled button text",
-                        theme.id
-                    );
-                }
-                assert!(
-                    chrome.bg != chrome.card || contrast_ratio(chrome.separator, chrome.card) >= 1.2,
-                    "{} card needs a distinct fill or border",
-                    theme.id
+                    contrast_ratio(surface, text) >= wanted,
+                    "{id} {what}: {text:06x} on {surface:06x}"
                 );
             }
+            assert!(
+                chrome.bg != chrome.card || contrast_ratio(chrome.separator, chrome.card) >= 1.2,
+                "{id} card needs a distinct fill or border"
+            );
         }
-    }
-
-    #[test]
-    fn status_labels_stay_readable_on_their_fills() {
-        for system_dark in [false, true] {
-            for theme in THEMES {
-                let chrome = Chrome::for_theme(theme.id, system_dark);
-                assert!(
-                    contrast_ratio(chrome.success_bg, chrome.success) >= 3.0,
-                    "{} success label",
-                    theme.id
-                );
-                assert!(
-                    contrast_ratio(chrome.warning_bg, chrome.warning) >= 3.0,
-                    "{} warning label",
-                    theme.id
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn system_and_unknown_names_follow_the_requested_system_appearance() {
-        assert_eq!(Chrome::for_theme("system", false).bg, BUILTIN_LIGHT.bg);
-        assert_eq!(Chrome::for_theme("system", true).bg, BUILTIN_DARK.bg);
-        assert_eq!(Chrome::for_theme("future-theme", false).bg, BUILTIN_LIGHT.bg);
-        assert_eq!(Chrome::for_theme("future-theme", true).bg, BUILTIN_DARK.bg);
     }
 }
