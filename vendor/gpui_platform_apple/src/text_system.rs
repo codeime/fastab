@@ -1741,8 +1741,8 @@ pub(crate) mod fastab_resource_fixtures {
                         let expected_index = font_kit::matching::find_best_match(
                             &properties,
                             &Properties {
-                                style: style.into(),
-                                weight: request.weight.into(),
+                                style: fontkit_style(style),
+                                weight: fontkit_weight(request.weight),
                                 stretch: Default::default(),
                             },
                         )
