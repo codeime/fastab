@@ -268,7 +268,8 @@ fn pick_macos_asset(assets: &[serde_json::Value], version: &str) -> Option<(Stri
     {
         return Some(found);
     }
-    // 3. Fallback to any macOS / arm64 .dmg or .zip
+    // 3. Fallback to any other Fastab macOS / arm64 .dmg or .zip. The repository also holds
+    //    Easy Complete's v3.0.0 betas, which are another product with a higher version.
     assets
         .iter()
         .find(|a| {
@@ -276,7 +277,9 @@ fn pick_macos_asset(assets: &[serde_json::Value], version: &str) -> Option<(Stri
                 return false;
             };
             let lower = name.to_ascii_lowercase();
-            (lower.ends_with(".dmg") || lower.ends_with(".zip")) && (lower.contains("arm64") || lower.contains("macos"))
+            lower.starts_with("fastab")
+                && (lower.ends_with(".dmg") || lower.ends_with(".zip"))
+                && (lower.contains("arm64") || lower.contains("macos"))
         })
         .and_then(extract)
 }
@@ -883,6 +886,25 @@ mod tests {
         let beta = select_highest_release(&list, true).expect("beta release");
         assert_eq!(beta.version, "0.0.28-beta.1");
         assert_eq!(beta.asset_name, "Fastab-0.0.28-beta.1-arm64.dmg");
+    }
+
+    #[test]
+    fn another_products_releases_are_never_offered() {
+        let release = |tag: &str, asset: &str| {
+            json!({
+                "tag_name": tag,
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://example.com",
+                "assets": [{ "name": asset, "browser_download_url": "https://example.com/a.dmg", "size": 1 }]
+            })
+        };
+        let list = [
+            release("v3.0.0-beta.15", "Easy-Complete-3.0.0-beta.15-arm64.dmg"),
+            release("v2.0.0-beta.1", "Fastab-2.0.0-beta.1-arm64.dmg"),
+        ];
+        let best = select_highest_release(&list, true).expect("a Fastab release");
+        assert_eq!(best.version, "2.0.0-beta.1");
     }
 
     #[test]
