@@ -529,7 +529,7 @@ impl Render for Input {
                     if !this.enabled {
                         return;
                     }
-                    this.focus.focus(window);
+                    this.focus.focus(window, cx);
                     this.cursor = this.mouse_index(event.position);
                     if !event.modifiers.shift {
                         this.anchor = this.cursor;
@@ -609,7 +609,7 @@ impl Render for Input {
                                     ));
                                 }
                             }
-                            let _ = line.paint(origin, bounds.size.height, window, cx);
+                            let _ = line.paint(origin, bounds.size.height, gpui::TextAlign::Left, None, window, cx);
                             if !input.password && input.enabled {
                                 window.handle_input(&input.focus, ElementInputHandler::new(bounds, entity.clone()), cx);
                             }
@@ -655,9 +655,9 @@ mod tests {
                 .on_key_down(|event, window, cx| {
                     if event.keystroke.key == "tab" {
                         if event.keystroke.modifiers.shift {
-                            window.focus_prev();
+                            window.focus_prev(cx);
                         } else {
-                            window.focus_next();
+                            window.focus_next(cx);
                         }
                         cx.stop_propagation();
                     }

@@ -604,9 +604,9 @@ impl Render for SettingsWindow {
             .on_key_down(|event, window, cx| {
                 if event.keystroke.key == "tab" {
                     if event.keystroke.modifiers.shift {
-                        window.focus_prev();
+                        window.focus_prev(cx);
                     } else {
-                        window.focus_next();
+                        window.focus_next(cx);
                     }
                     cx.stop_propagation();
                 }
@@ -1247,7 +1247,7 @@ fn dropdown(
             .hover(|style| style.border_color(rgb(chrome.accent)))
             .focus(|style| style.border_color(rgb(chrome.accent)))
             .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                focus.focus(window);
+                focus.focus(window, cx);
                 click_entity.update(cx, |this, cx| {
                     if opened {
                         this.menus.menu = None;
@@ -1287,9 +1287,9 @@ fn dropdown(
                 });
                 if key == "tab" {
                     if event.keystroke.modifiers.shift {
-                        window.focus_prev();
+                        window.focus_prev(cx);
                     } else {
-                        window.focus_next();
+                        window.focus_next(cx);
                     }
                 }
                 cx.stop_propagation();
