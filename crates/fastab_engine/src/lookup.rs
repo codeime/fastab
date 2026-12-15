@@ -2686,8 +2686,8 @@ fn collect_named<T>(
 }
 
 fn cmp_named_names(left: &[String], right: &[String]) -> std::cmp::Ordering {
-    let left = left.first().map(String::as_str).unwrap_or_default();
-    let right = right.first().map(String::as_str).unwrap_or_default();
+    let left = left.first().map_or_default(String::as_str);
+    let right = right.first().map_or_default(String::as_str);
     crate::query::cmp_ignore_ascii_case(left, right).then_with(|| left.cmp(right))
 }
 

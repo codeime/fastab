@@ -379,8 +379,7 @@ pub(crate) fn session_environment() -> HookEnvironment {
     SHELL.with(|cell| {
         cell.borrow()
             .as_ref()
-            .map(|shell| shell.environment_variables.clone())
-            .unwrap_or_default()
+            .map_or_default(|shell| shell.environment_variables.clone())
     })
 }
 

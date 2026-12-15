@@ -242,6 +242,7 @@ useless_transmute = "warn"
 verbose_file_reads = "warn"
 zero_sized_map_values = "warn"
 uninlined_format_args = "allow"
+manual_is_multiple_of = "allow"
 
 # Tuned for fast local iteration (`cargo build --release`, `cargo run --release`).
 [profile.release]

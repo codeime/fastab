@@ -905,7 +905,7 @@ pub fn apply_with_acceptance(
     let query = matching_term(result).to_string();
     let history_counts = frecency.next_word_counts(&prefix);
     let root_command = if root_command.is_empty() {
-        tokens.first().map(String::as_str).unwrap_or_default()
+        tokens.first().map_or_default(String::as_str)
     } else {
         root_command
     };
@@ -1149,7 +1149,7 @@ pub(crate) fn history_prefix_from_buffer(
         return Some(prefix);
     }
     let raw = crate::lookup::current_token_raw(command_buffer);
-    let inner = tokens.last().map(String::as_str).unwrap_or_default();
+    let inner = tokens.last().map_or_default(String::as_str);
     if command_buffer.len() < raw.len() {
         return history_prefix(tokens, inner);
     }

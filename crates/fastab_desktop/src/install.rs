@@ -104,7 +104,7 @@ pub async fn run_install(
             fastab_telemetry::track_with_props(
                 "app_updated",
                 serde_json::json!({
-                    "previous_version": previous_version().map(|v| v.to_string()).unwrap_or_default(),
+                    "previous_version": previous_version().map_or_default(|v| v.to_string()),
                 }),
             );
         }

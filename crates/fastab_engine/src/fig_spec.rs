@@ -207,8 +207,7 @@ fn arg_from_fig_json(value: &JsonValue) -> Option<ArgSpec> {
     let templates = object
         .get("template")
         .or_else(|| object.get("templates"))
-        .map(templates_from_fig)
-        .unwrap_or_default();
+        .map_or_default(templates_from_fig);
     let cache = cache_fields_from_fig(object);
     Some(ArgSpec {
         name: object
@@ -338,8 +337,7 @@ fn generator_from_fig(value: &JsonValue) -> Option<GeneratorSpec> {
         templates: object
             .get("template")
             .or_else(|| object.get("templates"))
-            .map(templates_from_fig)
-            .unwrap_or_default(),
+            .map_or_default(templates_from_fig),
         script: script_from_fig(object.get("script")),
         split_on: object.get("splitOn").and_then(JsonValue::as_str).map(ToOwned::to_owned),
         js_post_process: object
