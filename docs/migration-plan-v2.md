@@ -80,11 +80,11 @@ flowchart LR
 - [x] `macos/` SwiftPM 包，CI 的 Swift 任务（测试、release 构建、真实窗口冒烟测试）。
 - [x] 主进程侧 `settings_session.rs` 与共享协议文件。
 - [x] 6 个页面（外观、通用、补全、权限、更新、关于）、首次授权页、「设置完成」页、中英双语、应用内更新。
-- [x] 界面按 SnipLite：顶部图标标签栏、高度随页面变化、圆角卡片与彩色图标，不用侧边栏。窗口 680 宽，双栏卡片而不是长条目列表：外观页是大预览加主题色块，权限页是并排卡片，更新与关于页以图标居中开头。
+- [x] 界面按确认过的设计稿（2026-12-15）：顶部图标标签栏，窗口 640 宽、高度随页面变化。外观、通用、补全是左标签右控件的表单；权限、更新、关于和首次设置是 SnipLite 的条目卡片。
 - [x] 更新用独立弹窗：检查一有结果（有新版、已是最新、失败）就弹出，下载进度、跳过、稍后、重试都在弹窗里；从托盘检查时只出弹窗，不打开设置窗口。
 - [x] `Contents/Helpers/FastabSettings.app` 的组装、签名、安装、卸载。
 - [x] 回退开关 `app.legacySettingsWindow`：`ftab settings app.legacySettingsWindow true` 后重新打开设置，即用 GPUI 窗口。
-- [ ] 安装版验证（见第五节），设置打开时 `phys_footprint < 22 MB`。
+- [ ] 安装版验证（见第五节），设置打开时 `phys_footprint < 22 MB`。 CI 实测（1x 显示）单页 21–25 MB，切完所有页 27 MB；空白 SwiftUI 窗口 11 MB，带五个控件 17 MB。补全页目前超出目标约 3 MB，能关的只剩工具栏（约 1.8 MB）。
 - [ ] 验证后的下一个 beta：删除 `settings_ui/` 与 GPUI 设置进程。隐藏的 AI 页（`AI_SETTINGS_VISIBLE = false`）此时必须决定移植还是放弃，因为它的配置与凭据写入路径会随之变成死代码。
 
 ### Phase 2a：补全控制器与 GPUI 解耦（无可见变化）
