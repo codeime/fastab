@@ -2727,10 +2727,8 @@ fn closed_shell_quote_inner(raw_search: &str) -> Option<(ShellQuoteKind, &str)> 
         (ShellQuoteKind::AnsiC, rest)
     } else if let Some(rest) = raw_search.strip_prefix('\'') {
         (ShellQuoteKind::Single, rest)
-    } else if let Some(rest) = raw_search.strip_prefix('"') {
-        (ShellQuoteKind::Double, rest)
     } else {
-        return None;
+        (ShellQuoteKind::Double, raw_search.strip_prefix('"')?)
     };
     let closer = match kind {
         ShellQuoteKind::Single | ShellQuoteKind::AnsiC => '\'',

@@ -2732,7 +2732,7 @@ fn about_page(
                             let reset = entity_ver.clone();
                             cx.spawn(async move |cx| {
                                 cx.background_executor().timer(Duration::from_secs(2)).await;
-                                let _ = cx.update(|cx| {
+                                cx.update(|cx| {
                                     reset.update(cx, |this, cx| {
                                         this.copied_version = false;
                                         cx.notify();
@@ -2904,7 +2904,7 @@ fn copy_doctor(entity: &Entity<SettingsWindow>, cx: &mut App) {
     let entity = entity.clone();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(2)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             entity.update(cx, |this, cx| {
                 this.copied_doctor = false;
                 cx.notify();
