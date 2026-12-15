@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.1-beta.1
+
+- 性能：原生界面引擎升级至独立开源的 GPUI 0.3.0 与 Rust 1.100.0，采用 Metal 直接路径渲染（不再分配中间 MSAA 纹理）、现代化 `objc2-metal` / `objc2-core-video` 绑定以及 CoreText 字体尺寸缓存。
+- 修复：改进 macOS 27 窗口背景模糊兼容性及上游 CoreFoundation / Metal 图集资源管理，同时完整保留 FasTab 的全部空闲内存回收优化。
+
 ## v1.0.0
 
 自 v0.0.26 以来的全部改动：

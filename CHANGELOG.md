@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.1-beta.1
+
+- perf: upgraded the native UI engine to GPUI 0.3.0 (standalone) and Rust 1.100.0, using direct Metal path rendering without intermediate MSAA textures, modern `objc2-metal` / `objc2-core-video` bindings, and CoreText sized-font caching.
+- fix: improved macOS 27 window background blur compatibility and upstream CoreFoundation / Metal atlas resource handling, while preserving all Fastab idle-memory reclamation optimizations.
+
 ## v1.0.0
 
 Everything since v0.0.26:

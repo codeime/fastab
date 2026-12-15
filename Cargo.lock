@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "alacritty_terminal"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "bitflags 2.13.2",
  "fastab_os_shim",
@@ -263,7 +263,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "appkit-nsworkspace-bindings"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "bindgen 0.71.1",
  "objc",
@@ -2124,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_cli"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "anstream 1.0.0",
  "appkit-nsworkspace-bindings",
@@ -2193,7 +2193,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_desktop"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "accessibility-sys",
  "anyhow",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_desktop_api"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "anstream 1.0.0",
  "cfg-if",
@@ -2286,7 +2286,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_diagnostic"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "fastab_os_shim",
  "fastab_util",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_engine"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "anyhow",
  "fancy-regex 0.16.2",
@@ -2318,7 +2318,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_gpui"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "anyhow",
  "cocoa",
@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_hitoolbox"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "core-foundation",
  "core-foundation-sys",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_input_method"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "core-foundation",
  "fastab_hitoolbox",
@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_install"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
@@ -2401,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_integrations"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "accessibility-sys",
  "async-trait",
@@ -2432,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_ipc"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2453,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_log"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "fastab_os_shim",
  "tempfile",
@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_os_shim"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "cfg-if",
  "dirs 5.0.1",
@@ -2478,7 +2478,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_overlay_spike"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "fastab_gpui",
  "gpui",
@@ -2487,7 +2487,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_proto"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "arbitrary",
  "bytes",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_remote_ipc"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2528,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_settings"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "fastab_util",
  "fd-lock",
@@ -2547,7 +2547,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_telemetry"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "chrono",
  "fastab_os_shim",
@@ -2562,7 +2562,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_term"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2606,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_term2"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2622,7 +2622,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_test_macro"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "quote",
  "syn 2.0.108",
@@ -2630,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_test_utils"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "bytes",
  "http",
@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "fastab_util"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "bstr",
  "camino",
@@ -4930,7 +4930,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "macos-utils"
-version = "1.0.0"
+version = "1.0.1-beta.1"
 dependencies = [
  "accessibility",
  "accessibility-sys",
