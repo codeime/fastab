@@ -8,70 +8,70 @@ struct AboutPage: View {
         let version = model.hello?.version ?? ""
         let doctor = "\(model.hello?.cli ?? "ftab") doctor"
         let links = model.hello?.links
-        VStack(spacing: 4) {
-            AppIcon(side: 72)
-            Text(verbatim: "FasTab").font(.system(size: 20, weight: .bold)).padding(.top, 4)
-            HStack(spacing: 8) {
-                Text(model.text("Version \(version)", "版本 \(version)"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                CopyButton(text: "FasTab \(version)", label: model.text("Copy", "复制"))
-                    .controlSize(.small)
+        HStack(spacing: 12) {
+            AppIcon(side: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "FasTab").font(.system(size: 17, weight: .bold))
+                HStack(spacing: 6) {
+                    Text(model.text("Version \(version)", "版本 \(version)"))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    CopyButton(text: "FasTab \(version)", label: model.text("Copy", "复制"))
+                }
+                .font(.system(size: 12))
             }
         }
-        .frame(maxWidth: .infinity)
-        Grid(horizontalSpacing: PageLayout.gap, verticalSpacing: PageLayout.gap) {
-            GridRow {
-                LinkTile((.home, .blue), model.text("Homepage", "项目主页"), links?.homepage)
-                LinkTile((.star, .purple), model.text("Release Notes", "发行说明"), links?.releases)
-                LinkTile((.feedback, .orange), model.text("Feedback", "反馈问题"), links?.issues)
+        .padding(.leading, 4)
+        RowCard {
+            Row((.home, .blue), model.text("Project Page", "项目主页")) {
+                LinkText(repository(links?.homepage)) { open(links?.homepage) }
             }
-            GridRow {
-                LinkTile(
-                    (.lock, .green), model.text("Privacy Policy", "隐私政策"), "https://fastab.app/privacy-policy")
-                LinkTile((.document, .gray), model.text("Licenses", "开源许可证")) { model.perform(.openLicenses) }
-                LinkTile(
-                    copiedDoctor ? (.check, .green) : (.pulse, .teal),
-                    copiedDoctor ? model.text("Copied", "已复制") : model.text("Copy “\(doctor)”", "复制“\(doctor)”")
-                ) {
-                    copy(doctor)
-                }
-                .help(
-                    model.text(
-                        "Run it in your terminal to inspect permissions and engine status",
-                        "在终端运行以检查权限、Shell 集成和补全引擎"))
+            RowDivider()
+            Row((.star, .purple), model.text("Release Notes", "发行说明")) {
+                LinkText("Releases") { open(links?.releases) }
+            }
+            RowDivider()
+            Row((.feedback, .orange), model.text("Report an Issue", "反馈问题")) {
+                LinkText("Issues") { open(links?.issues) }
+            }
+            RowDivider()
+            Row((.lock, .green), model.text("Privacy Policy", "隐私政策")) {
+                LinkText("fastab.app") { open(PageLinks.privacy) }
+            }
+            RowDivider()
+            Row(
+                (.pulse, .teal), model.text("Diagnostics", "诊断命令"),
+                model.text("Run it in a terminal when completions fail", "补全不正常时，在终端运行它")
+            ) {
+                CopyButton(text: doctor, label: model.text("Copy \(doctor)", "复制 \(doctor)"))
+            }
+            RowDivider()
+            Row((.document, .gray), model.text("Licenses", "许可证")) {
+                LinkText("MIT") { model.perform(.openLicenses) }
             }
         }
-        VStack(spacing: 4) {
-            Text(model.text("MIT License. Built on the work of:", "MIT 许可。基于以下项目："))
-            HStack(spacing: 14) {
-                Link(destination: URL(string: "https://github.com/chen86860/easy-complete")!) {
-                    Text(verbatim: "Easy Complete")
-                }
-                Link(destination: URL(string: "https://github.com/aws/amazon-q-developer-cli")!) {
-                    Text(verbatim: "Amazon Q Developer CLI")
-                }
-                Link(destination: URL(string: "https://github.com/withfig/autocomplete")!) {
-                    Text(verbatim: "Fig")
-                }
-            }
+        HStack(spacing: 4) {
+            Text(model.text("Built on", "基于"))
+            credit("Easy Complete", "https://github.com/chen86860/easy-complete")
+            Text(verbatim: "·")
+            credit("Amazon Q Developer CLI", "https://github.com/aws/amazon-q-developer-cli")
+            Text(verbatim: "·")
+            credit("Fig", "https://github.com/withfig/autocomplete")
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
+        .padding(.leading, 6)
+        .padding(.top, -7)
     }
 
-    @State private var copiedDoctor = false
+    private func credit(_ name: String, _ address: String) -> some View {
+        Button(name) { open(address) }.buttonStyle(.link)
+    }
 
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        copiedDoctor = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            copiedDoctor = false
-        }
+    /// "owner/name" of a GitHub address.
+    private func repository(_ address: String?) -> String {
+        guard let path = address.flatMap(URL.init(string:))?.path.dropFirst(), !path.isEmpty else { return "GitHub" }
+        return String(path)
     }
 }
 
@@ -89,47 +89,12 @@ private struct CopyButton: View {
             copied = true
             copies += 1
         }
+        .buttonStyle(.link)
         .fixedSize()
         .task(id: copies) {
             // Another copy starts the two seconds again.
             guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             copied = false
         }
-    }
-}
-
-/// A card that is one button.
-private struct LinkTile: View {
-    let icon: (Symbol, Color)
-    let title: String
-    let open: () -> Void
-    @State private var hovering = false
-
-    init(_ icon: (Symbol, Color), _ title: String, open: @escaping () -> Void) {
-        self.icon = icon
-        self.title = title
-        self.open = open
-    }
-
-    init(_ icon: (Symbol, Color), _ title: String, _ address: String?) {
-        self.init(icon, title) {
-            if let address, let url = URL(string: address) { NSWorkspace.shared.open(url) }
-        }
-    }
-
-    var body: some View {
-        Button(action: open) {
-            VStack(spacing: 8) {
-                IconTile(symbol: icon.0, color: icon.1, side: 32)
-                Text(title).font(.system(size: 12, weight: .medium))
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity)
-            .background(Color.primary.opacity(hovering ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 10))
-            .cardBackground()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
     }
 }

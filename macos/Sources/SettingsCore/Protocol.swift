@@ -67,7 +67,6 @@ public struct Hello: Decodable, Equatable, Sendable {
     public let `protocol`: Int
     public let version: String
     public let cli: String
-    public let accessibilityGuide: Localized
     public let accessibilityHint: Localized
     public let links: Links
     public let themes: [Theme]

@@ -1,51 +1,100 @@
 import SettingsCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PermissionsPage: View {
     @EnvironmentObject private var model: SettingsModel
 
     var body: some View {
-        Grid(horizontalSpacing: PageLayout.gap) {
-            GridRow {
-                ForEach(Permission.allCases, id: \.self) { card($0) }
-            }
-        }
-        if let permissions = model.state?.permissions {
-            if permissions.accessibility.needsRepair {
-                // Where macOS keeps it, which takes more than a card's width.
-                Text(Permission.accessibility.guide(model))
-                    .font(.system(size: 11))
+        // With a required one missing, the setup page is on show instead.
+        HStack(spacing: 12) {
+            Image(.check)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(.green, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.text("All Set", "一切就绪")).font(.system(size: 15, weight: .semibold))
+                Text(model.text("Open a new terminal window to use completions.", "打开新的终端窗口即可使用补全。"))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            if let error = permissions.error { ErrorText(error) }
-        }
-        HStack {
             Spacer()
             CheckAgainButton()
         }
+        PermissionRows(showsLinks: true)
+        if let error = model.state?.permissions.error { ErrorText(error) }
+    }
+}
+
+/// The same rows in setup and on the Permissions page.
+struct PermissionRows: View {
+    @EnvironmentObject private var model: SettingsModel
+    let showsLinks: Bool
+
+    private static let side: CGFloat = 34
+
+    var body: some View {
+        RowCard {
+            ForEach(Permission.allCases, id: \.self) { permission in
+                if permission != Permission.allCases.first { RowDivider(side: Self.side) }
+                row(permission)
+            }
+        }
     }
 
-    private func card(_ permission: Permission) -> some View {
-        VStack(spacing: 10) {
-            IconTile(symbol: permission.symbol, color: permission.color, side: 44)
-                .padding(.top, 6)
-            VStack(spacing: 4) {
-                Text(permission.title(model)).font(.system(size: 13, weight: .semibold))
-                RequirementTag(permission: permission)
-            }
-            Text(permission.summary(model))
+    private func row(_ permission: Permission) -> some View {
+        HStack(spacing: 11) {
+            IconTile(symbol: permission.symbol, color: permission.color, side: Self.side)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 7) {
+                    Text(permission.title(model)).fontWeight(.semibold)
+                    RequirementTag(permission: permission)
+                }
+                HStack(spacing: 5) {
+                    Text(permission.summary(model))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if showsLinks { link(permission) }
+                }
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            }
+            Spacer(minLength: 8)
             PermissionControl(permission: permission)
-                .frame(minHeight: 24)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .cardBackground()
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 62)
+    }
+
+    @ViewBuilder private func link(_ permission: Permission) -> some View {
+        switch permission {
+        case .accessibility:
+            LinkText(model.text("Privacy", "隐私说明")) { open(PageLinks.privacy) }
+        case .shell:
+            if let file = ShellFile.first {
+                LinkText(model.text("View \(file.lastPathComponent)", "查看 \(file.lastPathComponent)")) {
+                    ShellFile.open(file)
+                }
+            }
+        case .inputMethod:
+            LinkText(model.text("Terminals", "支持的终端")) { open(model.hello?.links.homepage) }
+        }
+    }
+}
+
+private enum ShellFile {
+    static var first: URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [".zshrc", ".bashrc"].map { home.appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Nothing claims a file without an extension, so name the text editor.
+    @MainActor static func open(_ file: URL) {
+        guard let editor = NSWorkspace.shared.urlForApplication(toOpen: .plainText) else { return }
+        NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: .init())
     }
 }
 
@@ -54,7 +103,7 @@ struct RequirementTag: View {
     let permission: Permission
 
     var body: some View {
-        Text(permission.isRequired ? model.text("Required", "必需") : model.text("Optional", "非必选"))
+        Text(permission.isRequired ? model.text("Required", "必需") : model.text("Optional", "可选"))
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
@@ -124,43 +173,27 @@ struct PermissionControl: View {
 extension Permission {
     func title(_ model: SettingsModel) -> String {
         switch self {
-        case .accessibility: model.text("Accessibility", "辅助功能权限")
+        case .accessibility: model.text("Accessibility", "辅助功能")
         case .shell: model.text("Shell Integration", "Shell 集成")
-        case .inputMethod: model.text("Input Method", "输入法集成")
+        case .inputMethod: model.text("Input Method", "输入法")
         }
     }
 
-    /// One line; the long one names where macOS keeps the setting.
     func summary(_ model: SettingsModel) -> String {
         switch self {
         case .accessibility:
-            model.text("Reads the focused terminal to place completions.", "读取聚焦的终端窗口，定位补全弹窗。")
+            model.text("Finds the cursor, so the list opens beside it.", "读取当前终端窗口的位置，让补全贴着光标出现")
         case .shell:
-            model.text("Adds hooks to .zshrc / .bashrc.", "在 .zshrc / .bashrc 中安装钩子。")
+            model.text("Adds hooks to .zshrc and .bashrc.", "在 .zshrc 和 .bashrc 中加入钩子")
         case .inputMethod:
-            model.text("Cursor tracking in Kitty, Ghostty and others.", "Kitty、Ghostty 等终端的光标跟踪。")
-        }
-    }
-
-    func guide(_ model: SettingsModel) -> String {
-        switch self {
-        case .accessibility:
-            model.hello?.accessibilityGuide.text(zh: model.isChinese) ?? summary(model)
-        case .shell:
-            model.text(
-                "Injects hooks into .zshrc / .bashrc so FasTab can track your shell state.",
-                "向 .zshrc / .bashrc 注入钩子，使 FasTab 能够跟踪 Shell 状态。")
-        case .inputMethod:
-            model.text(
-                "Optional cursor tracking in Kitty, Alacritty, Zed, Ghostty, WezTerm, and Otty.",
-                "可选：用于 Kitty、Alacritty、Zed、Ghostty、WezTerm 和 Otty 的光标跟踪。")
+            model.text("Follows the cursor in Ghostty, Kitty, Zed and others.", "在 Ghostty、Kitty、Zed 等终端里跟踪光标")
         }
     }
 
     func repairLabel(_ model: SettingsModel) -> String {
         switch self {
-        case .accessibility: model.text("Grant", "授予权限")
-        case .shell: model.text("Install", "安装钩子")
+        case .accessibility: model.text("Grant", "前往允许")
+        case .shell: model.text("Install", "安装")
         case .inputMethod: model.text("Enable", "启用")
         }
     }

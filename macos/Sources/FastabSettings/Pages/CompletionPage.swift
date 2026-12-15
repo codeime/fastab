@@ -1,100 +1,74 @@
 import SettingsCore
 import SwiftUI
 
+/// In the order things happen: the list appears, a row is taken, history.
 struct CompletionPage: View {
     @EnvironmentObject private var model: SettingsModel
 
     var body: some View {
-        TileSection(model.text("Trigger & Suggestions", "触发与建议")) {
-            TileGrid {
-                GridRow {
-                    ToggleTile(
-                        (.tab, .blue), model.text("Only After Tab", "按 Tab 后显示建议"),
-                        model.text("Stay hidden until Tab is pressed", "按下 Tab 之前不弹出"),
-                        isOn: model.toggle("autocomplete.onlyShowOnTab"))
-                    ToggleTile(
-                        (.fuzzy, .green), model.text("Fuzzy Matching", "模糊匹配"),
-                        model.text("Match close sequences, not only prefixes", "匹配相近字符序列，而非仅匹配前缀"),
-                        isOn: model.toggle("autocomplete.fuzzySearch"))
-                }
-                GridRow {
-                    ToggleTile(
-                        (.terminal, .indigo), model.text("Suggest Command Names", "输入时提示命令名"),
-                        isOn: model.toggle("autocomplete.firstTokenCompletion"))
-                    ChoiceTile(
-                        (.sort, .orange), model.text("Sort Order", "排序方式"),
-                        choices: [
-                            Choice(id: "default", label: model.text("By Relevance", "按相关性")),
-                            Choice(id: "alphabetical", label: model.text("Alphabetical", "按字母顺序")),
-                        ], selection: model.choice("autocomplete.sortMethod"))
-                }
-            }
+        FormRow(model.text("Show List", "弹出时机")) {
+            Segments(
+                title: model.text("Show List", "弹出时机"),
+                choices: [
+                    (false, model.text("While Typing", "输入时")), (true, model.text("After Tab", "按 Tab 后")),
+                ], selection: model.toggle("autocomplete.onlyShowOnTab"))
         }
-        TileSection(model.text("Keyboard & Insertion", "键盘与插入")) {
-            TileGrid {
-                GridRow {
-                    ToggleTile(
-                        (.arrowUp, .teal), model.text("Up Arrow for History", "上方向键浏览历史"),
-                        isOn: model.toggle("autocomplete.navigateToHistory"))
-                    ToggleTile(
-                        (.space, .blue), model.text("Insert Trailing Space", "自动插入尾随空格"),
-                        isOn: model.toggle("autocomplete.insertSpaceAutomatically"))
-                }
-            }
-            runTile
+        FormRow(model.text("Matching", "匹配")) {
+            CheckRow(
+                model.text("Fuzzy matching", "模糊匹配"),
+                model.text("chk also finds checkout", "输入 chk 也能找到 checkout"),
+                isOn: model.toggle("autocomplete.fuzzySearch"))
+            CheckRow(
+                model.text("Suggest command names too", "输入命令名时也提示"),
+                isOn: model.toggle("autocomplete.firstTokenCompletion"))
         }
-        TileSection(model.text("History", "历史记录")) {
-            TileGrid {
-                GridRow {
-                    ChoiceTile(
-                        (.clock, .green), model.text("History Mode", "历史记录模式"),
-                        choices: [
-                            Choice(id: "show", label: model.text("With Completions", "与补全一起显示")),
-                            Choice(id: "history_only", label: model.text("History Only", "仅显示历史")),
-                            Choice(id: "off", label: model.text("Off", "关闭")),
-                        ], selection: model.choice("beta.history.mode"))
-                    ToggleTile(
-                        (.layers, .indigo), model.text("Merge All Shells", "合并所有 Shell"),
-                        model.text("bash, zsh and fish history", "包含 bash、zsh、fish 的历史记录"),
-                        isOn: model.toggle("beta.history.allShells"))
-                }
-            }
+        FormRow(model.text("Sort", "排序")) {
+            Segments(
+                title: model.text("Sort", "排序"),
+                choices: [
+                    ("default", model.text("By Relevance", "按相关性")),
+                    ("alphabetical", model.text("Alphabetical", "按字母")),
+                ], selection: model.choice("autocomplete.sortMethod"))
         }
-    }
-
-    /// The two options mean nothing without the first switch, so they share its
-    /// card.
-    private var runTile: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                IconTile(symbol: .bolt, color: .orange, side: 28)
-                Text(model.text("Show Immediately Execute", "显示立即执行"))
-                    .font(.system(size: 13, weight: .medium))
-                Spacer()
-                Toggle(
-                    model.text("Show Immediately Execute", "显示立即执行"),
-                    isOn: model.toggle("autocomplete.hideAutoExecuteSuggestion", inverted: true)
-                )
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
-            HStack(spacing: 24) {
-                Toggle(
-                    model.text("Pin after a trailing space", "空格结尾时置顶"),
+        Divider()
+        FormRow(model.text("Accepting", "接受建议")) {
+            CheckRow(
+                model.text("Add a space at the end", "末尾自动补一个空格"),
+                isOn: model.toggle("autocomplete.insertSpaceAutomatically"))
+        }
+        FormRow(model.text("Immediately Execute", "立即执行")) {
+            CheckRow(
+                model.text("Show in the list", "在列表中显示"),
+                isOn: model.toggle("autocomplete.hideAutoExecuteSuggestion", inverted: true))
+            // They mean nothing without the first.
+            VStack(alignment: .leading, spacing: 9) {
+                CheckRow(
+                    model.text("First in the list after a trailing space", "命令以空格结尾时置顶"),
                     isOn: model.toggle("autocomplete.immediatelyExecuteAfterSpace"))
-                Toggle(
-                    model.text("Include dangerous commands", "包含危险命令"),
+                CheckRow(
+                    model.text("Include dangerous commands", "包括危险命令"),
+                    model.text("Such as rm and kill; choosing one runs it", "例如 rm、kill，选中后会直接运行"),
                     isOn: model.toggle("autocomplete.immediatelyRunDangerousCommands"))
             }
-            .toggleStyle(.checkbox)
-            .font(.system(size: 12))
-            .padding(.leading, 38)
+            .padding(.leading, 22)
             .inactive(model.bool("autocomplete.hideAutoExecuteSuggestion"))
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardBackground()
+        Divider()
+        FormRow(model.text("History", "历史命令")) {
+            Segments(
+                title: model.text("History", "历史命令"),
+                choices: [
+                    ("show", model.text("With Completions", "与补全混合")),
+                    ("history_only", model.text("History Only", "只显示历史")),
+                    ("off", model.text("Off", "关闭")),
+                ], selection: model.choice("beta.history.mode"))
+            CheckRow(
+                model.text("Merge bash, zsh and fish history", "合并 bash、zsh 和 fish 的历史"),
+                isOn: model.toggle("beta.history.allShells"))
+            CheckRow(
+                model.text("Browse history with ↑", "按 ↑ 浏览历史"),
+                isOn: model.toggle("autocomplete.navigateToHistory"))
+        }
     }
 }
 

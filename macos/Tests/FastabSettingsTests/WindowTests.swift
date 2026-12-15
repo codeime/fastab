@@ -44,7 +44,12 @@ final class WindowTests: XCTestCase {
             throw XCTSkip("the fixture changed")
         }
         state.settings["dashboard.language"] = .string(language)
-        state.settings["autocomplete.theme"] = .string("dark")
+        for (key, value) in [
+            "autocomplete.theme": "dark", "autocomplete.overflow": "scroll", "dashboard.theme": "system",
+            "autocomplete.sortMethod": "default", "beta.history.mode": "show", "app.updateInterval": "daily",
+        ] { state.settings[key] = .string(value) }
+        state.settings["autocomplete.width"] = .int(300)
+        state.settings["autocomplete.height"] = .int(140)
         state.permissions = Permissions(accessibility: .ready, shell: .ready, inputMethod: .missing)
         state.update.phase = .idle
         state.update.release = nil

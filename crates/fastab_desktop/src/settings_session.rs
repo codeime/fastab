@@ -186,7 +186,6 @@ struct Hello {
     protocol: u32,
     version: String,
     cli: String,
-    accessibility_guide: Localized,
     accessibility_hint: Localized,
     links: Links,
     themes: Vec<Theme>,
@@ -329,13 +328,11 @@ impl Update {
 }
 
 fn hello() -> Hello {
-    let (guide, hint) = accessibility_text();
     Hello {
         protocol: PROTOCOL_VERSION,
         version: update::current_version().to_owned(),
         cli: fastab_util::CLI_BINARY_NAME.to_owned(),
-        accessibility_guide: guide,
-        accessibility_hint: hint,
+        accessibility_hint: accessibility_hint(),
         links: Links {
             homepage: fastab_util::consts::url::USER_MANUAL.to_owned(),
             releases: fastab_util::consts::url::RELEASE_NOTES.to_owned(),
@@ -375,16 +372,13 @@ fn popup(theme: &str) -> Popup {
     }
 }
 
-/// The long guide and the one-line hint for this macOS version.
-fn accessibility_text() -> (Localized, Localized) {
-    let both = |text: fn(bool) -> &'static str| Localized {
-        en: text(false).to_owned(),
-        zh: text(true).to_owned(),
-    };
-    (
-        both(crate::settings_ui::accessibility_hint),
-        both(crate::settings_ui::accessibility_short_hint),
-    )
+/// How to grant Accessibility on this macOS version, in one line.
+fn accessibility_hint() -> Localized {
+    let hint = crate::settings_ui::accessibility_short_hint;
+    Localized {
+        en: hint(false).to_owned(),
+        zh: hint(true).to_owned(),
+    }
 }
 
 /// What reaches a session from the rest of the desktop app and its own tasks.
@@ -899,10 +893,6 @@ mod tests {
             protocol: PROTOCOL_VERSION,
             version: "2.0.0-beta.2".into(),
             cli: "ftab".into(),
-            accessibility_guide: Localized {
-                en: "guide".into(),
-                zh: "指南".into(),
-            },
             accessibility_hint: Localized {
                 en: "hint".into(),
                 zh: "提示".into(),

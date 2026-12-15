@@ -1,7 +1,7 @@
 import SettingsCore
 import SwiftUI
 
-/// The sidebar is not there yet, so this is the only way to the language.
+/// The tabs are not there yet, so this is the only way to the language.
 private struct LanguageBar: View {
     @EnvironmentObject private var model: SettingsModel
 
@@ -42,24 +42,17 @@ struct GatePage: View {
         VStack(spacing: 12) {
             LanguageBar()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    rows
+                VStack(alignment: .leading, spacing: 10) {
+                    header.padding(.bottom, 8)
+                    PermissionRows(showsLinks: false)
                     if let permissions = model.state?.permissions {
                         if permissions.accessibility != .ready, let hint = model.hello?.accessibilityHint {
-                            Label {
-                                Text(hint.text(zh: model.isChinese))
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } icon: {
-                                Image(.pointer)
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            Note(hint.text(zh: model.isChinese))
                         }
                         if let error = permissions.error { ErrorText(error) }
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 32)
             }
             HStack {
                 Spacer()
@@ -69,52 +62,29 @@ struct GatePage: View {
                 }
                 .disabled(repairing)
             }
-            .padding([.horizontal, .bottom], 24)
+            .padding(.horizontal, 32)
+            .padding(.bottom, 24)
         }
+        .font(.system(size: 13))
     }
 
     private var repairing: Bool { model.state?.permissions.repairing != nil }
 
     private var header: some View {
         HStack(spacing: 14) {
-            AppIcon(side: 52)
+            AppIcon(side: 56)
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.text("Finish Setup", "完成设置"))
-                    .font(.title2.bold())
+                    .font(.system(size: 20, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 Text(
                     model.text(
-                        "Grant these so FasTab can show completions in your terminal.",
-                        "授予以下权限后，FasTab 才能在终端里显示补全。")
+                        "Allow these so FasTab can show completions in your terminal.",
+                        "允许以下权限后，FasTab 才能在终端里显示补全。")
                 )
                 .foregroundStyle(.secondary)
             }
         }
-    }
-
-    private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(Permission.allCases, id: \.self) { permission in
-                if permission != Permission.allCases.first { Divider().padding(.leading, 48) }
-                HStack(spacing: 10) {
-                    IconTile(symbol: permission.symbol, color: permission.color, side: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(permission.title(model)).fontWeight(.medium)
-                            RequirementTag(permission: permission)
-                        }
-                        Text(permission.summary(model))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    PermissionControl(permission: permission)
-                }
-                .padding(12)
-            }
-        }
-        .cardBackground()
     }
 }
 

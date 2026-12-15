@@ -1,3 +1,4 @@
+import ImageIO
 import SettingsCore
 import SwiftUI
 
@@ -61,120 +62,57 @@ extension View {
     }
 }
 
-/// Tiles under a small heading.
-struct TileSection<Content: View>: View {
+/// Settings as a form: names in a column on the left, controls beside them.
+struct FormRow<Control: View>: View {
     let title: String
-    let content: Content
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: PageLayout.gap) { content }
-        }
-    }
-}
-
-/// Two tiles side by side, equally wide and equally tall.
-struct TileGrid<Rows: View>: View {
-    let rows: Rows
-
-    init(@ViewBuilder rows: () -> Rows) {
-        self.rows = rows()
-    }
-
-    var body: some View {
-        Grid(horizontalSpacing: PageLayout.gap, verticalSpacing: PageLayout.gap) { rows }
-    }
-}
-
-/// A white symbol on a colored tile, as System Settings marks its rows.
-struct IconTile: View {
-    let symbol: Symbol
-    let color: Color
-    var side: CGFloat = 24
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: side * 0.25, style: .continuous)
-            .fill(color.gradient)
-            .frame(width: side, height: side)
-            .overlay {
-                Image(symbol)
-                    .font(.system(size: side * 0.5, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-/// One setting on a card of its own: icon, title and an optional second line,
-/// then the control.
-struct Tile<Control: View>: View {
-    let icon: (Symbol, Color)
-    let title: String
-    let detail: String?
+    let alignment: VerticalAlignment
     let control: Control
 
     init(
-        _ icon: (Symbol, Color), _ title: String, _ detail: String? = nil,
+        _ title: String, alignment: VerticalAlignment = .firstTextBaseline,
         @ViewBuilder control: () -> Control
     ) {
-        self.icon = icon
         self.title = title
-        self.detail = detail
+        self.alignment = alignment
         self.control = control()
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            IconTile(symbol: icon.0, color: icon.1, side: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let detail {
-                    Text(detail)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 8)
-            control.controlSize(.small)
+        HStack(alignment: alignment, spacing: 16) {
+            Text(title)
+                .fontWeight(.medium)
+                .multilineTextAlignment(.trailing)
+                .frame(width: PageLayout.labelWidth, alignment: .trailing)
+                // Every control carries its own name.
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 9) { control }
+            Spacer(minLength: 0)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: .infinity)
-        .cardBackground()
     }
 }
 
-struct ToggleTile: View {
-    let icon: (Symbol, Color)
+/// A check box, with what it means under it.
+struct CheckRow: View {
     let title: String
     let detail: String?
     let isOn: Binding<Bool>
 
-    init(_ icon: (Symbol, Color), _ title: String, _ detail: String? = nil, isOn: Binding<Bool>) {
-        self.icon = icon
+    init(_ title: String, _ detail: String? = nil, isOn: Binding<Bool>) {
         self.title = title
         self.detail = detail
         self.isOn = isOn
     }
 
     var body: some View {
-        Tile(icon, title, detail) {
-            // The title is the switch's name for VoiceOver.
-            Toggle(title, isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(title, isOn: isOn).toggleStyle(.checkbox)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 20)
+            }
         }
     }
 }
@@ -205,30 +143,158 @@ struct ChoiceMenu: View {
     }
 }
 
-struct ChoiceTile: View {
+/// A few choices that exclude each other, all in sight.
+struct Segments<Value: Hashable>: View {
+    let title: String
+    let choices: [(Value, String)]
+    let selection: Binding<Value>
+
+    var body: some View {
+        Picker(title, selection: selection) {
+            ForEach(choices, id: \.0) { Text($0.1).tag($0.0) }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+}
+
+/// A white symbol on a colored tile, as System Settings marks its rows.
+struct IconTile: View {
+    let symbol: Symbol
+    let color: Color
+    var side: CGFloat = 26
+
+    var body: some View {
+        Image(symbol)
+            .font(.system(size: side * 0.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(color, in: RoundedRectangle(cornerRadius: side * 0.25))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Rows on one card, as in SnipLite.
+struct RowCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }.cardBackground()
+    }
+}
+
+struct RowDivider: View {
+    var side: CGFloat = 26
+
+    var body: some View {
+        Divider().padding(.leading, side + 25).padding(.trailing, 14)
+    }
+}
+
+/// Icon, title and an optional second line, then the control at the end.
+struct Row<Control: View>: View {
     let icon: (Symbol, Color)
     let title: String
-    let choices: [Choice]
-    let selection: Binding<String>
+    let detail: String?
+    let detailColor: Color
+    let control: Control
 
-    init(_ icon: (Symbol, Color), _ title: String, choices: [Choice], selection: Binding<String>) {
+    init(
+        _ icon: (Symbol, Color), _ title: String, _ detail: String? = nil,
+        detailColor: Color = .secondary, @ViewBuilder control: () -> Control
+    ) {
         self.icon = icon
         self.title = title
-        self.choices = choices
-        self.selection = selection
+        self.detail = detail
+        self.detailColor = detailColor
+        self.control = control()
     }
 
     var body: some View {
-        Tile(icon, title) { ChoiceMenu(title: title, choices: choices, selection: selection) }
+        HStack(spacing: 11) {
+            IconTile(symbol: icon.0, color: icon.1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(detailColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            control
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 46)
     }
+}
+
+/// A small line under a card.
+struct Note: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 6)
+    }
+}
+
+/// Text that goes somewhere, in the accent color.
+struct LinkText: View {
+    let text: String
+    let action: () -> Void
+
+    init(_ text: String, action: @escaping () -> Void) {
+        self.text = text
+        self.action = action
+    }
+
+    var body: some View {
+        Button("\(text) ›", action: action).buttonStyle(.link).fixedSize()
+    }
+}
+
+enum PageLinks {
+    static let privacy = "https://fastab.app/privacy-policy"
+}
+
+@MainActor func open(_ address: String?) {
+    if let address, let url = URL(string: address) { NSWorkspace.shared.open(url) }
 }
 
 struct AppIcon: View {
     let side: CGFloat
 
+    /// Only the 128-point size. `applicationIconImage` decodes every size up to
+    /// 1024 pixels, 4 MB for an icon shown at 60 points.
+    private static let image: NSImage = {
+        guard let file = Bundle.main.url(forResource: "icon", withExtension: "icns"),
+            let source = CGImageSourceCreateWithURL(file as CFURL, nil)
+        else { return NSApp.applicationIconImage }
+        let sizes = (0..<CGImageSourceGetCount(source)).compactMap { index -> (index: Int, width: Int)? in
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            return (properties?[kCGImagePropertyPixelWidth] as? Int).map { (index, $0) }
+        }
+        guard let best = sizes.filter({ $0.width >= 128 }).min(by: { $0.width < $1.width }),
+            let image = CGImageSourceCreateImageAtIndex(source, best.index, nil)
+        else { return NSApp.applicationIconImage }
+        return NSImage(cgImage: image, size: NSSize(width: 128, height: 128))
+    }()
+
     var body: some View {
-        Image(nsImage: NSApp.applicationIconImage)
+        Image(nsImage: Self.image)
             .resizable()
+            .interpolation(.high)
             .frame(width: side, height: side)
             .accessibilityHidden(true)
     }

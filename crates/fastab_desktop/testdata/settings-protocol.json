@@ -4,7 +4,6 @@
       "protocol": 1,
       "version": "2.0.0-beta.2",
       "cli": "ftab",
-      "accessibilityGuide": { "en": "guide", "zh": "指南" },
       "accessibilityHint": { "en": "hint", "zh": "提示" },
       "links": {
         "homepage": "https://example.com/home",

@@ -44,7 +44,8 @@ class Helper:
         listener.settimeout(ANSWER_TIMEOUT)
         self.process = subprocess.Popen(
             [binary, "--settings-window", path],
-            env={**os.environ, "HOME": directory},
+            # MallocSpaceEfficient as `LSEnvironment` sets it in the installed app.
+            env={**os.environ, "HOME": directory, "MallocSpaceEfficient": "1"},
             stdin=subprocess.DEVNULL,
         )
         try:
@@ -128,6 +129,14 @@ def main():
         kib = footprint_kib(helper.process.pid)
         if kib is not None:
             print(f"footprint with the window {kib:7d} KiB")
+        if native:
+            for page in ("/appearance", "/general", "/behavior", "/permissions", "/updates", "/about"):
+                helper.send({"Show": {"path": page}})
+                helper.wait_for("Shown")
+                time.sleep(1)
+            kib = footprint_kib(helper.process.pid)
+            if kib is not None:
+                print(f"footprint, all pages seen {kib:7d} KiB")
         helper.send({"Show": {"path": None}})
         helper.wait_for("Shown")
         if not native:

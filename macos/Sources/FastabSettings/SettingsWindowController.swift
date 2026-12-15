@@ -6,7 +6,7 @@ import SwiftUI
 /// page. Setup uses the same window without the toolbar.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
-    private static let setupSize = NSSize(width: 560, height: 490)
+    private static let setupSize = NSSize(width: PageLayout.width, height: 440)
 
     private let model: SettingsModel
     let window: NSWindow
@@ -85,10 +85,32 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         window.setFrame(frame, display: true, animate: animate && window.isVisible && !reduceMotion)
     }
 
-    /// As tall as the page; one taller than the screen scrolls.
+    /// What a page's height depends on. A changed setting is not among it.
+    private struct Measured: Equatable {
+        let page: SettingsPage
+        let chinese: Bool
+        let permissions: Permissions?
+        let loginItem: LoginItem?
+        let update: UpdateStatus?
+    }
+
+    private var measured: (Measured, height: CGFloat)?
+
+    /// As tall as the page; one taller than the screen scrolls. Measuring builds
+    /// the whole page a second time, so it is done only when it may differ.
     private func pageSize() -> NSSize {
-        let height = window.fittingHeight(
-            PageContent(page: model.page).environmentObject(model), width: PageLayout.width)
+        let state = model.state
+        let now = Measured(
+            page: model.page, chinese: model.isChinese, permissions: state?.permissions,
+            loginItem: state?.loginItem, update: state?.update)
+        let height: CGFloat
+        if let measured, measured.0 == now {
+            height = measured.height
+        } else {
+            height = window.fittingHeight(
+                PageContent(page: model.page).environmentObject(model), width: PageLayout.width)
+            measured = (now, height)
+        }
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
         return NSSize(width: PageLayout.width, height: min(height, screen - 120))
     }

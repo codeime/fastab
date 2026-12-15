@@ -157,6 +157,7 @@ private struct ReleaseDetails: View {
     private var actions: some View {
         HStack(spacing: 10) {
             Button(model.text("Skip This Version", "跳过此版本")) { model.skipUpdate() }
+                .buttonStyle(.link)
             Spacer()
             Button(model.text("Later", "稍后")) { model.closeUpdate() }
                 .keyboardShortcut(.cancelAction)

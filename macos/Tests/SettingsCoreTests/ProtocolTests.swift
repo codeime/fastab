@@ -34,7 +34,7 @@ final class ProtocolTests: XCTestCase {
         guard case .hello(let hello) = try Fixture.message("hello") else { return XCTFail("not a hello") }
         XCTAssertEqual(hello.protocol, 1)
         XCTAssertEqual(hello.cli, "ftab")
-        XCTAssertEqual(hello.accessibilityGuide, Localized(en: "guide", zh: "指南"))
+        XCTAssertEqual(hello.accessibilityHint, Localized(en: "hint", zh: "提示"))
         XCTAssertEqual(hello.links.issues, "https://example.com/issues")
         XCTAssertEqual(hello.themes.map(\.id), ["system", "nord"])
         XCTAssertNil(hello.themes[0].chrome)

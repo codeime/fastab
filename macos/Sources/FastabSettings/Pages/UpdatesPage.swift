@@ -7,38 +7,42 @@ struct UpdatesPage: View {
     @EnvironmentObject private var model: SettingsModel
 
     var body: some View {
-        if let update = model.state?.update {
-            VStack(spacing: 8) {
-                AppIcon(side: 72)
-                Text(verbatim: "FasTab \(model.hello?.version ?? "")")
-                    .font(.system(size: 17, weight: .bold))
-                Text(status(update))
-                    .font(.system(size: 12))
-                    .foregroundStyle(color(update.phase))
-                button(update)
-                    .controlSize(.large)
-                    .padding(.top, 6)
+        RowCard {
+            if let update = model.state?.update {
+                Row(
+                    (.update, .blue), model.text("Software Update", "软件更新"), status(update),
+                    detailColor: color(update.phase)
+                ) { button(update) }
+                RowDivider()
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-        }
-        TileGrid {
-            GridRow {
-                ToggleTile(
-                    (.refresh, .green), model.text("Check Automatically", "自动检查更新"),
-                    model.text("Looks for new versions in the background", "在后台定期检查新版本"),
-                    isOn: model.toggle("app.disableAutoupdates", inverted: true))
-                ChoiceTile(
-                    (.calendar, .orange), model.text("Check Frequency", "检查频率"),
+            Row(
+                (.refresh, .green), model.text("Check Automatically", "自动检查更新"),
+                model.text(
+                    "Asks GitHub for the latest version; sends nothing.", "向 GitHub 查询最新版本，不发送任何信息。")
+            ) {
+                Toggle(
+                    model.text("Check Automatically", "自动检查更新"),
+                    isOn: model.toggle("app.disableAutoupdates", inverted: true)
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+            }
+            RowDivider()
+            Row((.calendar, .orange), model.text("Check Frequency", "检查频率")) {
+                ChoiceMenu(
+                    title: model.text("Check Frequency", "检查频率"),
                     choices: [
                         Choice(id: "daily", label: model.text("Daily", "每天")),
                         Choice(id: "weekly", label: model.text("Weekly", "每周")),
                         Choice(id: "monthly", label: model.text("Monthly", "每月")),
-                    ], selection: model.choice("app.updateInterval")
-                )
-                .inactive(model.bool("app.disableAutoupdates"))
+                    ], selection: model.choice("app.updateInterval"))
             }
+            .inactive(model.bool("app.disableAutoupdates"))
         }
+        let version = model.hello?.version ?? ""
+        Note(model.text("This is version \(version).", "当前版本 \(version)。"))
+            .padding(.top, -7)
     }
 
     @ViewBuilder private func button(_ update: UpdateStatus) -> some View {
