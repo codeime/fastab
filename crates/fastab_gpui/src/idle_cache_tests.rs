@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Poll, Waker};
 
-use gpui::{App, AppContext as _, Asset, Empty, LineFragment, TestAppContext, TextRun, font, px};
+use gpui::{App, AppContext as _, Asset, Empty, IndentAdjustment, LineFragment, TestAppContext, TextRun, font, px};
 use parking_lot::Mutex;
 
 #[gpui::test]
@@ -16,23 +16,40 @@ fn borrowed_wrapper_survives_release_without_repopulating_retired_pool(cx: &mut 
         text: "hello 世界 from Fastab",
     }];
     let mut borrowed = text.line_wrapper(descriptor.clone(), px(16.));
-    let expected = borrowed.wrap_line(&fragments, px(60.)).collect::<Vec<_>>();
+    let expected = borrowed
+        .wrap_line(&fragments, px(60.), IndentAdjustment::default())
+        .collect::<Vec<_>>();
     assert!(!expected.is_empty());
 
     let released = cx.update(|cx| cx.release_idle_caches().unwrap());
     assert_eq!(released.text.line_wrappers, 0);
-    assert_eq!(borrowed.wrap_line(&fragments, px(60.)).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        borrowed
+            .wrap_line(&fragments, px(60.), IndentAdjustment::default())
+            .collect::<Vec<_>>(),
+        expected
+    );
 
     // A replacement can already occupy the same key when the old lease returns.
     let mut replacement = text.line_wrapper(descriptor.clone(), px(16.));
-    assert_eq!(replacement.wrap_line(&fragments, px(60.)).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        replacement
+            .wrap_line(&fragments, px(60.), IndentAdjustment::default())
+            .collect::<Vec<_>>(),
+        expected
+    );
     drop(replacement);
     drop(borrowed);
     let released = cx.update(|cx| cx.release_idle_caches().unwrap());
     assert_eq!(released.text.line_wrappers, 1);
 
     let mut reopened = text.line_wrapper(descriptor, px(16.));
-    assert_eq!(reopened.wrap_line(&fragments, px(60.)).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        reopened
+            .wrap_line(&fragments, px(60.), IndentAdjustment::default())
+            .collect::<Vec<_>>(),
+        expected
+    );
     drop(reopened);
     assert_eq!(cx.update(|cx| cx.release_idle_caches().unwrap()).text.line_wrappers, 1);
 }
@@ -60,8 +77,6 @@ fn font_identity_and_existing_layout_survive_cache_release(cx: &mut TestAppConte
 
     let released = cx.update(|cx| cx.release_idle_caches().unwrap());
     assert_eq!(released.text.font_metrics, 1);
-    assert_eq!(released.text.font_run_buffers, 1);
-    assert!(released.text.font_run_capacity > 0);
     assert_eq!(text.get_font_for_id(font_id), Some(descriptor.clone()));
     assert_eq!(text.resolve_font(&descriptor), font_id);
     assert_eq!(text.bounding_box(font_id, px(16.)), original_bounds);
@@ -70,14 +85,8 @@ fn font_identity_and_existing_layout_survive_cache_release(cx: &mut TestAppConte
     let layout = window_text.layout_line(value, px(16.), &runs, None);
     assert_eq!(layout.width, original_layout.width);
     assert_eq!(layout.runs.len(), original_layout.runs.len());
-    assert_eq!(
-        cx.update(|cx| cx.release_idle_caches().unwrap()).text.font_run_buffers,
-        1
-    );
-    assert_eq!(
-        cx.update(|cx| cx.release_idle_caches().unwrap()).text.font_run_buffers,
-        0
-    );
+    assert_eq!(cx.update(|cx| cx.release_idle_caches().unwrap()).text.font_metrics, 1);
+    assert_eq!(cx.update(|cx| cx.release_idle_caches().unwrap()).text.font_metrics, 0);
 }
 
 #[derive(Default)]
@@ -140,20 +149,21 @@ impl Asset for GatedAsset {
 #[gpui::test]
 async fn late_asset_completion_does_not_replace_a_new_load(cx: &mut TestAppContext) {
     let source = GatedSource::default();
-    let (old_task, first) = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source));
-    assert!(first);
+    assert!(cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).is_none());
+    assert_eq!(source.0.lock().len(), 1);
     assert_eq!(cx.update(|cx| cx.release_idle_caches().unwrap()).assets, 1);
-    let (new_task, first) = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source));
-    assert!(first);
+    assert!(cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).is_none());
+    assert_eq!(source.0.lock().len(), 2);
 
     source.finish(0);
-    assert_eq!(*old_task.await, 0);
-    let (cached_task, first) = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source));
-    assert!(!first);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).is_none());
     assert_eq!(source.0.lock().len(), 2);
+
     source.finish(1);
-    let result = new_task.await;
-    let cached_result = cached_task.await;
+    cx.run_until_parked();
+    let result = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).unwrap();
+    let cached_result = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).unwrap();
     assert_eq!(*result, 1);
     assert!(Arc::ptr_eq(&result, &cached_result));
 
@@ -176,9 +186,10 @@ async fn last_window_hook_defers_release_and_rechecks_reopened_windows(cx: &mut 
     let first = cx.add_window(|_, _| Empty);
     let second = cx.add_window(|_, _| Empty);
     let source = GatedSource::default();
-    let (task, _) = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source));
+    assert!(cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).is_none());
     source.finish(0);
-    let result = task.await;
+    cx.run_until_parked();
+    let result = cx.update(|cx| cx.fetch_asset::<GatedAsset>(&source)).unwrap();
     let weak = Arc::downgrade(&result);
     drop(result);
 

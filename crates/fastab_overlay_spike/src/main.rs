@@ -9,15 +9,12 @@
 use fastab_gpui::{
     OVERLAY_WINDOW_TITLE, OverlayState, SuggestionItem, open_overlay_window_with_visibility, set_overlay_visible_titled,
 };
-use gpui::{
-    App, AppContext as _, Application, KeyBinding, Menu, MenuItem, WindowOptions, actions, div, prelude::*, px, rgb,
-    size,
-};
+use gpui::{App, AppContext as _, KeyBinding, Menu, MenuItem, WindowOptions, actions, div, prelude::*, px, rgb, size};
 
 actions!(spike, [Quit, MoveUp, MoveDown, HideOverlay]);
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("escape", HideOverlay, None),

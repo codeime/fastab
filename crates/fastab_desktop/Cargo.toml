@@ -59,7 +59,8 @@ fastab_util.workspace = true
 flume.workspace = true
 fnv = "1.0.7"
 futures.workspace = true
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
 image = { version = "0.25.6", default-features = false, features = ["png"] }
 muda = { version = "0.19.3", default-features = false }
 notify = "8.0.0"
@@ -82,7 +83,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 fastab_settings = { workspace = true, features = ["test-support"] }
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["test-support"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 

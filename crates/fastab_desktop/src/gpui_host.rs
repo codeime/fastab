@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use fastab_engine::{EngineClient, default_specs_dir};
 #[cfg(target_os = "macos")]
 use fastab_integrations::input_method::InputMethod;
-use gpui::{App, Application, Entity};
+use gpui::{App, Entity};
 use muda::MenuEvent;
 use tao::event_loop::ControlFlow;
 #[cfg(target_os = "macos")]
@@ -602,7 +602,7 @@ fn should_show_settings_after_launch(
 pub fn start_application(
     setup: impl FnOnce(&mut App) -> anyhow::Result<(Entity<DesktopHost>, crate::event_loop::EventLoopReceiver)> + 'static,
 ) -> anyhow::Result<()> {
-    let application = Application::new();
+    let application = gpui_platform::application();
     let reopen_proxy: Rc<RefCell<Option<EventLoopProxy>>> = Rc::new(RefCell::new(None));
     let reopen_proxy_for_callback = reopen_proxy.clone();
     application.on_reopen(move |_cx| {

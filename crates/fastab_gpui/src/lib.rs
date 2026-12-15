@@ -18,7 +18,7 @@ mod resource_ownership_tests;
 /// `on_release` runs after each release, once the memory is back in malloc.
 pub fn install_idle_cache_release(cx: &gpui::App, on_release: impl Fn() + 'static) {
     let on_release = std::rc::Rc::new(on_release);
-    cx.on_window_closed(move |cx| {
+    cx.on_window_closed(move |cx, _| {
         let on_release = on_release.clone();
         // GPUI emits this notification before dropping the removed Window.
         // Defer until its scenes and text buffers have returned their leases,
