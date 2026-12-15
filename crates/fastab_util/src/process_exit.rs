@@ -48,7 +48,10 @@ impl ExitWatch {
                 return Err(error);
             }
         }
-        Ok(Self(Some(AsyncFd::register_with_interest(queue, Interest::READABLE)?)))
+        // SAFETY: `queue` is an `OwnedFd` whose descriptor stays valid and is
+        // not closed until the `AsyncFd` itself drops.
+        let async_fd = unsafe { AsyncFd::register_with_interest(queue, Interest::READABLE)? };
+        Ok(Self(Some(async_fd)))
     }
 
     /// Resolves once one of the processes has exited.
