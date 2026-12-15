@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.1-beta.2
+
+- perf: significantly reduced Settings window and overlay memory usage by precompiling Metal shaders at build time (`shaders.metallib`), switching `CAMetalLayer` to double buffering, shrinking initial Metal instance buffers (256 KiB), sprite atlas textures (512×512), and GPUI arenas (128 KiB), and using a leaner single-worker Tokio runtime for the Settings process.
+
 ## v1.0.1-beta.1
 
 - perf: upgraded the native UI engine to GPUI 0.3.0 (standalone) and Rust 1.100.0, using direct Metal path rendering without intermediate MSAA textures, modern `objc2-metal` / `objc2-core-video` bindings, and CoreText sized-font caching.
