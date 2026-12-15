@@ -217,7 +217,7 @@ impl AsyncMasterPty for UnixAsyncMasterPty {
 impl MasterPty for UnixMasterPty {
     fn get_async_master_pty(self: Box<Self>) -> Result<Box<dyn AsyncMasterPty + Send + Sync>> {
         Ok(Box::new(UnixAsyncMasterPty {
-            fd: AsyncFd::new(self.fd).context("Failed to create AsyncFd")?,
+            fd: AsyncFd::register(self.fd).context("Failed to create AsyncFd")?,
         }))
     }
 }
