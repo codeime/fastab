@@ -14,5 +14,6 @@ let package = Package(
         .target(name: "SettingsCore"),
         .executableTarget(name: "FastabSettings", dependencies: ["SettingsCore"]),
         .testTarget(name: "SettingsCoreTests", dependencies: ["SettingsCore"]),
+        .testTarget(name: "FastabSettingsTests", dependencies: ["FastabSettings"]),
     ]
 )

@@ -142,6 +142,15 @@ def main():
         helper.wait_for("Shown")
         helper.connection.close()
         print(f"desktop app gone to exit  {helper.wait_for_exit():7.0f} ms")
+
+        if native:
+            # A check from the menu bar shows the update window alone.
+            helper = Helper(binary, directory)
+            helper.greet()
+            helper.send({"Show": {"path": "/updates?check=1"}})
+            print(f"update window, answered   {helper.wait_for('Shown'):7.0f} ms")
+            helper.send("Close")
+            helper.wait_for_exit()
     print("PASS")
 
 

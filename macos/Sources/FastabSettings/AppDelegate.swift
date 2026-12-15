@@ -8,8 +8,9 @@ private let protocolVersion = 1
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let connection: HostConnection
     private let model: SettingsModel
-    private lazy var window = SettingsWindowController(model: model)
-    private lazy var menu = MainMenu(model: model)
+    private lazy var settings = SettingsWindowController(model: model)
+    private lazy var update = UpdateWindowController(model: model)
+    private lazy var menu = MainMenu(model: model, showSettings: { [weak self] in self?.settings.show() })
     private var changes: AnyCancellable?
 
     init(connection: HostConnection) {
@@ -18,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model.onFinished = { [weak self] in self?.window.close() }
+        model.onFinished = { [weak self] in self?.settings.close() }
         // Published before the change, so look at the model one turn later.
         changes = model.objectWillChange
             .receive(on: DispatchQueue.main)
@@ -58,9 +59,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .state(let state):
             model.receive(state)
         case .show(let path):
-            if let path { model.page = SettingsPage(path: path) }
-            refresh()
-            window.show()
+            if let path, SettingsPage.isUpdateCheck(path) {
+                model.showUpdate()
+                refresh()
+            } else {
+                if let path { model.page = SettingsPage(path: path) }
+                refresh()
+                settings.show()
+            }
             connection.send(.shown)
         case .close:
             NSApp.terminate(nil)
@@ -69,13 +75,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refresh() {
         menu.refresh()
-        window.refresh()
+        settings.refresh()
+        update.refresh()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        window.show()
+        settings.show()
         return false
     }
 

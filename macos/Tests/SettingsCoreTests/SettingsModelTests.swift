@@ -56,15 +56,6 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(model.screen, .gate)
     }
 
-    func testAllSetDoesNotCloseOverARunningUpdate() throws {
-        let model = model()
-        model.onFinished = { XCTFail("closing would cancel the update") }
-        model.receive(try state(.missing, .ready, update: .downloading))
-        model.receive(try state(.ready, .ready, update: .downloading))
-        model.finishSetup()
-        XCTAssertEqual(model.screen, .settings)
-    }
-
     func testOpenSettingsStaysOnTheSettings() throws {
         let model = model()
         model.receive(try state(.missing, .ready))
@@ -96,12 +87,47 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(sent, [.repair(.shell)])
     }
 
-    func testTheWindowStaysWhileTheBundleIsReplaced() throws {
+    func testACheckShowsItsResultWhateverItIs() throws {
+        for result in [UpdateStatus.Phase.available, .upToDate, .failed] {
+            let model = model()
+            model.receive(try state(.ready, .ready))
+            model.receive(try state(.ready, .ready, update: .checking))
+            XCTAssertFalse(model.showsUpdate)
+            model.receive(try state(.ready, .ready, update: result))
+            XCTAssertTrue(model.showsUpdate)
+            // Closed, it stays closed until there is another result.
+            model.closeUpdate()
+            model.receive(try state(.ready, .ready, update: result))
+            XCTAssertFalse(model.showsUpdate)
+            XCTAssertEqual(sent, [])
+        }
+    }
+
+    func testClosingTheUpdateWindowStopsADownloadButNotAnInstallation() throws {
         let model = model()
-        model.receive(try state(.ready, .ready, update: .downloading))
-        XCTAssertTrue(model.mayClose)
         model.receive(try state(.ready, .ready, update: .installing))
-        XCTAssertFalse(model.mayClose)
+        model.showUpdate()
+        model.closeUpdate()
+        XCTAssertTrue(model.showsUpdate)
+        model.receive(try state(.ready, .ready, update: .downloading))
+        model.closeUpdate()
+        XCTAssertFalse(model.showsUpdate)
+        XCTAssertEqual(sent, [.cancelUpdate])
+    }
+
+    func testSkippingClosesTheUpdateWindow() throws {
+        let model = model()
+        model.receive(try state(.ready, .ready, update: .available))
+        model.showUpdate()
+        model.skipUpdate()
+        XCTAssertFalse(model.showsUpdate)
+        XCTAssertEqual(sent, [.skipUpdate])
+    }
+
+    func testOnlyACheckPathAsksForTheUpdateWindow() {
+        XCTAssertTrue(SettingsPage.isUpdateCheck("/updates?check=1"))
+        XCTAssertFalse(SettingsPage.isUpdateCheck("/updates"))
+        XCTAssertFalse(SettingsPage.isUpdateCheck("/about?check=1"))
     }
 
     func testLanguageFollowsTheSettingAndThenTheSystem() throws {

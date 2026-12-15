@@ -2,30 +2,33 @@ import AppKit
 import SettingsCore
 import SwiftUI
 
+/// One page at a time under a toolbar of tabs, and the window as tall as the
+/// page. Setup uses the same window without the toolbar.
 @MainActor
-final class SettingsWindowController: NSObject, NSWindowDelegate {
-    private static let settingsSize = NSSize(width: 760, height: 600)
-    private static let setupSize = NSSize(width: 560, height: 520)
+final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
+    private static let setupSize = NSSize(width: 560, height: 490)
 
     private let model: SettingsModel
-    private let window: NSWindow
-    private var compact: Bool?
+    let window: NSWindow
+    private var toolbar: NSToolbar?
+    /// What the toolbar's labels are in.
+    private var toolbarChinese: Bool?
     /// The first page after "Checking" is a correction, not a change to watch.
     private var sizeSettled = false
+    private var compact = false
 
     init(model: SettingsModel) {
         self.model = model
         window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: Self.settingsSize),
-            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
-            backing: .buffered, defer: true)
+            contentRect: NSRect(x: 0, y: 0, width: PageLayout.width, height: 560),
+            styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true)
         super.init()
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.tabbingMode = .disallowed
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
+        window.toolbarStyle = .preference
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         let content = NSHostingView(rootView: SettingsRoot().environmentObject(model))
         // The window decides its size, not the page in it.
         content.sizingOptions = []
@@ -40,45 +43,125 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
-        window.performClose(nil)
+        window.close()
     }
 
     /// Follows the language, the theme and the page on show.
     func refresh() {
-        window.title = model.text("FasTab Settings", "FasTab 设置")
-        window.standardWindowButton(.closeButton)?.isEnabled = model.mayClose
-        window.appearance =
-            switch model.theme?.appearance {
-            case .light: NSAppearance(named: .aqua)
-            case .dark: NSAppearance(named: .darkAqua)
-            case .system, nil: nil
-            }
-        if let wanted = model.screen.isCompact {
-            resize(compact: wanted, animate: sizeSettled && window.isVisible)
-            sizeSettled = true
-        } else if compact == nil, let state = model.state {
+        window.apply(model.theme)
+        switch model.screen {
+        case .checking:
             // Guess the page that follows, so that it usually need not resize.
-            resize(compact: state.permissions.accessibility == .missing, animate: false)
+            if !sizeSettled, let state = model.state {
+                layOut(compact: state.permissions.accessibility == .missing, animate: false)
+            } else {
+                layOut(compact: compact, animate: false)
+            }
+        case .gate, .done:
+            layOut(compact: true, animate: sizeSettled)
+            sizeSettled = true
+        case .settings:
+            layOut(compact: false, animate: sizeSettled)
+            sizeSettled = true
         }
     }
 
-    /// Keeps the top edge and the horizontal center.
-    private func resize(compact wanted: Bool, animate: Bool) {
-        guard compact != wanted else { return }
-        compact = wanted
-        let size = wanted ? Self.setupSize : Self.settingsSize
+    private func layOut(compact: Bool, animate: Bool) {
+        self.compact = compact
         let old = window.frame
+        let showsTabs = model.screen == .settings
+        window.title = showsTabs ? model.page.title(model) : "FasTab"
+        window.titlebarAppearsTransparent = !showsTabs
+        if showsTabs { refreshToolbar() } else if window.toolbar != nil { window.toolbar = nil }
+
+        let size = compact ? Self.setupSize : pageSize()
+        let content = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        // The top edge and the horizontal center stay where they are.
         let frame = NSRect(
-            x: old.midX - size.width / 2, y: old.maxY - size.height, width: size.width, height: size.height)
+            x: (old.midX - content.width / 2).rounded(), y: old.maxY - content.height,
+            width: content.width, height: content.height)
+        guard window.frame != frame else { return }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        window.setFrame(frame, display: true, animate: animate && !reduceMotion)
+        window.setFrame(frame, display: true, animate: animate && window.isVisible && !reduceMotion)
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { model.mayClose }
+    /// As tall as the page; one taller than the screen scrolls.
+    private func pageSize() -> NSSize {
+        let height = window.fittingHeight(
+            PageContent(page: model.page).environmentObject(model), width: PageLayout.width)
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        return NSSize(width: PageLayout.width, height: min(height, screen - 120))
+    }
+
+    // MARK: Tabs
+
+    private func refreshToolbar() {
+        if toolbar == nil || toolbarChinese != model.isChinese {
+            toolbarChinese = model.isChinese
+            // A toolbar caches its items, so another language needs another one.
+            let toolbar = NSToolbar(identifier: "settings-\(model.isChinese ? "zh" : "en")")
+            toolbar.delegate = self
+            toolbar.displayMode = .iconAndLabel
+            toolbar.allowsUserCustomization = false
+            self.toolbar = toolbar
+        }
+        if window.toolbar !== toolbar { window.toolbar = toolbar }
+        toolbar?.selectedItemIdentifier = NSToolbarItem.Identifier(model.page.rawValue)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        SettingsPage.allCases.map { NSToolbarItem.Identifier($0.rawValue) }
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard let page = SettingsPage(rawValue: identifier.rawValue) else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = page.title(model)
+        item.image = NSImage(systemSymbolName: page.symbol.rawValue, accessibilityDescription: item.label)
+        item.target = self
+        item.action = #selector(select(_:))
+        return item
+    }
+
+    @objc private func select(_ item: NSToolbarItem) {
+        guard let page = SettingsPage(rawValue: item.itemIdentifier.rawValue) else { return }
+        model.page = page
+    }
 
     func windowDidBecomeKey(_ notification: Notification) {
         // The user may be back from System Settings.
         guard model.state?.permissions.repairing == nil else { return }
         model.perform(.checkPermissions(reset: false))
+    }
+}
+
+extension NSWindow {
+    /// The interface theme: light or dark, and a named one's background.
+    func apply(_ theme: Theme?) {
+        appearance =
+            switch theme?.appearance {
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            case .system, nil: nil
+            }
+        backgroundColor = theme?.chrome.map { NSColor(Color(rgb: $0.bg)) } ?? .windowBackgroundColor
+    }
+
+    /// How tall `view` is at `width`, whatever the window's own size is now.
+    func fittingHeight(_ view: some View, width: CGFloat) -> CGFloat {
+        let size = NSHostingController(rootView: view)
+            .sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude))
+        return size.height.rounded(.up)
     }
 }

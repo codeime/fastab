@@ -5,46 +5,26 @@ struct PermissionsPage: View {
     @EnvironmentObject private var model: SettingsModel
 
     var body: some View {
-        Section {
+        Card {
             ForEach(Permission.allCases, id: \.self) { permission in
-                HStack(spacing: 10) {
-                    RowLabel(
-                        symbol: permission.symbol, color: permission.color, title: permission.title(model),
-                        detail: needsRepair(permission)
-                            ? permission.guide(model) : permission.summary(model))
-                    Spacer(minLength: 12)
+                Row(
+                    (permission.symbol, permission.color), permission.title(model),
+                    needsRepair(permission) ? permission.guide(model) : permission.summary(model)
+                ) {
                     PermissionControl(permission: permission)
                 }
             }
-        } footer: {
+        } note: {
             if let error = model.state?.permissions.error { ErrorText(error) }
         }
-        Section {
-            HStack {
-                Spacer()
-                CheckAgainButton()
-            }
+        HStack {
+            Spacer()
+            CheckAgainButton()
         }
     }
 
     private func needsRepair(_ permission: Permission) -> Bool {
         model.state?.permissions[permission].needsRepair == true
-    }
-}
-
-struct ErrorText: View {
-    let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.red)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

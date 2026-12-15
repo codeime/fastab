@@ -10,78 +10,40 @@ struct SettingsRoot: View {
             case .checking: CheckingPage()
             case .gate: GatePage()
             case .done(let remaining): DonePage(remaining: remaining)
-            case .settings: SettingsPages()
+            case .settings:
+                // Scrolls only when the page is taller than the screen.
+                ScrollView { PageContent(page: model.page) }
+                    .id(model.page)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(background.ignoresSafeArea())
-        .tint(model.theme?.chrome.map { Color(rgb: $0.accent) })
-    }
-
-    private var background: Color {
-        model.theme?.chrome.map { Color(rgb: $0.bg) } ?? Color(nsColor: .windowBackgroundColor)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .tint(model.accent)
     }
 }
 
-struct SettingsPages: View {
-    @EnvironmentObject private var model: SettingsModel
+enum PageLayout {
+    static let width: CGFloat = 520
+}
+
+/// A page at its natural height, which is what the window is sized to.
+struct PageContent: View {
+    let page: SettingsPage
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 220)
-            Divider()
-                .ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.page.title(model))
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                Form { page }
-                    .formStyle(.grouped)
-                    .scrollContentBackground(.hidden)
-                    // A page starts at its top.
-                    .id(model.page)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private var sidebar: some View {
-        List(selection: selection) {
-            ForEach(SettingsPage.allCases) { page in
-                HStack(spacing: 8) {
-                    IconTile(symbol: page.symbol, color: page.color)
-                    Text(page.title(model))
-                }
-                .padding(.vertical, 2)
-                .tag(page)
+        VStack(alignment: .leading, spacing: 20) {
+            switch page {
+            case .appearance: AppearancePage()
+            case .general: GeneralPage()
+            case .completion: CompletionPage()
+            case .permissions: PermissionsPage()
+            case .updates: UpdatesPage()
+            case .about: AboutPage()
             }
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(model.theme?.chrome == nil ? .automatic : .hidden)
-        .background {
-            if let chrome = model.theme?.chrome {
-                Color(rgb: chrome.sidebar).ignoresSafeArea()
-            }
-        }
-    }
-
-    /// A click beside the rows clears a list's selection; a page stays chosen.
-    private var selection: Binding<SettingsPage?> {
-        Binding(get: { model.page }, set: { if let page = $0 { model.page = page } })
-    }
-
-    @ViewBuilder private var page: some View {
-        switch model.page {
-        case .appearance: AppearancePage()
-        case .general: GeneralPage()
-        case .completion: CompletionPage()
-        case .permissions: PermissionsPage()
-        case .updates: UpdatesPage()
-        case .about: AboutPage()
-        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 24)
+        .frame(width: PageLayout.width, alignment: .leading)
     }
 }
 
@@ -99,22 +61,12 @@ extension SettingsPage {
 
     var symbol: Symbol {
         switch self {
-        case .appearance: .appearance
-        case .general: .gear
-        case .completion: .keyboard
-        case .permissions: .shieldCheck
-        case .updates: .download
-        case .about: .info
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .appearance: .indigo
-        case .general, .about: .gray
-        case .completion: .blue
-        case .permissions: .green
-        case .updates: .teal
+        case .appearance: .tabAppearance
+        case .general: .tabGeneral
+        case .completion: .tabCompletion
+        case .permissions: .tabPermissions
+        case .updates: .tabUpdates
+        case .about: .tabAbout
         }
     }
 }

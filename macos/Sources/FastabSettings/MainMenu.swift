@@ -6,8 +6,11 @@ final class MainMenu: NSObject {
     private let model: SettingsModel
     private var builtChinese: Bool?
 
-    init(model: SettingsModel) {
+    private let showSettings: () -> Void
+
+    init(model: SettingsModel, showSettings: @escaping () -> Void) {
         self.model = model
+        self.showSettings = showSettings
     }
 
     /// Rebuilt only when the language changes, so that an open menu stays open.
@@ -79,17 +82,15 @@ final class MainMenu: NSObject {
         NSMenuItem(title: model.text(en, zh), action: action, keyEquivalent: key)
     }
 
-    @objc private func showAbout() { show(.about) }
-
-    @objc private func checkForUpdates() {
-        show(.updates)
-        model.perform(.checkUpdate)
+    @objc private func showAbout() {
+        model.page = .about
+        // The window may be minimized or closed.
+        showSettings()
     }
 
-    private func show(_ page: SettingsPage) {
-        model.page = page
-        // The app may have been hidden or its window minimized.
-        _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: true)
+    @objc private func checkForUpdates() {
+        model.showUpdate()
+        model.perform(.checkUpdate)
     }
 
     /// Quit means FasTab as a whole, not this window.

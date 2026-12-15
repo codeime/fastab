@@ -80,6 +80,8 @@ flowchart LR
 - [x] `macos/` SwiftPM 包，CI 的 Swift 任务（测试、release 构建、真实窗口冒烟测试）。
 - [x] 主进程侧 `settings_session.rs` 与共享协议文件。
 - [x] 6 个页面（外观、通用、补全、权限、更新、关于）、首次授权页、「设置完成」页、中英双语、应用内更新。
+- [x] 界面按 SnipLite：顶部图标标签栏、520 宽、高度随页面变化、圆角卡片与彩色图标行，不用侧边栏。
+- [x] 更新用独立弹窗：检查一有结果（有新版、已是最新、失败）就弹出，下载进度、跳过、稍后、重试都在弹窗里；从托盘检查时只出弹窗，不打开设置窗口。
 - [x] `Contents/Helpers/FastabSettings.app` 的组装、签名、安装、卸载。
 - [x] 回退开关 `app.legacySettingsWindow`：`ftab settings app.legacySettingsWindow true` 后重新打开设置，即用 GPUI 窗口。
 - [ ] 安装版验证（见第五节），设置打开时 `phys_footprint < 22 MB`。
@@ -126,7 +128,7 @@ CI 没有辅助功能授权和真实终端，以下由人在安装版上完成�
 | 设置窗口 | 托盘、Dock、`ftab`、`fastab://` 深链打开；已打开时再次打开会置前；关闭与 Cmd-W 后进程退出；Cmd-Q 退出整个 FasTab；`ftab quit` 后无残留 |
 | 首次设置 | 撤销权限后出现授权页；Grant 打开系统设置和引导卡片（27.3 以下为拖拽，27.3 起为开关）；授权后自动进入「设置完成」并在 6 秒后关闭 |
 | 设置项 | 每项修改后补全弹窗立即生效；外部改动 `settings.json` 后窗口同步；登录项状态与系统设置一致 |
-| 更新 | 检查、下载、取消、跳过、安装重启；安装期间窗口不能关闭 |
+| 更新 | 从设置页、托盘和后台检查都只弹出更新弹窗；下载、取消、跳过、稍后、安装重启；安装期间弹窗不能关闭 |
 | 辅助使用 | 全键盘操作；VoiceOver 能读出每个控件；减弱动态效果时窗口不做缩放动画；12 个主题与深浅色 |
 | 弹窗（Phase 2） | Terminal、iTerm2、Ghostty、Otty、Kitty、WezTerm、Alacritty、Zed、VS Code、Cursor：不抢焦点、位置正确、全屏与多 Space、外接显示器、点击插入 |
 | 升级 | 从 v1.0.1 应用内升级后，已打开的 Ghostty / Otty 窗口仍有光标跟踪（IME 进程未重启） |
@@ -141,7 +143,7 @@ CI 没有辅助功能授权和真实终端，以下由人在安装版上完成�
 | **IME 被替换，已打开终端丢光标** | `MACOSX_DEPLOYMENT_TARGET`、workspace `[profile]`、编译器版本和锁定依赖都计入 IME 的 `FastabCodeDigest`。Rust 的部署目标保持 12.0，只把 app 的 `LSMinimumSystemVersion` 提到 13.0。改 profile 或升级工具链前先确认 digest 影响。 |
 | **旧主进程启动新设置应用** | 安装中途两端可能版本不一致。协议带版本号，不匹配时窗口提示重新启动 FasTab。 |
 | **设置应用卡死或主进程退出** | 连接即生命周期：EOF 后退出，主线程卡住时 2 秒后强制退出。 |
-| **界面主题的原生化差异** | SwiftUI 卡片由系统绘制，具名主题只设置深浅色、强调色、页面与侧边栏背景，不再逐像素复刻 GPUI 配色。这是有意的差异。 |
+| **界面主题的原生化差异** | SwiftUI 卡片由系统绘制，具名主题只设置深浅色、强调色和窗口背景，不再逐像素复刻 GPUI 配色。这是有意的差异。 |
 | **Swift 与 Rust 头文件漂移**（Phase 2） | CI 校验 cbindgen 输出与提交的头文件一致。 |
 | **弹窗抢焦点、跨 Space 闪烁**（Phase 2） | 沿用 `crates/fastab_gpui/src/macos.rs` 已验证的 `NSPanel` 样式、`collectionBehavior`、`orderFrontRegardless` 与窗口层级。 |
 | **本地禁止编译** | Rust 与 Swift 都由 `macos-26` CI 编译；本地只做源码、格式和 `git diff --check` 检查。 |

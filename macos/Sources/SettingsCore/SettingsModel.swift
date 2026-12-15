@@ -25,6 +25,14 @@ public enum SettingsPage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension SettingsPage {
+    /// A path that asks for an update check, from the menu bar or a check in the
+    /// background. It shows the update window and leaves the settings closed.
+    public static func isUpdateCheck(_ path: String) -> Bool {
+        SettingsPage(path: path) == .updates && path.contains("check=1")
+    }
+}
+
 /// What fills the window. Setup comes before the settings.
 public enum Screen: Equatable, Sendable {
     case checking
@@ -33,16 +41,6 @@ public enum Screen: Equatable, Sendable {
     /// Setup just finished; the window closes by itself after `remaining` seconds.
     case done(remaining: Int)
     case settings
-
-    /// Setup uses a smaller window. `nil` keeps whatever size it has, so that
-    /// checking again does not grow and shrink it.
-    public var isCompact: Bool? {
-        switch self {
-        case .checking: nil
-        case .gate, .done: true
-        case .settings: false
-        }
-    }
 }
 
 @MainActor
@@ -53,6 +51,9 @@ public final class SettingsModel: ObservableObject {
     @Published public private(set) var state: HostState?
     @Published public private(set) var screen: Screen = .checking
     @Published public var page: SettingsPage = .appearance
+    /// Whether the update window is on show. It follows a check from start to end
+    /// and then the download; the Updates page only says where things stand.
+    @Published public private(set) var showsUpdate = false
 
     /// Closes the window.
     public var onFinished: () -> Void = {}
@@ -76,7 +77,10 @@ public final class SettingsModel: ObservableObject {
     }
 
     public func receive(_ state: HostState) {
+        let checked = self.state?.update.phase == .checking && state.update.phase != .checking
         self.state = state
+        // Every check here was asked for, so its result is worth a window.
+        if checked { showsUpdate = true }
         advance(to: state.permissions)
     }
 
@@ -126,14 +130,9 @@ public final class SettingsModel: ObservableObject {
 
     // MARK: From the window
 
-    /// Done. Closing would cancel a running update, so that shows the settings.
     public func finishSetup() {
         stopCountdown()
-        if state?.update.isWorking == true {
-            screen = .settings
-        } else {
-            onFinished()
-        }
+        onFinished()
     }
 
     public func openSettings() {
@@ -141,8 +140,28 @@ public final class SettingsModel: ObservableObject {
         screen = .settings
     }
 
+    // MARK: The update window
+
+    public func showUpdate() {
+        showsUpdate = true
+    }
+
     /// The bundle is being replaced; leaving now would lose the report of it.
-    public var mayClose: Bool { state?.update.phase != .installing }
+    public var mayCloseUpdate: Bool { state?.update.phase != .installing }
+
+    /// Later. Nobody watches a download without its window, so that stops.
+    public func closeUpdate() {
+        guard showsUpdate, mayCloseUpdate else { return }
+        showsUpdate = false
+        if state?.update.phase == .downloading { send(.cancelUpdate) }
+    }
+
+    public func skipUpdate() {
+        send(.skipUpdate)
+        closeUpdate()
+    }
+
+    // MARK: Requests
 
     public func perform(_ request: Request) {
         send(request)

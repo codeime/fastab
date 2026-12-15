@@ -3,10 +3,16 @@ import SwiftUI
 
 /// The sidebar is not there yet, so this is the only way to the language.
 private struct LanguageBar: View {
+    @EnvironmentObject private var model: SettingsModel
+
     var body: some View {
         HStack {
             Spacer()
-            LanguagePicker()
+            Picker(model.text("Display Language", "显示语言"), selection: model.language) {
+                ForEach(model.languages) { Text($0.label).tag($0.id) }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
         }
         .controlSize(.small)
         .padding(.horizontal, 24)
@@ -116,8 +122,7 @@ struct GatePage: View {
                 .padding(12)
             }
         }
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
+        .cardBackground()
     }
 }
 

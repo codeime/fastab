@@ -7,72 +7,58 @@ struct AboutPage: View {
     var body: some View {
         let version = model.hello?.version ?? ""
         let doctor = "\(model.hello?.cli ?? "ftab") doctor"
-        Section {
-            HStack(spacing: 14) {
-                AppIcon(side: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: "FasTab").font(.title3.bold())
-                    Text(verbatim: "FasTab for Mac · v\(version)").foregroundStyle(.secondary)
-                }
-                Spacer()
-                CopyButton(
-                    text: "FasTab \(version)", label: model.text("Copy Version", "复制版本号"))
+        HStack(spacing: 10) {
+            AppIcon(side: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "FasTab").font(.system(size: 17, weight: .bold))
+                Text(verbatim: "FasTab for Mac · v\(version)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
+            Spacer()
+            CopyButton(text: "FasTab \(version)", label: model.text("Copy Version", "复制版本号"))
+                .controlSize(.small)
         }
-        Section(model.text("Troubleshooting", "故障排查")) {
-            HStack(spacing: 10) {
-                RowLabel(
-                    symbol: .pulse, color: .teal, title: model.text("Built-in Diagnostic", "内置诊断命令"),
-                    detail: model.text(
-                        "Run in your terminal to inspect permissions and engine status",
-                        "在终端运行以检查权限、Shell 集成和补全引擎"))
-                Spacer()
+        .padding(.horizontal, 6)
+        Card(model.text("Troubleshooting", "故障排查")) {
+            Row(
+                (.pulse, .teal), model.text("Built-in Diagnostic", "内置诊断命令"),
+                model.text(
+                    "Run in your terminal to inspect permissions and engine status",
+                    "在终端运行以检查权限、Shell 集成和补全引擎")
+            ) {
                 Text(verbatim: doctor)
-                    .font(.caption.monospaced())
+                    .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .fixedSize()
                 CopyButton(text: doctor, label: model.text("Copy", "复制"))
             }
         }
-        Section {
+        Card(model.text("Links", "链接")) {
+            let links = model.hello?.links
+            LinkRow((.home, .blue), model.text("Homepage", "项目主页"), "GitHub", links?.homepage)
+            LinkRow((.star, .purple), model.text("Release Notes", "发行说明"), "Releases", links?.releases)
+            LinkRow((.feedback, .orange), model.text("Feedback", "反馈问题"), "Issues", links?.issues)
             LinkRow(
-                symbol: .home, color: .blue, title: model.text("Homepage", "项目主页"), detail: "GitHub",
-                address: model.hello?.links.homepage)
-            LinkRow(
-                symbol: .star, color: .purple, title: model.text("Release Notes", "发行说明"), detail: "Releases",
-                address: model.hello?.links.releases)
-            LinkRow(
-                symbol: .feedback, color: .orange, title: model.text("Feedback", "反馈问题"), detail: "Issues",
-                address: model.hello?.links.issues)
-            LinkRow(
-                symbol: .lock, color: .green, title: model.text("Privacy Policy", "隐私政策"),
-                detail: "fastab.app", address: "https://fastab.app/privacy-policy")
-            LinkRow(
-                symbol: .document, color: .gray, title: model.text("Open Source Licenses", "开源许可证"),
-                detail: "MIT"
-            ) {
-                model.perform(.openLicenses)
+                (.lock, .green), model.text("Privacy Policy", "隐私政策"), "fastab.app",
+                "https://fastab.app/privacy-policy")
+            Row((.document, .gray), model.text("Open Source Licenses", "开源许可证")) {
+                Button("MIT ›") { model.perform(.openLicenses) }
+                    .buttonStyle(.link)
             }
-        } header: {
-            Text(model.text("Links", "链接"))
-        } footer: {
+        } note: {
             Text(
                 model.text(
                     "MIT License. Forked from Easy Complete, based on Amazon Q Developer CLI and Fig.",
-                    "MIT 许可。Fork 自 Easy Complete，基于 Amazon Q Developer CLI 与 Fig。")
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+                    "MIT 许可。Fork 自 Easy Complete，基于 Amazon Q Developer CLI 与 Fig。"))
         }
-        Section(model.text("Acknowledgments", "致谢")) {
+        Card(model.text("Acknowledgments", "致谢")) {
             LinkRow(
-                title: "Easy Complete", detail: "chen86860/easy-complete",
-                address: "https://github.com/chen86860/easy-complete")
+                nil, "Easy Complete", "chen86860/easy-complete", "https://github.com/chen86860/easy-complete")
             LinkRow(
-                title: "Amazon Q Developer CLI", detail: "aws/amazon-q-developer-cli",
-                address: "https://github.com/aws/amazon-q-developer-cli")
-            LinkRow(
-                title: "Fig", detail: "withfig/autocomplete", address: "https://github.com/withfig/autocomplete")
+                nil, "Amazon Q Developer CLI", "aws/amazon-q-developer-cli",
+                "https://github.com/aws/amazon-q-developer-cli")
+            LinkRow(nil, "Fig", "withfig/autocomplete", "https://github.com/withfig/autocomplete")
         }
     }
 }
@@ -101,44 +87,23 @@ private struct CopyButton: View {
 }
 
 private struct LinkRow: View {
-    let symbol: Symbol?
-    let color: Color
+    let icon: (Symbol, Color)?
     let title: String
-    let detail: String
-    let open: () -> Void
+    let label: String
+    let address: String?
 
-    init(
-        symbol: Symbol? = nil, color: Color = .gray, title: String, detail: String,
-        open: @escaping () -> Void
-    ) {
-        self.symbol = symbol
-        self.color = color
+    init(_ icon: (Symbol, Color)?, _ title: String, _ label: String, _ address: String?) {
+        self.icon = icon
         self.title = title
-        self.detail = detail
-        self.open = open
-    }
-
-    init(symbol: Symbol? = nil, color: Color = .gray, title: String, detail: String, address: String?) {
-        self.init(symbol: symbol, color: color, title: title, detail: detail) {
-            if let address, let url = URL(string: address) { NSWorkspace.shared.open(url) }
-        }
+        self.label = label
+        self.address = address
     }
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                if let symbol { IconTile(symbol: symbol, color: color) }
-                Text(title)
-                Spacer()
-                Text(detail).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .imageScale(.small)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+        Row(icon, title) {
+            if let address, let url = URL(string: address) {
+                Link("\(label) ›", destination: url)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isLink)
     }
 }

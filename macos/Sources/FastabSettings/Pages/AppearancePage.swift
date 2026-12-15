@@ -7,42 +7,33 @@ struct AppearancePage: View {
     private static let fonts = ["Menlo", "Monaco", "Hack", "SF Mono", "JetBrains Mono"]
 
     var body: some View {
-        Section(model.text("Theme", "主题")) {
+        Card(model.text("Theme", "主题")) {
             ChoiceRow(
-                key: "dashboard.theme", choices: themes,
-                label: RowLabel(
-                    symbol: .appearance, color: .gray, title: model.text("Interface Theme", "界面主题")))
+                (.appearance, .gray), model.text("Interface Theme", "界面主题"), choices: themes,
+                selection: model.choice("dashboard.theme"))
             ChoiceRow(
-                key: "autocomplete.theme", choices: themes,
-                label: RowLabel(
-                    symbol: .sparkle, color: .indigo, title: model.text("Completion Theme", "补全主题"),
-                    detail: model.text("Appearance of terminal suggestions", "仅改变终端中补全弹窗的外观")))
+                (.sparkle, .indigo), model.text("Completion Theme", "补全主题"),
+                model.text("Appearance of terminal suggestions", "仅改变终端中补全弹窗的外观"), choices: themes,
+                selection: model.choice("autocomplete.theme"))
             CompletionPreview()
         }
-        Section(model.text("Typography & Size", "字体与尺寸")) {
+        Card(model.text("Typography & Size", "字体与尺寸")) {
             ChoiceRow(
-                key: "autocomplete.fontFamily", choices: fonts,
-                label: RowLabel(
-                    symbol: .type, color: .blue, title: model.text("Font Family", "字体名称"),
-                    detail: model.text("Font used in the autocomplete popup", "补全弹窗使用的等宽字体")))
+                (.type, .blue), model.text("Font Family", "字体名称"),
+                model.text("Font used in the autocomplete popup", "补全弹窗使用的等宽字体"), choices: fonts,
+                selection: model.choice("autocomplete.fontFamily"))
+            NumberRow((.textSize, .teal), model.text("Font Size", "字体大小"), "autocomplete.fontSize", 10...24)
             NumberRow(
-                key: "autocomplete.fontSize", range: 10...24, step: 1,
-                label: RowLabel(symbol: .textSize, color: .teal, title: model.text("Font Size", "字体大小")))
+                (.width, .purple), model.text("Max Width", "最大宽度"), "autocomplete.width", 150...800, step: 10)
             NumberRow(
-                key: "autocomplete.width", range: 150...800, step: 10,
-                label: RowLabel(symbol: .width, color: .purple, title: model.text("Max Width", "最大宽度")))
-            NumberRow(
-                key: "autocomplete.height", range: 80...600, step: 10,
-                label: RowLabel(symbol: .height, color: .purple, title: model.text("Max Height", "最大高度")))
+                (.height, .purple), model.text("Max Height", "最大高度"), "autocomplete.height", 80...600, step: 10)
             ChoiceRow(
-                key: "autocomplete.overflow",
+                (.ellipsis, .orange), model.text("Long Text", "超长文本"),
+                model.text("Scroll the selected item or ellipsize", "滚动选中项，或使用省略号截断"),
                 choices: [
                     Choice(id: "scroll", label: model.text("Scroll", "滚动")),
                     Choice(id: "ellipsis", label: model.text("Ellipsis", "省略")),
-                ],
-                label: RowLabel(
-                    symbol: .ellipsis, color: .orange, title: model.text("Long Text", "超长文本"),
-                    detail: model.text("Scroll the selected item or ellipsize", "滚动选中项，或使用省略号截断")))
+                ], selection: model.choice("autocomplete.overflow"))
         }
     }
 
@@ -56,22 +47,35 @@ struct AppearancePage: View {
     }
 }
 
-struct NumberRow: View {
+private struct NumberRow: View {
     @EnvironmentObject private var model: SettingsModel
+    let icon: (Symbol, Color)
+    let title: String
     let key: String
     let range: ClosedRange<Int>
     let step: Int
-    let label: RowLabel
+
+    init(
+        _ icon: (Symbol, Color), _ title: String, _ key: String, _ range: ClosedRange<Int>, step: Int = 1
+    ) {
+        self.icon = icon
+        self.title = title
+        self.key = key
+        self.range = range
+        self.step = step
+    }
 
     var body: some View {
-        LabeledContent {
-            Stepper(value: model.number(key), in: range, step: step) {
-                Text("\(model.int(key))").monospacedDigit()
+        Row(icon, title) {
+            HStack(spacing: 6) {
+                Text("\(model.int(key))")
+                    .font(.system(size: 13))
+                    .monospacedDigit()
+                    .accessibilityHidden(true)
+                Stepper(title, value: model.number(key), in: range, step: step)
+                    .labelsHidden()
+                    .accessibilityValue("\(model.int(key))")
             }
-            .accessibilityLabel(label.title)
-            .accessibilityValue("\(model.int(key))")
-        } label: {
-            label
         }
     }
 }
@@ -98,6 +102,8 @@ private struct CompletionPreview: View {
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(rgb: colors.border)) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.text("Completion theme preview", "补全主题预览"))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
         }
     }
 

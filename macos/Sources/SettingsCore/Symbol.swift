@@ -1,6 +1,15 @@
 /// Every SF Symbol the window draws. A misspelled name draws nothing and raises
 /// nothing, so a test looks each one up.
 public enum Symbol: String, CaseIterable, Sendable {
+    // The toolbar, outlined.
+    case tabAppearance = "paintpalette"
+    case tabGeneral = "gearshape"
+    case tabCompletion = "keyboard"
+    case tabPermissions = "lock.shield"
+    case tabUpdates = "arrow.down.circle"
+    case tabAbout = "info.circle"
+
+    // Rows and pages.
     case appearance = "circle.lefthalf.filled"
     case arrowUp = "arrow.up"
     case bolt = "bolt.fill"
@@ -13,11 +22,9 @@ public enum Symbol: String, CaseIterable, Sendable {
     case ellipsis
     case feedback = "exclamationmark.bubble.fill"
     case fuzzy = "text.magnifyingglass"
-    case gear = "gearshape.fill"
     case globe
     case height = "arrow.up.and.down"
     case home = "house.fill"
-    case info = "info.circle.fill"
     case keyboard = "keyboard.fill"
     case layers = "square.stack.3d.up.fill"
     case lock = "lock.fill"
@@ -29,7 +36,6 @@ public enum Symbol: String, CaseIterable, Sendable {
     case pulse = "waveform.path.ecg"
     case refresh = "arrow.clockwise"
     case shield = "shield.fill"
-    case shieldCheck = "checkmark.shield.fill"
     case sort = "arrow.up.arrow.down"
     case space = "character.cursor.ibeam"
     case sparkle = "sparkles"
