@@ -9,7 +9,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main, upgrade/gpui-0.3]
+    branches: [main]
 
 permissions:
   contents: read
