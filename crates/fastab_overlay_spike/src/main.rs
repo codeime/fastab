@@ -66,7 +66,7 @@ fn main() {
 
         // A tiny companion window so the spike has a focused app surface for keybindings.
         let bounds = gpui::Bounds::centered(None, size(px(280.), px(72.)), cx);
-        cx.open_window(
+        cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {

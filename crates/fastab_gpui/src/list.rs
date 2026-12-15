@@ -73,6 +73,7 @@ fn legacy_card_shadow() -> Vec<BoxShadow> {
         offset: point(px(0.0), px(0.0)),
         blur_radius: px(LEGACY_SHADOW_SIGMA),
         spread_radius: px(0.0),
+        inset: false,
     }]
 }
 
@@ -1231,7 +1232,7 @@ impl Render for SuggestionList {
                             list
                         })
                         .with_sizing_behavior(ListSizingBehavior::Infer)
-                        .track_scroll(self.scroll_handle.clone())
+                        .track_scroll(&self.scroll_handle)
                         .h(px(list_h)),
                     ),
             );
@@ -1468,7 +1469,7 @@ fn suggestion_row(
         .overflow_hidden()
         .when(overflows, |this| this.overflow_x_scroll())
         .track_scroll(&row_scroll.read(cx).handle)
-        .on_scroll_wheel(move |event, window, cx| {
+        .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(window.line_height());
             if !overflows || !f32::from(delta.x).is_finite() || delta.x == px(0.) {
                 return;
@@ -1477,7 +1478,7 @@ fn suggestion_row(
             // the next layout. An outward gesture at either edge moves nothing.
             let scroll = row_scroll.read(cx);
             let offset = scroll.handle.offset().x;
-            let min = -scroll.handle.max_offset().width;
+            let min = -scroll.handle.max_offset().x;
             let moved = offset.clamp(min, px(0.)) != (offset - delta.x).clamp(min, px(0.));
             if moved {
                 if !scroll.manual {
@@ -2130,7 +2131,7 @@ pub fn overlay_content_size_with_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext, ScrollDelta, ScrollWheelEvent, TestAppContext, size};
+    use gpui::{AppContext, ScrollDelta, ScrollEvent, TestAppContext, size};
 
     #[gpui::test]
     fn native_icon_demand_tracks_viewport_without_measurement_rows(cx: &mut TestAppContext) {
@@ -2285,7 +2286,7 @@ mod tests {
                 cx.draw(point(px(0.), px(0.)), size(px(160.), px(40.)), |_, _| view.clone());
             };
             let wheel = |cx: &mut gpui::VisualTestContext, x, y| {
-                cx.simulate_event(ScrollWheelEvent {
+                cx.simulate_event(ScrollEvent {
                     position: point(px(60.), px(10.)),
                     delta: ScrollDelta::Pixels(point(px(x), px(y))),
                     ..Default::default()
@@ -2329,7 +2330,7 @@ mod tests {
             assert_eq!(handle.offset().x, px(-60.));
             wheel(cx, -1000., 0.);
             draw(cx);
-            assert_eq!(handle.offset().x, -handle.max_offset().width);
+            assert_eq!(handle.offset().x, -handle.max_offset().x);
             let ai_revision = overlay.read_with(cx, |s, _| s.ai_revision);
             wheel(cx, -40., 0.);
             draw(cx);

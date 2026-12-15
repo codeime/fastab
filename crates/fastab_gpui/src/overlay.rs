@@ -971,7 +971,7 @@ pub fn open_overlay_window_with_visibility(
         origin: point(px(-10_000.), px(-10_000.)),
         size: size(px(DEFAULT_WIDTH as f32), px(DEFAULT_MAX_LIST_HEIGHT as f32)),
     };
-    let handle = cx.open_window(overlay_window_options(bounds, show), |_, cx| {
+    let handle = cx.open_window_sync(overlay_window_options(bounds, show), |_, cx| {
         cx.new(|_cx| SuggestionList::new(state))
     })?;
     handle

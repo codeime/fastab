@@ -1586,10 +1586,7 @@ pub(super) fn deno_docs(stdout: &str, tokens: &[String]) -> AdapterResult {
                     return false;
                 }
             }
-            if !show_private && node.get("declarationKind").and_then(JsonValue::as_str) == Some("private") {
-                return false;
-            }
-            true
+            show_private || node.get("declarationKind").and_then(JsonValue::as_str) != Some("private")
         })
         .collect();
     let mut seen = HashSet::new();

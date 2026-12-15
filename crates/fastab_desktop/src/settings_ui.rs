@@ -3604,7 +3604,7 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
     let compact = permissions::accessibility_is_missing();
     let (width, height) = window_size(compact);
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

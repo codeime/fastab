@@ -205,7 +205,9 @@ async fn last_window_hook_defers_release_and_rechecks_reopened_windows(cx: &mut 
             window.remove_window();
             let reopened = reopened.clone();
             cx.defer(move |cx| {
-                let window = cx.open_window(Default::default(), |_, cx| cx.new(|_| Empty)).unwrap();
+                let window = cx
+                    .open_window_sync(Default::default(), |_, cx| cx.new(|_| Empty))
+                    .unwrap();
                 reopened.set(Some(window));
             });
         })
