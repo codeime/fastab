@@ -1992,18 +1992,13 @@ pub(crate) mod fastab_resource_fixtures {
 
     static CACHE_FIXTURE_LOCK: Mutex<()> = Mutex::new(());
 
-    unsafe extern "C" {
-        fn CFGetRetainCount(cf: *const std::ffi::c_void) -> isize;
-    }
-
     fn device_retain_count(device: &ProtocolObject<dyn MTLDevice>) -> usize {
         // SAFETY: Every MTLDevice is an Objective-C object responding to retainCount.
         unsafe { objc2::msg_send![device, retainCount] }
     }
 
     fn cf_retain_count(cache: &CVMetalTextureCache) -> isize {
-        // SAFETY: cache is a valid CoreFoundation CVMetalTextureCache instance.
-        unsafe { CFGetRetainCount(ptr::from_ref(cache).cast()) }
+        crate::cf_retain_count(ptr::from_ref(cache).cast())
     }
 
     // Hardware fixtures: collect in the workspace harness as explicitly ignored

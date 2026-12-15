@@ -257,7 +257,7 @@ pub(crate) mod fastab_resource_fixtures {
         );
         let names = fallbacks
             .iter()
-            .map(|font| font.font_name())
+            .map(|font| font.family_name())
             .collect::<Vec<_>>();
         assert_eq!(names[..2], ["Menlo", "Helvetica"]);
         assert!(

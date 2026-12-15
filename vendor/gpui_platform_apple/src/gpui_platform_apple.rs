@@ -24,6 +24,15 @@ pub use dispatcher::{AppleActivity, AppleDispatcher};
 pub use text_system::AppleTextSystem;
 
 #[cfg(feature = "test-support")]
+pub(crate) fn cf_retain_count(cf: *const std::ffi::c_void) -> isize {
+    unsafe extern "C" {
+        fn CFGetRetainCount(cf: *const std::ffi::c_void) -> isize;
+    }
+    // SAFETY: Caller passes a valid CoreFoundation object pointer.
+    unsafe { CFGetRetainCount(cf) }
+}
+
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod fastab_resource_fixtures {
     pub use crate::metal_renderer::fastab_resource_fixtures::*;

@@ -3486,11 +3486,11 @@ impl App {
             .and_then(|mut arena| arena.release_empty_storage())
             .unwrap_or(0);
         let fallback_arena_bytes = crate::window::release_idle_element_arena().unwrap_or(0);
-        let event_arena_bytes = self.event_arena.release_empty_storage().unwrap_or(0);
+        let _ = self.event_arena.release_empty_storage();
         Some(IdleCacheRelease {
             assets: assets.len(),
             text: self.text_system.release_idle_caches(),
-            element_arena_bytes: app_arena_bytes + fallback_arena_bytes + event_arena_bytes,
+            element_arena_bytes: app_arena_bytes + fallback_arena_bytes,
             layout_id_buffer_bytes: layout_id_buffer.capacity() * mem::size_of::<LayoutId>(),
         })
     }
@@ -4550,8 +4550,7 @@ pub(crate) mod fastab_resource_fixtures {
                 assert!(!closed_invalidator.is_dirty());
                 assert!(live_invalidator.is_dirty());
             });
-            live.update(cx, |_, window, cx| window.draw(cx).clear(cx))
-                .unwrap();
+            cx.run_until_parked();
             assert_eq!(
                 live.read_with(cx, |view, _| view.last_read).unwrap(),
                 Some(7 + cycle + 1)

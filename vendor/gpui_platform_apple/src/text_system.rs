@@ -1653,12 +1653,13 @@ pub(crate) mod fastab_resource_fixtures {
     use super::*;
 
     fn eager_family(request: &Font) -> Vec<FontKitFont> {
+        let mut seen = FxHashSet::default();
         SystemSource::new()
             .select_family_by_name(&request.family)
             .unwrap()
             .fonts()
             .iter()
-            .map(|handle| {
+            .filter_map(|handle| {
                 let mut font = handle.load().unwrap();
                 apply_features_and_fallbacks(
                     &mut font,
@@ -1667,7 +1668,8 @@ pub(crate) mod fastab_resource_fixtures {
                 )
                 .unwrap();
                 assert!(font.glyph_for_char('m').is_some());
-                font
+                let ps_name = font.postscript_name()?;
+                seen.insert(ps_name).then_some(font)
             })
             .collect()
     }

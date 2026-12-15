@@ -557,6 +557,7 @@ mod tests {
 
     #[gpui::test]
     fn blocked_worker_keeps_one_slot_and_latest_pending_batch(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let release = Arc::new(Mutex::new(release_rx));
@@ -654,6 +655,7 @@ mod tests {
 
     #[gpui::test]
     fn only_visible_rows_without_renderable_icons_request_native_work(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
             state.update(cx, |state, _| {
@@ -697,6 +699,7 @@ mod tests {
 
     #[gpui::test]
     fn late_icons_do_not_refill_hidden_or_replaced_results(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
             state.update(cx, |state, _| {
