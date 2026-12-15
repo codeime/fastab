@@ -80,7 +80,7 @@ flowchart LR
 - [x] `macos/` SwiftPM 包，CI 的 Swift 任务（测试、release 构建、真实窗口冒烟测试）。
 - [x] 主进程侧 `settings_session.rs` 与共享协议文件。
 - [x] 6 个页面（外观、通用、补全、权限、更新、关于）、首次授权页、「设置完成」页、中英双语、应用内更新。
-- [x] 界面按 SnipLite：顶部图标标签栏、520 宽、高度随页面变化、圆角卡片与彩色图标行，不用侧边栏。
+- [x] 界面按 SnipLite：顶部图标标签栏、高度随页面变化、圆角卡片与彩色图标，不用侧边栏。窗口 680 宽，双栏卡片而不是长条目列表：外观页是大预览加主题色块，权限页是并排卡片，更新与关于页以图标居中开头。
 - [x] 更新用独立弹窗：检查一有结果（有新版、已是最新、失败）就弹出，下载进度、跳过、稍后、重试都在弹窗里；从托盘检查时只出弹窗，不打开设置窗口。
 - [x] `Contents/Helpers/FastabSettings.app` 的组装、签名、安装、卸载。
 - [x] 回退开关 `app.legacySettingsWindow`：`ftab settings app.legacySettingsWindow true` 后重新打开设置，即用 GPUI 窗口。

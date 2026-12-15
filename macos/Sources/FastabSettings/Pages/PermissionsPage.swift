@@ -5,17 +5,20 @@ struct PermissionsPage: View {
     @EnvironmentObject private var model: SettingsModel
 
     var body: some View {
-        Card {
-            ForEach(Permission.allCases, id: \.self) { permission in
-                Row(
-                    (permission.symbol, permission.color), permission.title(model),
-                    needsRepair(permission) ? permission.guide(model) : permission.summary(model)
-                ) {
-                    PermissionControl(permission: permission)
-                }
+        Grid(horizontalSpacing: PageLayout.gap) {
+            GridRow {
+                ForEach(Permission.allCases, id: \.self) { card($0) }
             }
-        } note: {
-            if let error = model.state?.permissions.error { ErrorText(error) }
+        }
+        if let permissions = model.state?.permissions {
+            if permissions.accessibility.needsRepair {
+                // Where macOS keeps it, which takes more than a card's width.
+                Text(Permission.accessibility.guide(model))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let error = permissions.error { ErrorText(error) }
         }
         HStack {
             Spacer()
@@ -23,8 +26,40 @@ struct PermissionsPage: View {
         }
     }
 
-    private func needsRepair(_ permission: Permission) -> Bool {
-        model.state?.permissions[permission].needsRepair == true
+    private func card(_ permission: Permission) -> some View {
+        VStack(spacing: 10) {
+            IconTile(symbol: permission.symbol, color: permission.color, side: 44)
+                .padding(.top, 6)
+            VStack(spacing: 4) {
+                Text(permission.title(model)).font(.system(size: 13, weight: .semibold))
+                RequirementTag(permission: permission)
+            }
+            Text(permission.summary(model))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            PermissionControl(permission: permission)
+                .frame(minHeight: 24)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .cardBackground()
+    }
+}
+
+struct RequirementTag: View {
+    @EnvironmentObject private var model: SettingsModel
+    let permission: Permission
+
+    var body: some View {
+        Text(permission.isRequired ? model.text("Required", "必需") : model.text("Optional", "非必选"))
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.15)) }
     }
 }
 

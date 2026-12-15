@@ -18,7 +18,6 @@ public enum Symbol: String, CaseIterable, Sendable {
     case checkSeal = "checkmark.seal.fill"
     case clock = "clock.fill"
     case document = "doc.text.fill"
-    case download = "arrow.down.circle.fill"
     case ellipsis
     case feedback = "exclamationmark.bubble.fill"
     case fuzzy = "text.magnifyingglass"

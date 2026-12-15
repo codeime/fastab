@@ -22,7 +22,9 @@ struct SettingsRoot: View {
 }
 
 enum PageLayout {
-    static let width: CGFloat = 520
+    static let width: CGFloat = 680
+    /// Between tiles.
+    static let gap: CGFloat = 12
 }
 
 /// A page at its natural height, which is what the window is sized to.
@@ -40,10 +42,12 @@ struct PageContent: View {
             case .about: AboutPage()
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 24)
+        .padding(.horizontal, 28)
+        .padding(.top, 22)
+        .padding(.bottom, 36)
         .frame(width: PageLayout.width, alignment: .leading)
+        // Tiles fill the height of their row, not all the height on offer.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

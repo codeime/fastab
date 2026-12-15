@@ -101,15 +101,7 @@ struct GatePage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(permission.title(model)).fontWeight(.medium)
-                            Text(
-                                permission.isRequired
-                                    ? model.text("Required", "必需") : model.text("Optional", "非必选")
-                            )
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .overlay { Capsule().strokeBorder(.separator) }
+                            RequirementTag(permission: permission)
                         }
                         Text(permission.summary(model))
                             .font(.caption)

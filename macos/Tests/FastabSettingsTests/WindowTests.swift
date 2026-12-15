@@ -14,7 +14,25 @@ final class WindowTests: XCTestCase {
             .appendingPathComponent("../../../crates/fastab_desktop/testdata/settings-protocol.json")
             .standardizedFileURL
         let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
-        let part = try XCTUnwrap(fixture?[name])
+        var part = try XCTUnwrap(fixture?[name] as? [String: Any])
+        if var hello = part["Hello"] as? [String: Any], var themes = hello["themes"] as? [[String: Any]] {
+            // As many as the app has, in colors that can be told apart.
+            let dark = themes[1]
+            for (index, id) in (["light", "dark"] + (1...8).map { "theme-\($0)" }).enumerated() {
+                var theme = dark
+                theme["id"] = id
+                theme["name"] = ["en": id, "zh": id]
+                let light = index % 2 == 0
+                theme["popup"] = [
+                    "background": light ? 0xf8f8f8 : 0x202830 + index * 0x080000, "border": 0x808080,
+                    "text": light ? 0x202020 : 0xe0e0e0, "muted": 0x909090, "selected": 0x3070d0,
+                    "selectedText": 0xffffff,
+                ]
+                themes.append(theme)
+            }
+            hello["themes"] = themes
+            part["Hello"] = hello
+        }
         return try JSONDecoder().decode(HostMessage.self, from: JSONSerialization.data(withJSONObject: part))
     }
 
@@ -26,7 +44,7 @@ final class WindowTests: XCTestCase {
             throw XCTSkip("the fixture changed")
         }
         state.settings["dashboard.language"] = .string(language)
-        state.settings["autocomplete.theme"] = .string("nord")
+        state.settings["autocomplete.theme"] = .string("dark")
         state.permissions = Permissions(accessibility: .ready, shell: .ready, inputMethod: .missing)
         state.update.phase = .idle
         state.update.release = nil
