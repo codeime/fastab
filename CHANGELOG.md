@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1
+
+- perf: upgraded the native UI engine to GPUI 0.3.0 (standalone) and Rust 1.100.0, using direct Metal path rendering without intermediate MSAA textures, modern `objc2-metal` / `objc2-core-video` bindings, and CoreText sized-font caching.
+- perf: precompiled Metal shaders at build time (`shaders.metallib`), switched `CAMetalLayer` to double buffering, shrank initial Metal instance buffers (256 KiB), sprite atlas textures (512×512), and GPUI arenas (128 KiB), and slimmed the Settings process Tokio runtime — bringing idle desktop footprint to ~18 MB and open Settings footprint to ~33 MB.
+- fix: improved macOS 27 window background blur compatibility and upstream CoreFoundation / Metal atlas resource handling while preserving all idle-memory reclamation optimizations.
+
 ## v1.0.1-beta.2
 
 - perf: significantly reduced Settings window and overlay memory usage by precompiling Metal shaders at build time (`shaders.metallib`), switching `CAMetalLayer` to double buffering, shrinking initial Metal instance buffers (256 KiB), sprite atlas textures (512×512), and GPUI arenas (128 KiB), and using a leaner single-worker Tokio runtime for the Settings process.

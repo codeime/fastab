@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1
+
+- 性能：原生界面引擎升级至独立开源的 GPUI 0.3.0 与 Rust 1.100.0，采用 Metal 直接路径渲染（不再分配中间 MSAA 纹理）、现代化 `objc2-metal` / `objc2-core-video` 绑定以及 CoreText 字体尺寸缓存。
+- 性能：改为构建期预编译 Metal 着色器（`shaders.metallib`）、`CAMetalLayer` 改为双缓冲、缩小初始 Metal 实例缓冲（256 KiB）、图集尺寸（512×512）和 GPUI Arena 块大小（128 KiB），并精简设置进程 Tokio 线程数——实测常驻主进程约 18 MB，打开设置窗口约 33 MB（关闭即归零）。
+- 修复：改进 macOS 27 窗口背景模糊兼容性与上游 CoreFoundation / Metal 图集资源管理，同时完整保留全部空闲内存回收优化。
+
 ## v1.0.1-beta.2
 
 - 性能：大幅降低设置窗口与补全弹窗的内存占用——改为构建期预编译 Metal 着色器（`shaders.metallib`，不再在运行期拉起 Metal 编译器）、`CAMetalLayer` 改为双缓冲、缩小初始 Metal 实例缓冲（256 KiB）、图集尺寸（512×512）和 GPUI Arena 块大小（128 KiB），并为设置进程精简 Tokio 运行时线程数。
