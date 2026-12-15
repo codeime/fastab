@@ -15,18 +15,19 @@ float seg(vec2 p,vec2 a,vec2 b){vec2 q=p-a,d=b-a;return length(q-d*clamp(dot(q,d
 // the simplified drawing for 32 px and below
 bool S(){return small>.5;}
 // the glass: center, half size, corner radius. Its left edge is the arrow tip (x 311).
-vec2 PC(){return S()?vec2(583,600):vec2(561,612);} vec2 PH(){return S()?vec2(250,194):vec2(250,184);} float PR(){return S()?70.:58.;}
+vec2 PC(){return S()?vec2(583,598):vec2(561,602);} vec2 PH(){return S()?vec2(250,194):vec2(250,184);} float PR(){return S()?70.:58.;}
 // the bolt: center and scale
 vec2 BC(){return PC()+vec2(0,-6.);} float BS(){return S()?.94:.82;}
 // SnipLite's bolt, measured from its icon around (512,506)
 float bolt(vec2 p){p=(p-BC())/BS();vec2 v[7];v[0]=vec2(85,-182);v[1]=vec2(107,-178);v[2]=vec2(20,-30);v[3]=vec2(140,-10);v[4]=vec2(-99,181);v[5]=vec2(-23,24);v[6]=vec2(-138,4);
  float d=dot(p-v[0],p-v[0]),s=1.;for(int i=0,j=6;i<7;j=i,i++){vec2 e=v[j]-v[i],w=p-v[i];vec2 b=w-e*clamp(dot(w,e)/dot(e,e),0.,1.);d=min(d,dot(b,b));bvec3 c=bvec3(p.y>=v[i].y,p.y<v[j].y,e.x*w.y>e.y*w.x);if(all(c)||all(not(c)))s=-s;}
  return s*sqrt(d)*BS();}
-// end of the prompt line, half the arrow stroke, half the line stroke
-const float LX=545., CW=19., LW=12.5;
-float strokes(vec2 p){if(S())return min(seg(p,vec2(219,216),vec2(305,288)),seg(p,vec2(305,288),vec2(219,360)))-28.;
- float t=311.-CW;float c=min(seg(p,vec2(t-70.,241),vec2(t,303)),seg(p,vec2(t,303),vec2(t-70.,365)))-CW;
- return min(c,seg(p,vec2(366,CW+365.-LW),vec2(LX,CW+365.-LW))-LW);}
+// end of the prompt line, half the arrow stroke, half the line stroke, then the centers of the arrow,
+// the line and the small drawing's arrow. The line sits a little low, as a cursor does.
+const float LX=545., CW=19., LW=12.5, AY=314., LY=354., SY=300.;
+float strokes(vec2 p){if(S())return min(seg(p,vec2(219,SY-72.),vec2(305,SY)),seg(p,vec2(305,SY),vec2(219,SY+72.)))-28.;
+ float t=311.-CW;float c=min(seg(p,vec2(t-70.,AY-62.),vec2(t,AY)),seg(p,vec2(t,AY),vec2(t-70.,AY+62.)))-CW;
+ return min(c,seg(p,vec2(366,LY),vec2(LX,LY))-LW);}
 float aa(float d){return clamp(.5-d,0.,1.);}
 float sh(float d,float b){return 1.-smoothstep(-b,b,d);}
 float band(float x,float a,float b,float f){return smoothstep(a-f,a+f,x)*(1.-smoothstep(b-f,b+f,x));}
