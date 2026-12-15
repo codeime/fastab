@@ -2155,7 +2155,9 @@ mod tests {
         });
         let view = cx.new(|_| SuggestionList::new(overlay.clone()));
         let draw = |cx: &mut gpui::VisualTestContext| {
-            cx.draw(point(px(0.), px(0.)), size(px(400.), px(220.)), |_, _| view.clone());
+            cx.draw(point(px(0.), px(0.)), size(px(400.), px(220.)), |_, _| {
+                view.clone().into_any_element()
+            });
         };
         draw(cx);
         assert_eq!(calls.lock().unwrap().len(), 1);
@@ -2283,7 +2285,9 @@ mod tests {
                 vertical: vertical.clone(),
             });
             let draw = |cx: &mut gpui::VisualTestContext| {
-                cx.draw(point(px(0.), px(0.)), size(px(160.), px(40.)), |_, _| view.clone());
+                cx.draw(point(px(0.), px(0.)), size(px(160.), px(40.)), |_, _| {
+                    view.clone().into_any_element()
+                });
             };
             let wheel = |cx: &mut gpui::VisualTestContext, x, y| {
                 cx.simulate_event(ScrollEvent {
