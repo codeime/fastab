@@ -12,7 +12,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
 parking_lot.workspace = true
 raw-window-handle = "0.6"
 serde.workspace = true
@@ -20,7 +21,8 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch = "0.2.0"
@@ -34,3 +36,7 @@ objc2-app-kit = { workspace = true, features = [
     "NSView",
 ] }
 objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "0.3.0", features = ["test-support", "runtime_shaders", "font-kit"] }
+gpui_platform_macos = { version = "0.3.0", features = ["test-support"] }

@@ -144,10 +144,12 @@ mod macos {
                     MenuItem::separator(),
                     MenuItem::action(format!("Quit {PRODUCT_NAME}"), Quit),
                 ],
+                disabled: false,
             },
             Menu {
                 name: "File".into(),
                 items: vec![MenuItem::action("Close Window", CloseWindow)],
+                disabled: false,
             },
             Menu {
                 name: "Edit".into(),
@@ -162,6 +164,7 @@ mod macos {
                     MenuItem::os_action("Paste", Paste, OsAction::Paste),
                     MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
                 ],
+                disabled: false,
             },
             Menu {
                 name: "Window".into(),
@@ -171,6 +174,7 @@ mod macos {
                     MenuItem::separator(),
                     MenuItem::action("Bring All to Front", BringAllToFront),
                 ],
+                disabled: false,
             },
             Menu {
                 name: "Help".into(),
@@ -179,6 +183,7 @@ mod macos {
                     MenuItem::action("Release Notes", OpenReleaseNotes),
                     MenuItem::action("Report an Issue", ReportIssue),
                 ],
+                disabled: false,
             },
         ]);
         finish_native_menu();

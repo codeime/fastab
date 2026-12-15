@@ -654,7 +654,7 @@ fn evaluate_inner(
             let item = ev(item, locals)?;
             // Take the binding instead of copying it: a push loop must not
             // clone the whole array once per element.
-            let mut items = locals.remove(name).map(into_array).unwrap_or_default();
+            let mut items = locals.remove(name).map_or_default(into_array);
             items.push(item);
             let length = items.len() as i64;
             locals.insert(name.clone(), TypedValue::Array(items));
@@ -672,7 +672,7 @@ fn evaluate_inner(
                 .collect(),
         )),
         TypedExpr::ArrayShift { name } => {
-            let mut items = locals.remove(name).map(into_array).unwrap_or_default();
+            let mut items = locals.remove(name).map_or_default(into_array);
             let first = if items.is_empty() {
                 TypedValue::Null
             } else {

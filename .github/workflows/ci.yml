@@ -229,7 +229,7 @@ jobs:
           if cargo clippy --locked --workspace --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_overlay_spike --exclude fastab_term2 --color never -- -D warnings 2>&1 | tee target/clippy.log; then
             exit 0
           fi
-          body="$(grep -E -A10 '^(error|warning)' target/clippy.log | head -200 | awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }')"
+          body="$(grep -E -A10 '^error' target/clippy.log | head -200 | awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }')"
           echo "::error title=clippy::${body}"
           exit 1
 

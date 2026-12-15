@@ -9,15 +9,12 @@
 use fastab_gpui::{
     OVERLAY_WINDOW_TITLE, OverlayState, SuggestionItem, open_overlay_window_with_visibility, set_overlay_visible_titled,
 };
-use gpui::{
-    App, AppContext as _, Application, KeyBinding, Menu, MenuItem, WindowOptions, actions, div, prelude::*, px, rgb,
-    size,
-};
+use gpui::{App, AppContext as _, KeyBinding, Menu, MenuItem, WindowOptions, actions, div, prelude::*, px, rgb, size};
 
 actions!(spike, [Quit, MoveUp, MoveDown, HideOverlay]);
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("escape", HideOverlay, None),
@@ -27,6 +24,7 @@ fn main() {
         cx.set_menus(vec![Menu {
             name: "Easy Complete Overlay".into(),
             items: vec![MenuItem::action("Quit", Quit)],
+            disabled: false,
         }]);
 
         let state = cx.new(|_| {
@@ -69,7 +67,7 @@ fn main() {
 
         // A tiny companion window so the spike has a focused app surface for keybindings.
         let bounds = gpui::Bounds::centered(None, size(px(280.), px(72.)), cx);
-        cx.open_window(
+        cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {

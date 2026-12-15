@@ -27,8 +27,9 @@ pub enum PermId {
     InputMethod,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PermReady {
+    #[default]
     Checking,
     Ready,
     Missing,
@@ -48,12 +49,6 @@ pub struct PermissionSnapshot {
     /// Set on the post-repair required snapshot so a late IME fill-in cannot
     /// clear an in-flight Grant / Fix All.
     pub completes_repair: bool,
-}
-
-impl Default for PermReady {
-    fn default() -> Self {
-        Self::Checking
-    }
 }
 
 impl PermissionSnapshot {

@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use fastab_log::{LogArgs, initialize_logging};
 use fastab_util::directories;
-use gpui::{App, AppContext as _, Application, Entity};
+use gpui::{App, AppContext as _, Entity};
 use serde::{Deserialize, Serialize};
 use tao::event_loop::ControlFlow;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader as AsyncBufReader};
@@ -306,7 +306,7 @@ pub(crate) fn run_window_process(socket: &Path, runtime: &tokio::runtime::Runtim
     // Entered rather than `block_on`, for the reason in `main`.
     let _runtime = runtime.enter();
     // The window's icons are SVGs, which GPUI loads through its asset source.
-    let application = Application::new().with_assets(crate::settings_ui::SettingsAssets);
+    let application = gpui_platform::application().with_assets(crate::settings_ui::SettingsAssets);
     let reopen = proxy.clone();
     application.on_reopen(move |_cx| {
         reopen
@@ -322,7 +322,7 @@ pub(crate) fn run_window_process(socket: &Path, runtime: &tokio::runtime::Runtim
             crate::webview::menu::install_actions(cx, proxy.clone());
             crate::webview::menu::install_native(cx);
         }
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             // GPUI notifies before the removed window finishes dropping.
             cx.defer(exit_when_idle);
         })
@@ -360,15 +360,11 @@ fn read_host_messages(stream: UnixStream, proxy: &EventLoopProxy) {
 fn pump_events(host: Entity<SettingsHost>, event_rx: EventLoopReceiver, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(event) = event_rx.recv_queued().await {
-            let result = event.dispatch(|event, _sequence| {
+            event.dispatch(|event, _sequence| {
                 cx.update(|cx| {
                     host.update(cx, |host, cx| host.dispatch(event, cx));
-                })
+                });
             });
-            if let Err(err) = result {
-                error!(%err, "GPUI app released while dispatching a Settings event");
-                break;
-            }
         }
     })
     .detach();
@@ -389,8 +385,7 @@ fn exit_when_idle(cx: &mut App) {
             if cx.windows().is_empty() {
                 cx.quit();
             }
-        })
-        .ok();
+        });
     })
     .detach();
 }

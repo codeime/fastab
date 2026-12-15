@@ -5,9 +5,36 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use apple_bundle::prelude::{InfoPlist as AppleInfoPlist, *};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AppleInfoPlist {
+    #[serde(rename = "CFBundleDevelopmentRegion")]
+    bundle_development_region: String,
+    #[serde(rename = "CFBundleExecutable")]
+    bundle_executable: String,
+    #[serde(rename = "CFBundleIdentifier")]
+    bundle_identifier: String,
+    #[serde(rename = "CFBundleVersion")]
+    bundle_version: String,
+    #[serde(rename = "CFBundleInfoDictionaryVersion")]
+    bundle_info_dictionary_version: String,
+    #[serde(rename = "CFBundleShortVersionString")]
+    bundle_short_version_string: String,
+    #[serde(rename = "NSHumanReadableCopyright")]
+    human_readable_copyright: String,
+    #[serde(rename = "CFBundleName")]
+    bundle_name: String,
+    #[serde(rename = "CFBundlePackageType")]
+    bundle_package_type: String,
+    #[serde(rename = "LSBackgroundOnly")]
+    background_only: bool,
+    #[serde(rename = "NSSupportsSuddenTermination")]
+    supports_sudden_termination: bool,
+    #[serde(rename = "LSMinimumSystemVersion")]
+    minimum_system_version: String,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CargoToml {
@@ -420,45 +447,18 @@ fn main() {
 
     let properties = InfoPlist {
         apple: AppleInfoPlist {
-            localization: Localization {
-                bundle_development_region: Some("en".to_owned()),
-                ..Default::default()
-            },
-            launch: Launch {
-                bundle_executable: Some(env!("CARGO_PKG_NAME").to_owned()),
-                ..Default::default()
-            },
-            identification: Identification {
-                bundle_identifier: bundle.bundle_identifier,
-                ..Default::default()
-            },
-            bundle_version: BundleVersion {
-                bundle_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-                bundle_info_dictionary_version: Some("6.0".to_string()),
-                bundle_short_version_string: Some(env!("CARGO_PKG_VERSION").to_string()),
-                human_readable_copyright: Some("Copyright © 2026 Fastab contributors".to_owned()),
-            },
-            naming: Naming {
-                bundle_name: Some(bundle.bundle_name),
-                ..Default::default()
-            },
-            categorization: Categorization {
-                bundle_package_type: Some("APPL".to_owned()),
-                ..Default::default()
-            },
-            background_execution: BackgroundExecution {
-                background_only: Some(true),
-                ..Default::default()
-            },
-            termination: Termination {
-                supports_sudden_termination: Some(true),
-                ..Default::default()
-            },
-            operating_system_version: OperatingSystemVersion {
-                minimum_system_version: Some("10.13".to_string()),
-                ..Default::default()
-            },
-            ..Default::default()
+            bundle_development_region: "en".to_owned(),
+            bundle_executable: env!("CARGO_PKG_NAME").to_owned(),
+            bundle_identifier: bundle.bundle_identifier,
+            bundle_version: env!("CARGO_PKG_VERSION").to_string(),
+            bundle_info_dictionary_version: "6.0".to_string(),
+            bundle_short_version_string: env!("CARGO_PKG_VERSION").to_string(),
+            human_readable_copyright: "Copyright © 2026 Fastab contributors".to_owned(),
+            bundle_name: bundle.bundle_name,
+            bundle_package_type: "APPL".to_owned(),
+            background_only: true,
+            supports_sudden_termination: true,
+            minimum_system_version: "10.13".to_string(),
         },
         input_method: bundle.input_method,
         fastab: FastabKeys {

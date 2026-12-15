@@ -146,14 +146,12 @@ macro_rules! doctor_warning {
         DoctorError::warning(format!($($arg)*))
     }}
 }
-pub(crate) use doctor_warning;
 
 macro_rules! doctor_error {
     ($($arg:tt)*) => {{
         DoctorError::error(format!($($arg)*))
     }}
 }
-pub(crate) use doctor_error;
 
 #[allow(unused_macros)]
 macro_rules! doctor_fix {
@@ -166,7 +164,6 @@ macro_rules! doctor_fix {
         }
     };
 }
-pub(crate) use doctor_fix;
 
 macro_rules! doctor_fix_async {
     ({ reason: $reason:expr,fix: $fix:expr }) => {

@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use fastab_engine::{EngineClient, default_specs_dir};
 #[cfg(target_os = "macos")]
 use fastab_integrations::input_method::InputMethod;
-use gpui::{App, Application, Entity};
+use gpui::{App, Entity};
 use muda::MenuEvent;
 use tao::event_loop::ControlFlow;
 #[cfg(target_os = "macos")]
@@ -551,15 +551,11 @@ pub fn run(host: Entity<DesktopHost>, event_rx: crate::event_loop::EventLoopRece
         let executor = cx.background_executor().clone();
         let mut dispatched = 0;
         while let Ok(event) = event_rx.recv_queued().await {
-            let result = event.dispatch(|event, sequence| {
+            event.dispatch(|event, sequence| {
                 cx.update(|cx| {
                     host.update(cx, |host, cx| host.dispatch(event, sequence, cx));
-                })
+                });
             });
-            if let Err(err) = result {
-                error!(%err, "GPUI app released while dispatching desktop event");
-                break;
-            }
             dispatched += 1;
             if dispatched == 64 {
                 // A zero-duration GPUI timer is immediately ready. A real
@@ -602,7 +598,7 @@ fn should_show_settings_after_launch(
 pub fn start_application(
     setup: impl FnOnce(&mut App) -> anyhow::Result<(Entity<DesktopHost>, crate::event_loop::EventLoopReceiver)> + 'static,
 ) -> anyhow::Result<()> {
-    let application = Application::new();
+    let application = gpui_platform::application();
     let reopen_proxy: Rc<RefCell<Option<EventLoopProxy>>> = Rc::new(RefCell::new(None));
     let reopen_proxy_for_callback = reopen_proxy.clone();
     application.on_reopen(move |_cx| {

@@ -109,14 +109,18 @@ impl FileIconCache {
             let mut changed = false;
             let len = state.items.len();
             if let Some(prev) = previous_range {
-                for index in prev.start.min(len)..prev.end.min(len) {
-                    if !range.contains(&index) && state.items[index].icon_png.take().is_some() {
+                let start = prev.start.min(len);
+                let end = prev.end.min(len);
+                for (offset, item) in state.items[start..end].iter_mut().enumerate() {
+                    let index = start + offset;
+                    if !range.contains(&index) && item.icon_png.take().is_some() {
                         changed = true;
                     }
                 }
             }
-            for index in range.start..range.end.min(len) {
-                let item = &mut state.items[index];
+            let start = range.start.min(len);
+            let end = range.end.min(len);
+            for item in &mut state.items[start..end] {
                 let image = if needs_native_icon(item) {
                     self.lookup(cwd, &item.name, &item.kind, &mut uncached)
                 } else {
@@ -501,7 +505,7 @@ fn decode_icon(bytes: &[u8]) -> Option<Arc<RenderImage>> {
         source
     };
     let mut pixels = source.into_rgba8();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
@@ -531,7 +535,7 @@ fn release_atlas_images(images: Vec<Arc<RenderImage>>, slot: &Mutex<Option<Overl
             // draw does not present; the hidden root is an empty div. Already
             // committed Metal commands retain their own texture references.
             window.refresh();
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
             for image in &images {
                 let _ = window.drop_image(image.clone());
             }
@@ -553,6 +557,7 @@ mod tests {
 
     #[gpui::test]
     fn blocked_worker_keeps_one_slot_and_latest_pending_batch(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let release = Arc::new(Mutex::new(release_rx));
@@ -650,6 +655,7 @@ mod tests {
 
     #[gpui::test]
     fn only_visible_rows_without_renderable_icons_request_native_work(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
             state.update(cx, |state, _| {
@@ -693,6 +699,7 @@ mod tests {
 
     #[gpui::test]
     fn late_icons_do_not_refill_hidden_or_replaced_results(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
             state.update(cx, |state, _| {

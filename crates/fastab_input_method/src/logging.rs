@@ -75,8 +75,7 @@ pub fn enabled(level: Level) -> bool {
 pub fn write(level: Level, args: std::fmt::Arguments<'_>) {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_millis())
-        .unwrap_or_default();
+        .map_or_default(|since| since.as_millis());
     let mut guard = SINK.lock().unwrap_or_else(|err| err.into_inner());
     if let Some(file) = guard.as_mut() {
         let _ = writeln!(file, "{millis} {} {args}", level.label());

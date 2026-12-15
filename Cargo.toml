@@ -12,6 +12,8 @@ default-members = ["crates/fastab_cli"]
 
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
 
 [workspace.package]
 authors = ["Fastab Contributors"]
@@ -165,14 +167,18 @@ webpki-roots = "=0.26.8"
 
 
 [workspace.lints.rust]
-future_incompatible = "warn"
+future_incompatible = { level = "warn", priority = -1 }
+# eyre 0.6's `bail!` macro expands with a trailing semicolon in expression position.
+semicolon_in_expressions_from_non_local_macros = "allow"
 # Set by fastab_input_method's build script for the build_identity leaf it
 # includes by #[path]; fastab_util compiles the same file without it.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(build_identity_from_bundle)"] }
-nonstandard_style = "warn"
-rust_2018_idioms = "warn"
+nonstandard_style = { level = "warn", priority = -1 }
+rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
+collapsible_if = "allow"
+collapsible_match = "allow"
 await_holding_lock = "warn"
 char_lit_as_u8 = "warn"
 checked_conversions = "warn"
@@ -238,6 +244,7 @@ useless_transmute = "warn"
 verbose_file_reads = "warn"
 zero_sized_map_values = "warn"
 uninlined_format_args = "allow"
+manual_is_multiple_of = "allow"
 
 # Tuned for fast local iteration (`cargo build --release`, `cargo run --release`).
 [profile.release]

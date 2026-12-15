@@ -2,6 +2,7 @@
 // Mega yikes on this.
 #![allow(deprecated)]
 #![allow(unsafe_op_in_unsafe_fn)]
+#![allow(clippy::collapsible_if, clippy::collapsible_match)]
 
 pub mod accessibility;
 mod accessibility_guide;

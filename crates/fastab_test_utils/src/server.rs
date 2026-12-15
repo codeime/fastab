@@ -151,7 +151,7 @@ mod tests {
             .with_mock_response(Method::GET, test_path.clone(), test_response.clone())
             .spawn_listener();
 
-        let response = reqwest::get(format!("http://{}{}", &test_server_addr, &test_path))
+        let response = reqwest::get(format!("http://{test_server_addr}{test_path}"))
             .await
             .unwrap()
             .text()
@@ -164,7 +164,7 @@ mod tests {
         std::mem::drop(test_server_addr);
         // wait for the task to complete
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let response = reqwest::get(format!("http://{}{}", &addr, &test_path)).await;
+        let response = reqwest::get(format!("http://{addr}{test_path}")).await;
         assert!(response.is_err());
     }
 }

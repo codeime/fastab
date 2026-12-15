@@ -34,6 +34,8 @@ const localThirdPartyCrates = new Set([
   "accessibility-sys",
   "alacritty_terminal",
   "gpui",
+  "gpui_platform_apple",
+  "gpui_platform_macos",
 ]);
 const licenseNamePattern = /^(?:licen[cs]e|copying|notice|copyright)(?:[._-].*)?$/i;
 const mitLicenseTerms = `MIT License

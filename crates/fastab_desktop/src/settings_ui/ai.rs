@@ -1546,7 +1546,7 @@ impl AiSettings {
             .child(label)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if !disabled {
-                    click_focus.focus(window);
+                    click_focus.focus(window, cx);
                     click_entity.update(cx, |this, cx| {
                         if !this.busy && !this.load_failed && (!deleting || (!this.save_running && !this.save_pending))
                         {
@@ -1595,9 +1595,9 @@ impl AiSettings {
             .child(super::toggle("jev-enable-switch".into(), checked, chrome, move |cx| {
                 click_entity.update(cx, |this, cx| this.toggle_enabled(cx));
             }))
-            .on_mouse_down(MouseButton::Left, move |_, window, _| {
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if !disabled {
-                    click_focus.focus(window);
+                    click_focus.focus(window, cx);
                 }
             })
             .on_key_down(move |event, _, cx| {

@@ -356,8 +356,7 @@ pub(super) fn fnm_list(stdout: &str) -> AdapterResult {
             let original = js_to_string(entry.get("original"));
             let latest_original = latest
                 .get(&major.to_string())
-                .map(|item| js_to_string(item.get("original")))
-                .unwrap_or_default();
+                .map_or_default(|item| js_to_string(item.get("original")));
             (major % 2 == 0 || major == even_major - 1 || major == even_major + 1) && original == latest_original
         })
         .cloned()
@@ -381,8 +380,7 @@ pub(super) fn fnm_list(stdout: &str) -> AdapterResult {
                 let major = entry.get("major").and_then(JsonValue::as_i64).unwrap_or(0);
                 let latest_original = latest
                     .get(&major.to_string())
-                    .map(|item| js_to_string(item.get("original")))
-                    .unwrap_or_default();
+                    .map_or_default(|item| js_to_string(item.get("original")));
                 if let Some(lts) = entry.get("ltsName").and_then(JsonValue::as_str) {
                     if !lts.is_empty() && latest_original == original {
                         return suggestion_object(
@@ -472,8 +470,7 @@ pub(super) fn tldr_pages(stdout: &str) -> AdapterResult {
                 let name = line
                     .split(' ')
                     .next_back()
-                    .map(|part| js_slice(part, 0, Some(-3)))
-                    .unwrap_or_default();
+                    .map_or_default(|part| js_slice(part, 0, Some(-3)));
                 suggestion_object(
                     name,
                     &[
@@ -1589,10 +1586,7 @@ pub(super) fn deno_docs(stdout: &str, tokens: &[String]) -> AdapterResult {
                     return false;
                 }
             }
-            if !show_private && node.get("declarationKind").and_then(JsonValue::as_str) == Some("private") {
-                return false;
-            }
-            true
+            show_private || node.get("declarationKind").and_then(JsonValue::as_str) != Some("private")
         })
         .collect();
     let mut seen = HashSet::new();

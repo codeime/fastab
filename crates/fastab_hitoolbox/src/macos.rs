@@ -390,9 +390,7 @@ mod tests {
     }
 
     fn read_back(key: &str) -> Vec<(Option<String>, Option<String>)> {
-        copy_list(TEST_DOMAIN, key)
-            .map(|list| list.iter().map(|item| entry_strings(*item)).collect())
-            .unwrap_or_default()
+        copy_list(TEST_DOMAIN, key).map_or_default(|list| list.iter().map(|item| entry_strings(*item)).collect())
     }
 
     /// A null value deletes the key, which is how the scratch domain is left

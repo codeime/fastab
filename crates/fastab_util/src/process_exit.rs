@@ -6,22 +6,14 @@
 //! while the processes stay up.
 
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{FromRawFd, OwnedFd};
 
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 /// Resolves when the first of its processes exits, or at once when one was
 /// already gone as it was registered.
-pub struct ExitWatch(Option<AsyncFd<Queue>>);
-
-struct Queue(OwnedFd);
-
-impl AsRawFd for Queue {
-    fn as_raw_fd(&self) -> RawFd {
-        self.0.as_raw_fd()
-    }
-}
+pub struct ExitWatch(Option<AsyncFd<OwnedFd>>);
 
 impl ExitWatch {
     /// Registers every pid. Must be called inside a tokio runtime, with at
@@ -33,7 +25,7 @@ impl ExitWatch {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: `raw` is a descriptor we just created and nobody else owns.
-        let queue = Queue(unsafe { OwnedFd::from_raw_fd(raw) });
+        let queue = unsafe { OwnedFd::from_raw_fd(raw) };
         for &pid in pids {
             let Ok(ident) = libc::uintptr_t::try_from(pid) else {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -56,7 +48,10 @@ impl ExitWatch {
                 return Err(error);
             }
         }
-        Ok(Self(Some(AsyncFd::with_interest(queue, Interest::READABLE)?)))
+        // SAFETY: `queue` is an `OwnedFd` whose descriptor stays valid and is
+        // not closed until the `AsyncFd` itself drops.
+        let async_fd = unsafe { AsyncFd::register_with_interest(queue, Interest::READABLE)? };
+        Ok(Self(Some(async_fd)))
     }
 
     /// Resolves once one of the processes has exited.

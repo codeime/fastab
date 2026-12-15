@@ -844,8 +844,10 @@ fn launch_shell(command: Option<&[String]>) -> Result<()> {
         }
     }
 
-    execvp(&cargs[0], &cargs).expect("Failed to execvp");
-    unreachable!()
+    match execvp(&cargs[0], &cargs) {
+        Ok(infallible) => match infallible {},
+        Err(err) => panic!("Failed to execvp: {err}"),
+    }
 }
 
 fn figterm_main(command: Option<&[String]>) -> Result<()> {

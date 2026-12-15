@@ -2286,8 +2286,7 @@ fn apply_complete_result(
             let (current_arg_name, current_arg_description) = result
                 .current_arg
                 .as_ref()
-                .map(|arg| (arg.name.clone(), arg.description.clone()))
-                .unwrap_or_default();
+                .map_or_default(|arg| (arg.name.clone(), arg.description.clone()));
             let mut hide_for_new_arg = false;
             let mut items = Vec::with_capacity(result.suggestions.len());
             for s in result.suggestions {
@@ -2728,10 +2727,8 @@ fn closed_shell_quote_inner(raw_search: &str) -> Option<(ShellQuoteKind, &str)> 
         (ShellQuoteKind::AnsiC, rest)
     } else if let Some(rest) = raw_search.strip_prefix('\'') {
         (ShellQuoteKind::Single, rest)
-    } else if let Some(rest) = raw_search.strip_prefix('"') {
-        (ShellQuoteKind::Double, rest)
     } else {
-        return None;
+        (ShellQuoteKind::Double, raw_search.strip_prefix('"')?)
     };
     let closer = match kind {
         ShellQuoteKind::Single | ShellQuoteKind::AnsiC => '\'',

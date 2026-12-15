@@ -511,7 +511,7 @@ impl SettingsWindow {
                 match left {
                     Some(0) => {
                         if let Some(handle) = handle {
-                            cx.update(|cx| close_after_setup(&handle, cx)).ok();
+                            cx.update(|cx| close_after_setup(&handle, cx));
                         }
                         break;
                     },
@@ -604,9 +604,9 @@ impl Render for SettingsWindow {
             .on_key_down(|event, window, cx| {
                 if event.keystroke.key == "tab" {
                     if event.keystroke.modifiers.shift {
-                        window.focus_prev();
+                        window.focus_prev(cx);
                     } else {
-                        window.focus_next();
+                        window.focus_next(cx);
                     }
                     cx.stop_propagation();
                 }
@@ -1247,7 +1247,7 @@ fn dropdown(
             .hover(|style| style.border_color(rgb(chrome.accent)))
             .focus(|style| style.border_color(rgb(chrome.accent)))
             .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                focus.focus(window);
+                focus.focus(window, cx);
                 click_entity.update(cx, |this, cx| {
                     if opened {
                         this.menus.menu = None;
@@ -1287,9 +1287,9 @@ fn dropdown(
                 });
                 if key == "tab" {
                     if event.keystroke.modifiers.shift {
-                        window.focus_prev();
+                        window.focus_prev(cx);
                     } else {
-                        window.focus_next();
+                        window.focus_next(cx);
                     }
                 }
                 cx.stop_propagation();
@@ -2732,7 +2732,7 @@ fn about_page(
                             let reset = entity_ver.clone();
                             cx.spawn(async move |cx| {
                                 cx.background_executor().timer(Duration::from_secs(2)).await;
-                                let _ = cx.update(|cx| {
+                                cx.update(|cx| {
                                     reset.update(cx, |this, cx| {
                                         this.copied_version = false;
                                         cx.notify();
@@ -2904,7 +2904,7 @@ fn copy_doctor(entity: &Entity<SettingsWindow>, cx: &mut App) {
     let entity = entity.clone();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(2)).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             entity.update(cx, |this, cx| {
                 this.copied_doctor = false;
                 cx.notify();
@@ -3604,7 +3604,7 @@ pub fn open_settings_window(cx: &mut App, proxy: EventLoopProxy) -> anyhow::Resu
     let compact = permissions::accessibility_is_missing();
     let (width, height) = window_size(compact);
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -3689,29 +3689,28 @@ fn start_permission_poller(handle: SettingsHandle, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(800)).await;
-            let keep_going = match cx.update(|cx| {
-                handle.update(cx, |this, _window, _cx| {
-                    // Kept running after everything is granted: a revoked
-                    // Accessibility grant must show here too, not only after
-                    // the window is opened again.
-                    if this.repairing.is_some() {
-                        // A repair owns the next permission snapshot. Starting
-                        // another check here could advance its generation and
-                        // make the repair-complete result look stale.
-                        return true;
-                    }
-                    let ax_now_ready = !permissions::accessibility_is_missing();
-                    let ax_marked_ready = this.gate.accessibility == PermReady::Ready;
-                    if ax_now_ready != ax_marked_ready {
-                        this.proxy.send_event(Event::ReloadAccessibility).ok();
-                        permissions::spawn_check(&this.proxy);
-                    }
-                    true
+            let keep_going = cx
+                .update(|cx| {
+                    handle.update(cx, |this, _window, _cx| {
+                        // Kept running after everything is granted: a revoked
+                        // Accessibility grant must show here too, not only after
+                        // the window is opened again.
+                        if this.repairing.is_some() {
+                            // A repair owns the next permission snapshot. Starting
+                            // another check here could advance its generation and
+                            // make the repair-complete result look stale.
+                            return true;
+                        }
+                        let ax_now_ready = !permissions::accessibility_is_missing();
+                        let ax_marked_ready = this.gate.accessibility == PermReady::Ready;
+                        if ax_now_ready != ax_marked_ready {
+                            this.proxy.send_event(Event::ReloadAccessibility).ok();
+                            permissions::spawn_check(&this.proxy);
+                        }
+                        true
+                    })
                 })
-            }) {
-                Ok(Ok(keep)) => keep,
-                _ => false,
-            };
+                .unwrap_or(false);
             if !keep_going {
                 break;
             }
