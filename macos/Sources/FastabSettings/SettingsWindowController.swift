@@ -67,6 +67,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func layOut(compact: Bool, animate: Bool) {
+        // Only setup giving way to the settings is animated. Another tab has its
+        // own height at once, which is how the user wants it.
+        let animate = animate && self.compact != compact
         self.compact = compact
         let old = window.frame
         let showsTabs = model.screen == .settings
