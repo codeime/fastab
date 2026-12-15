@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0-beta.1
+
+- feat: Settings are a native macOS app now, with a toolbar of tabs and a window as tall as the page on show. It runs only while the window is open. Set `app.legacySettingsWindow` to `true` to go back to the previous window.
+- feat: the result of an update check opens in its own window, with the release notes, progress, Skip and Retry.
+- feat: a new app icon, and the app's name is written Fastab everywhere. Nothing you set up or granted changes.
+- fix: a beta is no longer offered releases of another product from the same repository, and an update that needs a newer macOS is refused before anything is replaced.
+- change: macOS 13 or later is required. v1.0.x is the last version for macOS 12.
+
 ## v1.0.1
 
 - perf: upgraded the native UI engine to GPUI 0.3.0 (standalone) and Rust 1.100.0, using direct Metal path rendering without intermediate MSAA textures, modern `objc2-metal` / `objc2-core-video` bindings, and CoreText sized-font caching.
