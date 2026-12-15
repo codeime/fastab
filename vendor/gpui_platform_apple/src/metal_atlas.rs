@@ -13,8 +13,8 @@ use parking_lot::Mutex;
 use std::{borrow::Cow, ptr::NonNull, sync::Arc};
 
 const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-    width: DevicePixels(1024),
-    height: DevicePixels(1024),
+    width: DevicePixels(512),
+    height: DevicePixels(512),
 };
 
 const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {

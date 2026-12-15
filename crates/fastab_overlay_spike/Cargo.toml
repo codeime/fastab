@@ -17,4 +17,4 @@ workspace = true
 [dependencies]
 fastab_gpui = { path = "../fastab_gpui" }
 gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }

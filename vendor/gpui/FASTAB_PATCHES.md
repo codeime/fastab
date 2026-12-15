@@ -17,8 +17,8 @@ Provenance:
 
 - `src/arena.rs`:
   - `Arena::new` initializes with an empty `chunks` vector (lazy first-chunk
-    allocation on first `alloc`), avoiding eager 1 MiB allocations for idle
-    element and event arenas.
+    allocation on first `alloc`), and `App` / `ELEMENT_ARENA` use a 128 KiB
+    chunk size (auto-growing by chunk on demand) instead of 1 MiB.
   - `Arena::release_empty_storage` retires all backing chunks when no elements
     are live and `scope_depth == 0`, returning capacity bytes released.
   - `force_clear` is empty-safe; `fastab_resource_fixtures` provides the 3 arena
@@ -46,10 +46,18 @@ Provenance:
 ## Fastab patches in `vendor/gpui_platform_apple`
 
 - `src/metal_renderer.rs`:
-  - Adds monotonic `generation` tracking and `trim()` to `InstanceBufferPool`;
+  - Adds monotonic `generation` tracking and `trim()` to `InstanceBufferPool`
+    (with a 256 KiB initial buffer size that doubles on demand, down from 2 MiB);
     `MetalRenderer::drop` trims idle buffers and drops them outside the pool
     mutex so late GPU completions from a closed renderer cannot repopulate the
     pool.
+  - Uses double buffering (`setMaximumDrawableCount(2)`) instead of triple
+    buffering on `CAMetalLayer`, and `512×512` `DEFAULT_ATLAS_SIZE` in
+    `metal_atlas.rs` (down from `1024×1024`, allocating extra textures on
+    demand).
+  - Production binaries omit `runtime_shaders` so `shaders.metallib` is
+    precompiled at build time instead of invoking Apple's runtime Metal shader
+    compiler in every window process.
   - Makes `core_video_texture_cache` lazy (`SurfaceTextureCache`) so normal
     autocomplete and Settings frames that draw no video surfaces do not create a
     `CVMetalTextureCache`.

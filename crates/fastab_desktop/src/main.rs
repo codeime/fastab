@@ -121,11 +121,12 @@ fn main() -> ExitCode {
         LOG_FILE_NAME
     });
     // The desktop process is I/O bound: GPUI owns the UI thread, and the
-    // completion engine has its own worker. A worker per core just parks
-    // stacks — the same waste ecterm already stopped.
+    // completion engine has its own worker. The short-lived Settings process
+    // only needs a single background worker for file watching and updates.
+    let is_settings = cli.settings_window.is_some();
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .max_blocking_threads(8)
+        .worker_threads(if is_settings { 1 } else { 2 })
+        .max_blocking_threads(if is_settings { 2 } else { 8 })
         .thread_name("ec-tokio")
         .enable_all()
         .build()

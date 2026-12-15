@@ -60,7 +60,7 @@ flume.workspace = true
 fnv = "1.0.7"
 futures.workspace = true
 gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 image = { version = "0.25.6", default-features = false, features = ["png"] }
 muda = { version = "0.19.3", default-features = false }
 notify = "8.0.0"

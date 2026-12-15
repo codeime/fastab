@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 parking_lot.workspace = true
 raw-window-handle = "0.6"
 serde.workspace = true
