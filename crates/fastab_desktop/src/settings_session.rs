@@ -4,7 +4,7 @@
 //! id, so macOS gives it its own Accessibility answer, its own login item and
 //! its own code identity: `AXIsProcessTrusted` or `SMAppService.mainApp` asked
 //! there would describe the wrong application. Everything that has to be asked
-//! as FasTab, and every write to `settings.json`, therefore happens here, in the
+//! as Fastab, and every write to `settings.json`, therefore happens here, in the
 //! desktop app. The window sends requests and is sent whole [`State`]s back.
 //!
 //! The protocol is one JSON value per line, like the rest of

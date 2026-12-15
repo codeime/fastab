@@ -97,23 +97,23 @@ pub fn accessibility_permission_hint(major: isize, zh: bool) -> &'static str {
 pub fn accessibility_permission_hint_for_version(major: isize, minor: isize, zh: bool) -> &'static str {
     if !supports_accessibility_drag(major, minor) {
         return if zh {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后触发系统授权提示并打开系统设置 → 隐私与安全 → 系统和应用保护覆盖；失效的旧条目会先被移除，在列表中找到 FasTab（或点 + 添加）并打开开关即可。"
+            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后触发系统授权提示并打开系统设置 → 隐私与安全 → 系统和应用保护覆盖；失效的旧条目会先被移除，在列表中找到 Fastab（或点 + 添加）并打开开关即可。"
         } else {
-            "Required to read the focused terminal window and position completions. Click to raise the system prompt and open System Settings → Privacy & Security → System & App Protection Override. A stale list row is removed first; enable FasTab in the list (or add it with +)."
+            "Required to read the focused terminal window and position completions. Click to raise the system prompt and open System Settings → Privacy & Security → System & App Protection Override. A stale list row is removed first; enable Fastab in the list (or add it with +)."
         };
     }
     match (major >= ACCESSIBILITY_PANE_RENAME_MAJOR, zh) {
         (true, false) => {
-            "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Device Control and Data Access. A stale list row is removed first, then drag FasTab into the list beside the card. FasTab has its own TCC identity and can sit beside Easy Complete."
+            "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Device Control and Data Access. A stale list row is removed first, then drag Fastab into the list beside the card. Fastab has its own TCC identity and can sit beside Easy Complete."
         },
         (false, false) => {
-            "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Accessibility. A stale list row is removed first, then drag FasTab into the list beside the card. FasTab has its own TCC identity and can sit beside Easy Complete."
+            "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Accessibility. A stale list row is removed first, then drag Fastab into the list beside the card. Fastab has its own TCC identity and can sit beside Easy Complete."
         },
         (true, true) => {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置 → 隐私与安全 → 设备控制和数据访问；列表里失效的旧条目会先被移除，再把 FasTab 拖进旁边的列表。FasTab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
+            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置 → 隐私与安全 → 设备控制和数据访问；列表里失效的旧条目会先被移除，再把 Fastab 拖进旁边的列表。Fastab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
         },
         (false, true) => {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置 → 隐私与安全性 → 辅助功能；列表里失效的旧条目会先被移除，再把 FasTab 拖进旁边的列表。FasTab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
+            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置 → 隐私与安全性 → 辅助功能；列表里失效的旧条目会先被移除，再把 Fastab 拖进旁边的列表。Fastab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
         },
     }
 }
@@ -132,7 +132,7 @@ fn open_settings_url(url: &str) -> bool {
 /// one caller is [`begin_accessibility_guide`], started by the settings Grant
 /// button, and only on macOS 27.3+ (see [`supports_accessibility_drag`]),
 /// where an `.app` can no longer be dragged into the list and the prompt is
-/// how FasTab gets a row to switch on.
+/// how Fastab gets a row to switch on.
 pub fn prompt_for_accessibility() -> bool {
     unsafe {
         let prompt_key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
@@ -189,7 +189,7 @@ mod tests {
             accessibility_settings_pane_name_for_version(27, 3, false),
             "System & App Protection Override"
         );
-        assert!(!accessibility_permission_hint_for_version(27, 3, false).contains("drag FasTab"));
+        assert!(!accessibility_permission_hint_for_version(27, 3, false).contains("drag Fastab"));
         assert!(!accessibility_permission_hint_for_version(27, 3, true).contains("拖进"));
     }
 }

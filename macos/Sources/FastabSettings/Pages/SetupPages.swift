@@ -79,8 +79,8 @@ struct GatePage: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(
                     model.text(
-                        "Allow these so FasTab can show completions in your terminal.",
-                        "允许以下权限后，FasTab 才能在终端里显示补全。")
+                        "Allow these so Fastab can show completions in your terminal.",
+                        "允许以下权限后，Fastab 才能在终端里显示补全。")
                 )
                 .foregroundStyle(.secondary)
             }
@@ -102,8 +102,8 @@ struct DonePage: View {
                 .font(.largeTitle.bold())
             Text(
                 model.text(
-                    "FasTab has what it needs. Open a new terminal window to start using completions.",
-                    "FasTab 已获得所需权限，打开一个新的终端窗口即可使用补全。")
+                    "Fastab has what it needs. Open a new terminal window to start using completions.",
+                    "Fastab 已获得所需权限，打开一个新的终端窗口即可使用补全。")
             )
             .multilineTextAlignment(.center)
             .foregroundStyle(.secondary)

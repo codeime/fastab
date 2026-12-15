@@ -228,8 +228,8 @@ jobs:
           test "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" = "Fastab"
           test "$(plutil -extract CFBundleDevelopmentRegion raw -o - "$plist")" = "en"
           names="build/Fastab.app/Contents/Resources/en.lproj/InfoPlist.strings"
-          test "$(plutil -extract CFBundleName raw -o - "$names")" = "FasTab"
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$names")" = "FasTab"
+          test "$(plutil -extract CFBundleName raw -o - "$names")" = "Fastab"
+          test "$(plutil -extract CFBundleDisplayName raw -o - "$names")" = "Fastab"
 
       - name: Collect dSYMs
         if: startsWith(github.ref, 'refs/tags/')
@@ -279,7 +279,7 @@ jobs:
           trap 'hdiutil detach "$MOUNT_DIR" >/dev/null || true' EXIT
           ./scripts/verify-license-bundle.sh "$MOUNT_DIR/Fastab.app"
           names="$MOUNT_DIR/Fastab.app/Contents/Resources/en.lproj/InfoPlist.strings"
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$names")" = "FasTab"
+          test "$(plutil -extract CFBundleDisplayName raw -o - "$names")" = "Fastab"
           test ! -e "$MOUNT_DIR/Licenses"
 
       - name: Notarize DMG
@@ -479,10 +479,10 @@ jobs:
             printf '\n### What'\''s new\n\n'
             cat dist/changelog-notes.md
             printf '\n---\n\n### 安装说明\n\n'
-            printf '%s\n' "1. 下载 \`Fastab-arm64.dmg\`，打开后将 **FasTab** 拖入「应用程序」文件夹。"
+            printf '%s\n' "1. 下载 \`Fastab-arm64.dmg\`，打开后将 **Fastab** 拖入「应用程序」文件夹。"
             if [ "$SIGNING" = "true" ]; then
               cat <<'EOF'
-          2. 启动 **FasTab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
+          2. 启动 **Fastab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
           3. 重载终端配置：`exec $SHELL`
           EOF
             else
@@ -493,7 +493,7 @@ jobs:
              xattr -dr com.apple.quarantine "/Applications/Fastab.app"
              ```
 
-          3. 启动 **FasTab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
+          3. 启动 **Fastab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
           4. 重载终端配置：`exec $SHELL`
           EOF
             fi
@@ -507,10 +507,10 @@ jobs:
             fi
 
             printf '\n### Install\n\n'
-            printf '%s\n' "1. Download \`Fastab-arm64.dmg\`, open it, and drag **FasTab** to Applications."
+            printf '%s\n' "1. Download \`Fastab-arm64.dmg\`, open it, and drag **Fastab** to Applications."
             if [ "$SIGNING" = "true" ]; then
               cat <<'EOF'
-          2. Launch **FasTab**, open FasTab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
+          2. Launch **Fastab**, open Fastab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
           3. Reload your shell: `exec $SHELL`
           EOF
             else
@@ -521,7 +521,7 @@ jobs:
              xattr -dr com.apple.quarantine "/Applications/Fastab.app"
              ```
 
-          3. Launch **FasTab**, open FasTab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
+          3. Launch **Fastab**, open Fastab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
           4. Reload your shell: `exec $SHELL`
           EOF
             fi
@@ -573,7 +573,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          PRODUCT_NAME: FasTab
+          PRODUCT_NAME: Fastab
           BUILD_RESULT: ${{ job.status }}
           GH_ACTOR: ${{ github.actor }}
           GH_REF: ${{ github.ref_name }}

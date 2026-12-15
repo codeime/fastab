@@ -15,7 +15,7 @@ set -euo pipefail
 #   Default output: dist/Fastab.dmg
 
 APP_BUNDLE_NAME="Fastab.app"
-VOL_NAME="FasTab"
+VOL_NAME="Fastab"
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP="${REPO_DIR}/build/${APP_BUNDLE_NAME}"

@@ -78,7 +78,7 @@ struct UpdatesPage: View {
         case .checking:
             return model.text("Checking for updates…", "正在检查更新…")
         case .upToDate:
-            return model.text("FasTab is up to date", "已是最新版本")
+            return model.text("Fastab is up to date", "已是最新版本")
         case .available:
             let version = update.release?.version ?? ""
             return model.text("New version available: v\(version)", "有新版本可用：v\(version)")

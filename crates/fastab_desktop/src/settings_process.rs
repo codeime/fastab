@@ -96,7 +96,7 @@ pub(crate) enum HelperMessage {
     ReloadAccessibility,
     /// Sparkle lives in the desktop app, which is what it replaces.
     CheckForUpdates,
-    /// "Quit FasTab" in the window's menu means the whole app.
+    /// "Quit Fastab" in the window's menu means the whole app.
     Quit,
 }
 

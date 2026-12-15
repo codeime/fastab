@@ -5,7 +5,7 @@ set -euo pipefail
 # Fastab-only. Easy Complete is a sibling product and is left installed.
 
 APP_NAME="fastab"
-APP_DISPLAY="FasTab"
+APP_DISPLAY="Fastab"
 APP_BUNDLE_NAME="Fastab.app"
 BUNDLE_ID="app.fastab"
 IME_BUNDLE_ID="app.fastab.inputmethod"
@@ -33,12 +33,12 @@ if [[ "${1:-}" != "--yes" ]]; then
   echo "  • /Applications/${APP_BUNDLE_NAME}"
   echo "  • ${IME_SYMLINK}"
   echo "  • ${PLIST_PATH}"
-  echo "  • ${LOCAL_BIN}/ftab, FasTab's fterm/fastabterm links, and <shell> (fterm/fastabterm) copies"
+  echo "  • ${LOCAL_BIN}/ftab, Fastab's fterm/fastabterm links, and <shell> (fterm/fastabterm) copies"
   echo "  • ${APP_SUPPORT}/"
   echo "  • ${CACHE_DIR}/"
   echo "  • ${TMP_ROOT}/ftablog"
-  echo "  • FasTab shell integration lines in ~/.zshrc / ~/.bashrc / ~/.config/fish/config.fish"
-  echo "  • FasTab SSH Include in ~/.ssh/config"
+  echo "  • Fastab shell integration lines in ~/.zshrc / ~/.bashrc / ~/.config/fish/config.fish"
+  echo "  • Fastab SSH Include in ~/.ssh/config"
   echo ""
   echo "  Easy Complete is not touched."
   echo ""
@@ -146,7 +146,7 @@ info "Verifying shell integration removal..."
 write_back() {
   local file="$1" new="$2"
   if ! cat "$new" > "$file"; then
-    warn "Could not update ${file}; remove the FasTab lines from it by hand."
+    warn "Could not update ${file}; remove the Fastab lines from it by hand."
   fi
   rm -f "$new"
 }
@@ -264,7 +264,7 @@ security delete-generic-password -s "$BUNDLE_ID" 2>/dev/null || true
 
 # ── Done ───────────────────────────────────────────────────────────────────────
 echo ""
-info "FasTab has been fully uninstalled."
+info "Fastab has been fully uninstalled."
 echo ""
 echo "  To remove the ~/.local/bin directory itself (if empty):"
 echo "    rmdir ~/.local/bin 2>/dev/null"

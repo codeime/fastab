@@ -11,7 +11,7 @@ set -euo pipefail
 # Output: build/Fastab.app  (ad-hoc code-signed)
 
 APP_NAME="fastab"          # binary / process name (no spaces)
-APP_DISPLAY="FasTab"       # localized, human-readable product name
+APP_DISPLAY="Fastab"       # localized, human-readable product name
 APP_BUNDLE_NAME="Fastab.app" # stable installation path across display-name changes
 BUNDLE_ID="app.fastab"
 APP_CATEGORY="public.app-category.productivity"   # Finder / Launchpad "Developer Tools"

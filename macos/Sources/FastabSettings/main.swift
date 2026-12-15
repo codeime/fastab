@@ -5,7 +5,7 @@ import SettingsCore
 // there is nothing to show: every value comes over that socket.
 let arguments = CommandLine.arguments
 guard let flag = arguments.firstIndex(of: "--settings-window"), flag + 1 < arguments.count else {
-    FileHandle.standardError.write(Data("FasTab opens this window itself; use `ftab dashboard`.\n".utf8))
+    FileHandle.standardError.write(Data("Fastab opens this window itself; use `ftab dashboard`.\n".utf8))
     exit(2)
 }
 

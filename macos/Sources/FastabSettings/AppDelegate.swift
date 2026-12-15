@@ -48,9 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard hello.protocol == protocolVersion else {
                 // The bundle was replaced under a desktop app that still runs.
                 let alert = NSAlert()
-                alert.messageText = model.text("Restart FasTab", "请重新启动 FasTab")
+                alert.messageText = model.text("Restart Fastab", "请重新启动 Fastab")
                 alert.informativeText = model.text(
-                    "FasTab was updated while it was running.", "FasTab 在运行期间被更新。")
+                    "Fastab was updated while it was running.", "Fastab 在运行期间被更新。")
                 NSApp.activate(ignoringOtherApps: true)
                 alert.runModal()
                 exit(1)

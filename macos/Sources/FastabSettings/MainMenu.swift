@@ -21,22 +21,22 @@ final class MainMenu: NSObject {
 
         let services = NSMenu()
         let app = NSMenu()
-        app.addItem(item("About FasTab", "关于 FasTab", #selector(showAbout)))
+        app.addItem(item("About Fastab", "关于 Fastab", #selector(showAbout)))
         app.addItem(item("Check for Updates…", "检查更新…", #selector(checkForUpdates)))
         app.addItem(.separator())
         let servicesItem = NSMenuItem(title: model.text("Services", "服务"), action: nil, keyEquivalent: "")
         servicesItem.submenu = services
         app.addItem(servicesItem)
         app.addItem(.separator())
-        app.addItem(system("Hide FasTab", "隐藏 FasTab", #selector(NSApplication.hide(_:)), "h"))
+        app.addItem(system("Hide Fastab", "隐藏 Fastab", #selector(NSApplication.hide(_:)), "h"))
         let others = system(
             "Hide Others", "隐藏其他", #selector(NSApplication.hideOtherApplications(_:)), "h")
         others.keyEquivalentModifierMask = [.command, .option]
         app.addItem(others)
         app.addItem(system("Show All", "全部显示", #selector(NSApplication.unhideAllApplications(_:))))
         app.addItem(.separator())
-        app.addItem(item("Quit FasTab", "退出 FasTab", #selector(quit), "q"))
-        add(app, "FasTab", "FasTab", to: main)
+        app.addItem(item("Quit Fastab", "退出 Fastab", #selector(quit), "q"))
+        add(app, "Fastab", "Fastab", to: main)
 
         let file = NSMenu()
         file.addItem(system("Close Window", "关闭窗口", #selector(NSWindow.performClose(_:)), "w"))
@@ -52,7 +52,7 @@ final class MainMenu: NSObject {
         add(window, "Window", "窗口", to: main)
 
         let help = NSMenu()
-        help.addItem(item("FasTab on GitHub", "在 GitHub 上查看 FasTab", #selector(openHomepage)))
+        help.addItem(item("Fastab on GitHub", "在 GitHub 上查看 Fastab", #selector(openHomepage)))
         help.addItem(item("Release Notes", "发行说明", #selector(openReleases)))
         help.addItem(item("Report an Issue", "反馈问题", #selector(openIssues)))
         add(help, "Help", "帮助", to: main)
@@ -93,7 +93,7 @@ final class MainMenu: NSObject {
         model.perform(.checkUpdate)
     }
 
-    /// Quit means FasTab as a whole, not this window.
+    /// Quit means Fastab as a whole, not this window.
     @objc private func quit() {
         model.perform(.quit)
         NSApp.terminate(nil)

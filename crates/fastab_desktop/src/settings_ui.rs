@@ -185,7 +185,7 @@ pub struct SettingsWindow {
     setup: SetupFlow,
     /// The last title given to the window, so it is set only when it changes.
     window_title: SharedString,
-    /// Whether the system will open FasTab at login. Read from the system
+    /// Whether the system will open Fastab at login. Read from the system
     /// (System Settings → Login Items can change it), not from settings.json.
     login_enabled: bool,
     /// A "Launch at Login" change the system refused, shown under that card.
@@ -567,7 +567,7 @@ impl Render for SettingsWindow {
         // Named after the page on show, as SnipLite's and System Settings' are.
         let title: SharedString = match page {
             Page::Settings => section_title(section, zh).into(),
-            _ => (if zh { "FasTab 权限" } else { "FasTab Permissions" }).into(),
+            _ => (if zh { "Fastab 权限" } else { "Fastab Permissions" }).into(),
         };
         if title != self.window_title {
             window.set_window_title(&title);
@@ -1796,9 +1796,9 @@ fn general_page(
                         "Show Menu Bar Icon"
                     },
                     Some(if zh {
-                        "隐藏后，再次启动 FasTab 可打开设置"
+                        "隐藏后，再次启动 Fastab 可打开设置"
                     } else {
-                        "When hidden, launch FasTab again to open settings"
+                        "When hidden, launch Fastab again to open settings"
                     }),
                     show_menubar_icon,
                     chrome,
@@ -2200,7 +2200,7 @@ fn updates_page(
             if zh {
                 "已是最新版本"
             } else {
-                "FasTab is up to date"
+                "Fastab is up to date"
             }
             .to_string(),
             chrome.success,
@@ -2436,9 +2436,9 @@ fn update_release_card(
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(chrome.text))
                         .child(if zh {
-                            format!("发现新版本 FasTab v{}", release.version)
+                            format!("发现新版本 Fastab v{}", release.version)
                         } else {
-                            format!("FasTab v{} is available", release.version)
+                            format!("Fastab v{} is available", release.version)
                         }),
                 )
                 .child(div().text_size(px(11.)).text_color(rgb(chrome.muted)).child(if zh {
@@ -2708,7 +2708,7 @@ fn about_page(
                         .text_size(px(17.))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(rgb(chrome.text))
-                        .child("FasTab"),
+                        .child("Fastab"),
                 )
                 .child(
                     div()
@@ -2718,15 +2718,15 @@ fn about_page(
                         .cursor_pointer()
                         .child(if copied_version {
                             if zh {
-                                format!("已复制 · FasTab v{version}")
+                                format!("已复制 · Fastab v{version}")
                             } else {
-                                format!("Copied · FasTab v{version}")
+                                format!("Copied · Fastab v{version}")
                             }
                         } else {
-                            format!("FasTab for Mac · v{version}")
+                            format!("Fastab for Mac · v{version}")
                         })
                         .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(format!("FasTab {version}")));
+                            cx.write_to_clipboard(ClipboardItem::new_string(format!("Fastab {version}")));
                             entity_ver.update(cx, |this, cx| {
                                 this.copied_version = true;
                                 cx.notify();
@@ -2925,9 +2925,9 @@ pub(crate) fn accessibility_hint(zh: bool) -> &'static str {
     #[cfg(not(target_os = "macos"))]
     {
         if zh {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置；列表里失效的旧条目会先被移除，再把 FasTab 拖进旁边的列表。FasTab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
+            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置；列表里失效的旧条目会先被移除，再把 Fastab 拖进旁边的列表。Fastab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
         } else {
-            "Required to read the focused terminal window and position completions. Click to open System Settings. A stale list row is removed first, then drag FasTab into the list beside the card. FasTab has its own TCC identity and can sit beside Easy Complete."
+            "Required to read the focused terminal window and position completions. Click to open System Settings. A stale list row is removed first, then drag Fastab into the list beside the card. Fastab has its own TCC identity and can sit beside Easy Complete."
         }
     }
 }
@@ -2938,12 +2938,12 @@ fn perm_label(id: PermId, zh: bool) -> (&'static str, &'static str, &'static str
         (PermId::Accessibility, false) => ("Accessibility", accessibility_hint(false), "Grant"),
         (PermId::Shell, true) => (
             "Shell 集成",
-            "向 .zshrc / .bashrc 注入钩子，使 FasTab 能够跟踪 Shell 状态。",
+            "向 .zshrc / .bashrc 注入钩子，使 Fastab 能够跟踪 Shell 状态。",
             "安装钩子",
         ),
         (PermId::Shell, false) => (
             "Shell Integration",
-            "Injects hooks into .zshrc / .bashrc so FasTab can track your shell state.",
+            "Injects hooks into .zshrc / .bashrc so Fastab can track your shell state.",
             "Install",
         ),
         (PermId::InputMethod, true) => (
@@ -3229,9 +3229,9 @@ fn permission_gate_page(
                         .whitespace_normal()
                         .text_color(rgb(chrome.muted))
                         .child(if zh {
-                            "授予以下权限后，FasTab 才能在终端里显示补全。"
+                            "授予以下权限后，Fastab 才能在终端里显示补全。"
                         } else {
-                            "Grant these so FasTab can show completions in your terminal."
+                            "Grant these so Fastab can show completions in your terminal."
                         }),
                 ),
         );
@@ -3359,13 +3359,13 @@ pub(crate) fn accessibility_short_hint(zh: bool) -> &'static str {
     #[cfg(not(target_os = "macos"))]
     let drag = true;
     match (drag, zh) {
-        (true, true) => "授予辅助功能时，把系统设置旁卡片里的 FasTab 拖进列表。授权后这里会自动更新。",
+        (true, true) => "授予辅助功能时，把系统设置旁卡片里的 Fastab 拖进列表。授权后这里会自动更新。",
         (true, false) => {
-            "For Accessibility, drag FasTab from the card into the System Settings list. This page updates on its own."
+            "For Accessibility, drag Fastab from the card into the System Settings list. This page updates on its own."
         },
-        (false, true) => "授予辅助功能时，在系统设置的列表里打开 FasTab 的开关（或点 + 添加）。授权后这里会自动更新。",
+        (false, true) => "授予辅助功能时，在系统设置的列表里打开 Fastab 的开关（或点 + 添加）。授权后这里会自动更新。",
         (false, false) => {
-            "For Accessibility, turn FasTab on in the System Settings list (or add it with +). This page updates on its own."
+            "For Accessibility, turn Fastab on in the System Settings list (or add it with +). This page updates on its own."
         },
     }
 }
@@ -3413,9 +3413,9 @@ fn permission_done_page(
                 .whitespace_normal()
                 .text_color(rgb(chrome.muted))
                 .child(if zh {
-                    "FasTab 已获得所需权限，打开一个新的终端窗口即可使用补全。"
+                    "Fastab 已获得所需权限，打开一个新的终端窗口即可使用补全。"
                 } else {
-                    "FasTab has what it needs. Open a new terminal window to start using completions."
+                    "Fastab has what it needs. Open a new terminal window to start using completions."
                 }),
         )
         .child(

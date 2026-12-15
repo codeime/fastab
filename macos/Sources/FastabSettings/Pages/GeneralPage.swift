@@ -6,7 +6,7 @@ struct GeneralPage: View {
 
     var body: some View {
         FormRow(model.text("Startup", "启动")) {
-            CheckRow(model.text("Open FasTab at login", "登录时打开 FasTab"), isOn: launchAtLogin)
+            CheckRow(model.text("Open Fastab at login", "登录时打开 Fastab"), isOn: launchAtLogin)
             CheckRow(
                 model.text("Start without opening this window", "启动时不显示设置窗口"),
                 isOn: model.toggle("app.silentLaunch"))
@@ -17,7 +17,7 @@ struct GeneralPage: View {
         FormRow(model.text("Menu Bar", "菜单栏")) {
             CheckRow(
                 model.text("Show icon", "显示图标"),
-                model.text("When hidden, open FasTab again for settings", "隐藏后，再次打开 FasTab 即可进入设置"),
+                model.text("When hidden, open Fastab again for settings", "隐藏后，再次打开 Fastab 即可进入设置"),
                 isOn: model.toggle("app.hideMenubarIcon", inverted: true))
         }
         Divider()

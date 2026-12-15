@@ -27,7 +27,7 @@ pub fn is_product_url_scheme(scheme: &str) -> bool {
     scheme == URL_SCHEMA
 }
 
-pub const PRODUCT_NAME: &str = "FasTab";
+pub const PRODUCT_NAME: &str = "Fastab";
 
 /// Stable marker written into shell and SSH configuration files. Keep it independent
 /// of the display name so existing integrations remain recognizable on uninstall.

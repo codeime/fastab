@@ -1,4 +1,4 @@
-# FasTab v2.x 架构迁移计划：Rust Core + 原生 AppKit / SwiftUI
+# Fastab v2.x 架构迁移计划：Rust Core + 原生 AppKit / SwiftUI
 
 > **核心目标**：以「极致性能、极致轻量、100% 原生 macOS 质感」为标准，将 UI 层从 vendored GPUI/Metal 全面迁移至 **SwiftUI（设置页）+ 纯 AppKit `NSPanel`（补全弹窗）**，Rust 专注做高性能核心（补全引擎、PTY、CLI、IPC、IME、权限、更新与文件监听）。
 
@@ -63,7 +63,7 @@ flowchart LR
 
 两条边界：
 
-1. **设置应用只画窗口。** 它有自己的 bundle ID，在它那里调用 `AXIsProcessTrusted`、`SMAppService.mainApp` 得到的是它自己的答案，不是 FasTab 的。因此权限检查与修复、登录项、更新、`settings.json` 写入全部留在主进程，窗口只发请求、收完整状态。协议由 `crates/fastab_desktop/testdata/settings-protocol.json` 固定，Rust 与 Swift 的测试读同一份文件。
+1. **设置应用只画窗口。** 它有自己的 bundle ID，在它那里调用 `AXIsProcessTrusted`、`SMAppService.mainApp` 得到的是它自己的答案，不是 Fastab 的。因此权限检查与修复、登录项、更新、`settings.json` 写入全部留在主进程，窗口只发请求、收完整状态。协议由 `crates/fastab_desktop/testdata/settings-protocol.json` 固定，Rust 与 Swift 的测试读同一份文件。
 2. **设置应用不走 FFI。** FFI 只服务 Phase 2 的弹窗和托盘。
 
 ---
@@ -125,7 +125,7 @@ CI 没有辅助功能授权和真实终端，以下由人在安装版上完成�
 
 | 范围 | 检查 |
 | --- | --- |
-| 设置窗口 | 托盘、Dock、`ftab`、`fastab://` 深链打开；已打开时再次打开会置前；关闭与 Cmd-W 后进程退出；Cmd-Q 退出整个 FasTab；`ftab quit` 后无残留 |
+| 设置窗口 | 托盘、Dock、`ftab`、`fastab://` 深链打开；已打开时再次打开会置前；关闭与 Cmd-W 后进程退出；Cmd-Q 退出整个 Fastab；`ftab quit` 后无残留 |
 | 首次设置 | 撤销权限后出现授权页；Grant 打开系统设置和引导卡片（27.3 以下为拖拽，27.3 起为开关）；授权后自动进入「设置完成」并在 6 秒后关闭 |
 | 设置项 | 每项修改后补全弹窗立即生效；外部改动 `settings.json` 后窗口同步；登录项状态与系统设置一致 |
 | 更新 | 从设置页、托盘和后台检查都只弹出更新弹窗；下载、取消、跳过、稍后、安装重启；安装期间弹窗不能关闭 |
@@ -141,7 +141,7 @@ CI 没有辅助功能授权和真实终端，以下由人在安装版上完成�
 | --- | --- |
 | **macOS 12 用户升级后无法启动** | SwiftUI 设置需要 macOS 13，而 v1.0.1 的应用内更新不检查 `LSMinimumSystemVersion`。检查已加入 `update.rs`，但只对带它的版本有效：**稳定版 v2.0.0 之前必须先发布一个带此检查的 v1.0.x**。beta 是预发布，不会推给稳定版用户。README 与官网的「macOS 12+」在 v2.0.0 发布时再改。 |
 | **IME 被替换，已打开终端丢光标** | `MACOSX_DEPLOYMENT_TARGET`、workspace `[profile]`、编译器版本和锁定依赖都计入 IME 的 `FastabCodeDigest`。Rust 的部署目标保持 12.0，只把 app 的 `LSMinimumSystemVersion` 提到 13.0。改 profile 或升级工具链前先确认 digest 影响。 |
-| **旧主进程启动新设置应用** | 安装中途两端可能版本不一致。协议带版本号，不匹配时窗口提示重新启动 FasTab。 |
+| **旧主进程启动新设置应用** | 安装中途两端可能版本不一致。协议带版本号，不匹配时窗口提示重新启动 Fastab。 |
 | **设置应用卡死或主进程退出** | 连接即生命周期：EOF 后退出，主线程卡住时 2 秒后强制退出。 |
 | **界面主题的原生化差异** | SwiftUI 卡片由系统绘制，具名主题只设置深浅色、强调色和窗口背景，不再逐像素复刻 GPUI 配色。这是有意的差异。 |
 | **Swift 与 Rust 头文件漂移**（Phase 2） | CI 校验 cbindgen 输出与提交的头文件一致。 |

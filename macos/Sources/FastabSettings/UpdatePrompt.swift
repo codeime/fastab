@@ -38,10 +38,10 @@ struct UpdatePrompt: View {
 
     private var title: String {
         if let release = model.state?.update.release {
-            return model.text("FasTab v\(release.version) is available", "发现新版本 FasTab v\(release.version)")
+            return model.text("Fastab v\(release.version) is available", "发现新版本 Fastab v\(release.version)")
         }
         return switch phase {
-        case .upToDate: model.text("FasTab is up to date", "已是最新版本")
+        case .upToDate: model.text("Fastab is up to date", "已是最新版本")
         case .failed: model.text("Could not check for updates", "检查更新失败")
         default: model.text("Checking for updates…", "正在检查更新…")
         }

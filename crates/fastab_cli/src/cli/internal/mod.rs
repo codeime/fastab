@@ -111,9 +111,9 @@ pub enum InternalSubcommand {
     LocalState(local_state::LocalStateArgs),
     /// Callback used for the internal pseudoterminal
     Callback(CallbackArgs),
-    /// Install the FasTab cli
+    /// Install the Fastab cli
     Install(InstallArgs),
-    /// Uninstall the FasTab cli
+    /// Uninstall the Fastab cli
     Uninstall {
         /// Uninstall only the shell integrations
         #[arg(long)]

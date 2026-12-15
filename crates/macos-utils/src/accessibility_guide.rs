@@ -10,7 +10,7 @@
 //!   dock a clean 3-step toggle guide with a one-click "Prompt Again" button.
 //! - On both: auto-hide when System Settings moves to another Space, and as soon
 //!   as `AXIsProcessTrusted()` becomes true, dismiss the guide, close System
-//!   Settings, and bring FasTab back to the front.
+//!   Settings, and bring Fastab back to the front.
 
 #![allow(unexpected_cfgs)]
 
@@ -71,7 +71,7 @@ static ARROW_DIRECTION: AtomicI8 = AtomicI8::new(0);
 static PANEL_HIDDEN: AtomicBool = AtomicBool::new(false);
 static LAST_TARGET: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
 
-/// Same mask as the overlay: click/drag must not activate FasTab.
+/// Same mask as the overlay: click/drag must not activate Fastab.
 const NS_WINDOW_STYLE_NONACTIVATING_PANEL: u64 = 1 << 7;
 const NS_WINDOW_ANIMATION_BEHAVIOR_NONE: i64 = 2;
 const NS_MODAL_PANEL_WINDOW_LEVEL: i64 = 8;
@@ -438,14 +438,14 @@ fn build_card_content(content: id, initial_dir: GuideDirection) {
 
         let title = if drag_mode {
             if zh {
-                "把 FasTab 拖进列表以授权"
+                "把 Fastab 拖进列表以授权"
             } else {
-                "Drag FasTab into the list"
+                "Drag Fastab into the list"
             }
         } else if zh {
-            "在列表中开启 FasTab"
+            "在列表中开启 Fastab"
         } else {
-            "Enable FasTab in the list"
+            "Enable Fastab in the list"
         };
         let title_x = CARD_MARGIN + badge_size + 10.0;
         let arrow_size = 16.0;
@@ -588,9 +588,9 @@ pub(crate) fn step_labels(
 ) -> (&'static str, &'static str, &'static str) {
     if !drag_mode {
         return if zh {
-            ("找到 FasTab", "打开右侧开关", "确认系统提示")
+            ("找到 Fastab", "打开右侧开关", "确认系统提示")
         } else {
-            ("Find FasTab", "Turn on switch", "Confirm prompt")
+            ("Find Fastab", "Turn on switch", "Confirm prompt")
         };
     }
     let step2 = match (zh, dir) {
@@ -1012,7 +1012,7 @@ fn add_glow_animation(layer: id) {
     }
 }
 
-/// macOS 27.3+ helper row: shows the FasTab identity and a "Prompt Again"
+/// macOS 27.3+ helper row: shows the Fastab identity and a "Prompt Again"
 /// button instead of a drag row that System Settings no longer accepts.
 fn add_toggle_helper_row(parent: id, frame: NSRect, zh: bool) {
     let name = app_display_name();
@@ -1717,7 +1717,7 @@ fn app_display_name() -> String {
             }
         }
     }
-    "FasTab".into()
+    "Fastab".into()
 }
 
 /// `addSubview:` retains. Drop the extra `alloc`/`new` retain so releasing

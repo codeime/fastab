@@ -4,7 +4,7 @@ set -euo pipefail
 # ── Fastab macOS installer ──────────────────────────────────────────
 
 APP_NAME="fastab"          # binary / process name (no spaces)
-APP_DISPLAY="FasTab"       # human-readable product name
+APP_DISPLAY="Fastab"       # human-readable product name
 APP_BUNDLE_NAME="Fastab.app" # stable installation path
 BUNDLE_ID="app.fastab"
 
@@ -53,10 +53,10 @@ link_pty_binary() {
   if [ -L "${link}" ]; then
     case "$(readlink "${link}")" in
       "${APP_BUNDLE}/Contents/MacOS/fterm"|"${APP_BUNDLE}/Contents/MacOS/fastabterm") ;;
-      *) warn "Keeping existing ${link}; it does not belong to FasTab."; return 0 ;;
+      *) warn "Keeping existing ${link}; it does not belong to Fastab."; return 0 ;;
     esac
   elif [ -e "${link}" ]; then
-    warn "Keeping existing ${link}; it does not belong to FasTab."
+    warn "Keeping existing ${link}; it does not belong to Fastab."
     return 0
   fi
   ln -sfn "${APP_BUNDLE}/Contents/MacOS/${name}" "${link}"
@@ -100,7 +100,7 @@ stop_fastab_ime() {
     sleep 0.1
     waited=$((waited + 1))
   done
-  warn "FasTab IME did not exit; forcing it."
+  warn "Fastab IME did not exit; forcing it."
   for match in "${FASTAB_IME_MATCHES[@]}"; do
     pkill -9 -f "${match}" 2>/dev/null || true
   done
@@ -266,12 +266,12 @@ if [ "${desktop_changed}" -eq 1 ]; then
       info "Accessibility grant did not survive; resetting it..."
       tccutil reset Accessibility "${BUNDLE_ID}" 2>/dev/null || true
       accessibility_reset=1
-      warn "Open FasTab Settings and click Grant Accessibility."
+      warn "Open Fastab Settings and click Grant Accessibility."
       ;;
     *)
       warn "Could not reach the desktop app to check its Accessibility grant. Once it is running, run:"
       warn "  ftab debug accessibility status"
-      warn "If it reports false, open FasTab Settings and click Grant Accessibility."
+      warn "If it reports false, open Fastab Settings and click Grant Accessibility."
       ;;
   esac
 fi
@@ -284,6 +284,6 @@ echo "  App:  /Applications/${APP_BUNDLE_NAME}"
 echo "  CLI:  ${LOCAL_BIN}/ftab  ($(ftab --version 2>/dev/null || echo 'restart shell to verify'))"
 echo ""
 if [ "${accessibility_reset}" -eq 1 ]; then
-  echo "  If autocomplete does not appear, open FasTab Settings and click"
-  echo "    Grant Accessibility, then drag FasTab into the list."
+  echo "  If autocomplete does not appear, open Fastab Settings and click"
+  echo "    Grant Accessibility, then drag Fastab into the list."
 fi

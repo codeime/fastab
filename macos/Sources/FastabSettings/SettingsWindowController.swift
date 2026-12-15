@@ -70,7 +70,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.compact = compact
         let old = window.frame
         let showsTabs = model.screen == .settings
-        window.title = showsTabs ? model.page.title(model) : "FasTab"
+        window.title = showsTabs ? model.page.title(model) : "Fastab"
         window.titlebarAppearsTransparent = !showsTabs
         if showsTabs { refreshToolbar() } else if window.toolbar != nil { window.toolbar = nil }
 

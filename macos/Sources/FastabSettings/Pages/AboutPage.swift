@@ -11,12 +11,12 @@ struct AboutPage: View {
         HStack(spacing: 12) {
             AppIcon(side: 48)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: "FasTab").font(.system(size: 17, weight: .bold))
+                Text(verbatim: "Fastab").font(.system(size: 17, weight: .bold))
                 HStack(spacing: 6) {
                     Text(model.text("Version \(version)", "版本 \(version)"))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    CopyButton(text: "FasTab \(version)", label: model.text("Copy", "复制"))
+                    CopyButton(text: "Fastab \(version)", label: model.text("Copy", "复制"))
                 }
                 .font(.system(size: 12))
             }
