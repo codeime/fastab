@@ -390,7 +390,7 @@ Everything under `packages/` now exists to serve `scripts/compile-spec-ir.mjs`; 
 ## macOS-Specific Notes
 
 - The `.app` bundle lives at `/Applications/Fastab.app`
-- App icon (approved by the user, 2026-12-15): `assets/app-icon/render.html` draws the 1024 px pictures beside it in a browser, and `scripts/make-app-icons.py` makes every size, both `.icns` files and the logos from them. It is meant to look like a sibling of SnipLite's icon, with the same plate, milky glass and matte gold bolt. The glass starts at the arrow's tip, as the list opens at the cursor. 32 px and below use a drawing without the list and the prompt line. The menu-bar icon is separate (`assets/menu-bar.svg`, `scripts/generate-icons.sh`). Icon files are not in the IME's code digest, so a new icon never restarts it.
+- App icon (approved by the user, 2026-12-15): `assets/app-icon/render.html` draws the 1024 px pictures beside it in a browser, and `scripts/make-app-icons.py` makes every size, both `.icns` files and the logos from them. It is meant to look like a sibling of SnipLite's icon, with the same plate, milky glass and matte gold bolt. The glass starts at the arrow's tip, as the list opens at the cursor. 32 px and below use a drawing without the list and the prompt line, where the arrow stands beside the glass with their tops level. The menu-bar icon is separate (`assets/menu-bar.svg`, `scripts/generate-icons.sh`). Icon files are not in the IME's code digest, so a new icon never restarts it.
 - v2 needs macOS 13 (`APP_MINIMUM_MACOS`); v1.0.x runs on macOS 12
 - Launch at login: `SMAppService.mainAppService` on macOS 13+; `~/Library/LaunchAgents/app.fastab.plist` fallback on macOS 12
 - IME symlink target: `~/Library/Input Methods/FastabInputMethod.app`
