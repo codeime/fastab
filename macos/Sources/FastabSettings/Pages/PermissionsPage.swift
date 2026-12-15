@@ -94,7 +94,7 @@ private enum ShellFile {
     /// Nothing claims a file without an extension, so name the text editor.
     @MainActor static func open(_ file: URL) {
         guard let editor = NSWorkspace.shared.urlForApplication(toOpen: .plainText) else { return }
-        NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: .init())
+        NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
     }
 }
 
