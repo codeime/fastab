@@ -88,7 +88,7 @@ pub async fn restart_fig() -> Result<()> {
         Ok(())
     } else {
         println!("Restarting {PRODUCT_NAME}");
-        crate::util::quit_fig(false).await?;
+        let _ = crate::util::quit_fig(false).await?;
         tokio::time::sleep(Duration::from_millis(1000)).await;
         // `launch_fastab_desktop` does nothing while the app still looks
         // running, and a second was not always enough: the Settings window's
@@ -217,7 +217,7 @@ impl AppSubcommand {
             AppSubcommand::Uninstall(_) => {},
             AppSubcommand::Restart => restart_fig().await?,
             AppSubcommand::Quit => {
-                crate::util::quit_fig(true).await?;
+                let _ = crate::util::quit_fig(true).await?;
             },
             AppSubcommand::Launch => {
                 if desktop_app_running() {

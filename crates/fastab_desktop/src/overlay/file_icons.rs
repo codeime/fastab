@@ -531,7 +531,7 @@ fn release_atlas_images(images: Vec<Arc<RenderImage>>, slot: &Mutex<Option<Overl
             // draw does not present; the hidden root is an empty div. Already
             // committed Metal commands retain their own texture references.
             window.refresh();
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
             for image in &images {
                 let _ = window.drop_image(image.clone());
             }

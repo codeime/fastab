@@ -511,7 +511,7 @@ impl SettingsWindow {
                 match left {
                     Some(0) => {
                         if let Some(handle) = handle {
-                            cx.update(|cx| close_after_setup(&handle, cx)).ok();
+                            cx.update(|cx| close_after_setup(&handle, cx));
                         }
                         break;
                     },
@@ -3689,29 +3689,28 @@ fn start_permission_poller(handle: SettingsHandle, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(800)).await;
-            let keep_going = match cx.update(|cx| {
-                handle.update(cx, |this, _window, _cx| {
-                    // Kept running after everything is granted: a revoked
-                    // Accessibility grant must show here too, not only after
-                    // the window is opened again.
-                    if this.repairing.is_some() {
-                        // A repair owns the next permission snapshot. Starting
-                        // another check here could advance its generation and
-                        // make the repair-complete result look stale.
-                        return true;
-                    }
-                    let ax_now_ready = !permissions::accessibility_is_missing();
-                    let ax_marked_ready = this.gate.accessibility == PermReady::Ready;
-                    if ax_now_ready != ax_marked_ready {
-                        this.proxy.send_event(Event::ReloadAccessibility).ok();
-                        permissions::spawn_check(&this.proxy);
-                    }
-                    true
+            let keep_going = cx
+                .update(|cx| {
+                    handle.update(cx, |this, _window, _cx| {
+                        // Kept running after everything is granted: a revoked
+                        // Accessibility grant must show here too, not only after
+                        // the window is opened again.
+                        if this.repairing.is_some() {
+                            // A repair owns the next permission snapshot. Starting
+                            // another check here could advance its generation and
+                            // make the repair-complete result look stale.
+                            return true;
+                        }
+                        let ax_now_ready = !permissions::accessibility_is_missing();
+                        let ax_marked_ready = this.gate.accessibility == PermReady::Ready;
+                        if ax_now_ready != ax_marked_ready {
+                            this.proxy.send_event(Event::ReloadAccessibility).ok();
+                            permissions::spawn_check(&this.proxy);
+                        }
+                        true
+                    })
                 })
-            }) {
-                Ok(Ok(keep)) => keep,
-                _ => false,
-            };
+                .unwrap_or(false);
             if !keep_going {
                 break;
             }

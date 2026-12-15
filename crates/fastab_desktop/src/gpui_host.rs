@@ -551,15 +551,11 @@ pub fn run(host: Entity<DesktopHost>, event_rx: crate::event_loop::EventLoopRece
         let executor = cx.background_executor().clone();
         let mut dispatched = 0;
         while let Ok(event) = event_rx.recv_queued().await {
-            let result = event.dispatch(|event, sequence| {
+            event.dispatch(|event, sequence| {
                 cx.update(|cx| {
                     host.update(cx, |host, cx| host.dispatch(event, sequence, cx));
-                })
+                });
             });
-            if let Err(err) = result {
-                error!(%err, "GPUI app released while dispatching desktop event");
-                break;
-            }
             dispatched += 1;
             if dispatched == 64 {
                 // A zero-duration GPUI timer is immediately ready. A real

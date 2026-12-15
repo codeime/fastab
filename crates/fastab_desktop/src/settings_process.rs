@@ -360,15 +360,11 @@ fn read_host_messages(stream: UnixStream, proxy: &EventLoopProxy) {
 fn pump_events(host: Entity<SettingsHost>, event_rx: EventLoopReceiver, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(event) = event_rx.recv_queued().await {
-            let result = event.dispatch(|event, _sequence| {
+            event.dispatch(|event, _sequence| {
                 cx.update(|cx| {
                     host.update(cx, |host, cx| host.dispatch(event, cx));
-                })
+                });
             });
-            if let Err(err) = result {
-                error!(%err, "GPUI app released while dispatching a Settings event");
-                break;
-            }
         }
     })
     .detach();
@@ -389,8 +385,7 @@ fn exit_when_idle(cx: &mut App) {
             if cx.windows().is_empty() {
                 cx.quit();
             }
-        })
-        .ok();
+        });
     })
     .detach();
 }
