@@ -12,6 +12,7 @@ use fastab_proto::fig::{InstallAction, InstallComponent, InstallRequest};
 use fastab_settings::State;
 use fastab_settings::settings::{Settings, SettingsProvider};
 use fastab_settings::state::StateProvider;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::EventLoopProxy;
@@ -20,14 +21,16 @@ use crate::event::Event;
 static NEXT_PERMISSION_GENERATION: AtomicU64 = AtomicU64::new(1);
 static RUNNING_REPAIRS: AtomicUsize = AtomicUsize::new(0);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PermId {
     Accessibility,
     Shell,
     InputMethod,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PermReady {
     #[default]
     Checking,
@@ -341,6 +344,109 @@ pub fn accessibility_is_missing() -> bool {
     {
         false
     }
+}
+
+/// What a settings window keeps to merge the checks and repairs that report to it.
+#[derive(Default)]
+pub(crate) struct PermissionMergeState {
+    /// The repair task currently owned by this settings window. Completion
+    /// snapshots from another window must not clear that task, even when all
+    /// permission values happen to be identical.
+    pub(crate) active_repair_generation: Option<u64>,
+    /// The newest check generation accepted by this view.
+    pub(crate) latest_generation: Option<u64>,
+    /// Whether the newest accepted snapshot already includes the optional IME
+    /// result. A required snapshot arriving after its enriched companion is a
+    /// duplicate/out-of-order event and must not regress the IME state.
+    pub(crate) latest_is_enriched: bool,
+    /// A repair-complete required snapshot whose enriched companion is still
+    /// allowed to fill in the optional IME state.
+    pub(crate) pending_repair_generation: Option<u64>,
+}
+
+fn is_enriched_snapshot(snapshot: &PermissionSnapshot) -> bool {
+    snapshot.input_method != PermReady::Checking
+}
+
+pub(crate) fn merge_permission_snapshot(
+    gate: &mut PermissionSnapshot,
+    repairing: &mut Option<PermId>,
+    merge_state: &mut PermissionMergeState,
+    snapshot: PermissionSnapshot,
+) {
+    let generation = snapshot.generation;
+    let enriched = is_enriched_snapshot(&snapshot);
+
+    if snapshot.completes_repair {
+        if merge_state.active_repair_generation != Some(generation) {
+            return;
+        }
+        *gate = snapshot;
+        *repairing = None;
+        merge_state.active_repair_generation = None;
+        merge_state.latest_generation = Some(generation);
+        merge_state.latest_is_enriched = enriched;
+        merge_state.pending_repair_generation = (!enriched).then_some(generation);
+        return;
+    }
+
+    if merge_state.latest_generation.is_some_and(|latest| generation < latest) {
+        return;
+    }
+    if merge_state.latest_generation == Some(generation) && merge_state.latest_is_enriched && !enriched {
+        return;
+    }
+
+    if let Some(pending) = merge_state.pending_repair_generation {
+        if generation == pending {
+            if enriched {
+                gate.input_method = snapshot.input_method;
+                gate.error = snapshot.error;
+                gate.completes_repair = false;
+                merge_state.latest_is_enriched = true;
+                merge_state.pending_repair_generation = None;
+            }
+            return;
+        }
+        merge_state.pending_repair_generation = None;
+    }
+
+    if repairing.is_some() {
+        if merge_state
+            .active_repair_generation
+            .is_some_and(|active| generation < active)
+        {
+            return;
+        }
+        gate.input_method = snapshot.input_method;
+        return;
+    }
+
+    if enriched {
+        match merge_state.latest_generation {
+            Some(latest) if generation == latest => {
+                gate.input_method = snapshot.input_method;
+                gate.error = snapshot.error;
+                merge_state.latest_is_enriched = true;
+            },
+            Some(latest) if generation > latest => {
+                *gate = snapshot;
+                merge_state.latest_generation = Some(generation);
+                merge_state.latest_is_enriched = true;
+            },
+            None => {
+                *gate = snapshot;
+                merge_state.latest_generation = Some(generation);
+                merge_state.latest_is_enriched = true;
+            },
+            Some(_) => {},
+        }
+        return;
+    }
+
+    *gate = snapshot;
+    merge_state.latest_generation = Some(generation);
+    merge_state.latest_is_enriched = false;
 }
 
 #[cfg(test)]

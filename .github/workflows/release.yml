@@ -219,6 +219,11 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = "app.fastab"
           test "$(plutil -extract CFBundleExecutable raw -o - "$plist")" = "fastab"
           test "$(plutil -extract LSEnvironment.MallocSpaceEfficient raw -o - "$plist")" = "1"
+          test "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" = "13.0"
+          settings="build/Fastab.app/Contents/Helpers/FastabSettings.app"
+          test -x "$settings/Contents/MacOS/FastabSettings"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$settings/Contents/Info.plist")" = "app.fastab.settings"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$settings/Contents/Info.plist")" = "$tag_version"
           test "$(plutil -extract CFBundleName raw -o - "$plist")" = "Fastab"
           test "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" = "Fastab"
           test "$(plutil -extract CFBundleDevelopmentRegion raw -o - "$plist")" = "en"
@@ -237,6 +242,7 @@ jobs:
             build/Fastab.app/Contents/MacOS/fastab \
             build/Fastab.app/Contents/MacOS/ftab \
             build/Fastab.app/Contents/MacOS/fterm \
+            build/Fastab.app/Contents/Helpers/FastabSettings.app/Contents/MacOS/FastabSettings \
             build/Fastab.app/Contents/Helpers/FastabInputMethod.app/Contents/MacOS/fastab_input_method; then
             rm -rf dist/dSYMs
             echo "::warning::No dSYMs for this release; see the error above."

@@ -47,6 +47,7 @@ const BLOCKED_BUNDLE_IDS: &[&str] = &[
     "com.apple.WebKit.Networking",
     "com.apple.controlcenter",
     "app.fastab",
+    "app.fastab.settings",
     "dev.emmmm.easy-complete",
     "com.mschrage.fig",
     "com.amazon.codewhisperer",

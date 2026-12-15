@@ -52,7 +52,7 @@ readonly CANDIDATE='fastab|Fastab|fterm|ftab'
 is_product_image() {
     local image=$1
     case "$image" in
-        */Fastab.app/Contents/MacOS/fastab|*/Fastab.app/Contents/MacOS/ftab|*/Fastab.app/Contents/MacOS/fterm|*/Fastab.app/Contents/MacOS/fastabterm|*/Fastab.app/Contents/Helpers/FastabInputMethod.app/Contents/MacOS/fastab_input_method)
+        */Fastab.app/Contents/MacOS/fastab|*/Fastab.app/Contents/MacOS/ftab|*/Fastab.app/Contents/MacOS/fterm|*/Fastab.app/Contents/MacOS/fastabterm|*/Fastab.app/Contents/Helpers/FastabInputMethod.app/Contents/MacOS/fastab_input_method|*/Fastab.app/Contents/Helpers/FastabSettings.app/Contents/MacOS/FastabSettings)
             return 0 ;;
         "$REPO_ROOT"/target/debug/fastab|"$REPO_ROOT"/target/release/fastab|"$REPO_ROOT"/target/dist/fastab|"$REPO_ROOT"/target/debug/ftab|"$REPO_ROOT"/target/release/ftab|"$REPO_ROOT"/target/dist/ftab|"$REPO_ROOT"/target/debug/fterm|"$REPO_ROOT"/target/release/fterm|"$REPO_ROOT"/target/dist/fterm|"$REPO_ROOT"/target/debug/fastabterm|"$REPO_ROOT"/target/release/fastabterm|"$REPO_ROOT"/target/dist/fastabterm|"$REPO_ROOT"/target/debug/fastab_input_method|"$REPO_ROOT"/target/release/fastab_input_method|"$REPO_ROOT"/target/dist/fastab_input_method)
             return 0 ;;

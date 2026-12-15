@@ -9,7 +9,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, v2/native-macos-ui]
 
 permissions:
   contents: read
@@ -165,6 +165,45 @@ jobs:
 
       - name: Measure shipped binaries
         run: ./scripts/binary-size-report.sh
+
+  # The native macOS UI in macos/. The smoke test opens the real window against a
+  # stand-in for the desktop app; SwiftUI needs no Metal device, so it gates.
+  swift:
+    name: Swift
+    if: github.event_name != 'schedule'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test
+        run: |
+          set -o pipefail
+          swift --version
+          swift test --package-path macos 2>&1 | tee "$RUNNER_TEMP/swift.log" || {
+            # Logs need a GitHub login; annotations do not.
+            python3 scripts/annotate-ci-failure.py swift "$RUNNER_TEMP/swift.log" || true
+            exit 1
+          }
+
+      - name: Build
+        run: |
+          set -o pipefail
+          swift build --package-path macos -c release --arch arm64 2>&1 | tee "$RUNNER_TEMP/swift.log" || {
+            python3 scripts/annotate-ci-failure.py swift "$RUNNER_TEMP/swift.log" || true
+            exit 1
+          }
+
+      - name: Exercise the settings app
+        run: |
+          set -o pipefail
+          status=0
+          python3 scripts/settings-process-smoke.py --native \
+            "$(swift build --package-path macos -c release --arch arm64 --show-bin-path)/FastabSettings" \
+            2>&1 | tee "$RUNNER_TEMP/settings.txt" || status=$?
+          table="$(awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }' "$RUNNER_TEMP/settings.txt")"
+          echo "::notice title=native settings app::${table}"
+          exit "$status"
 
   rust:
     name: Rust

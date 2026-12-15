@@ -6,6 +6,8 @@
 
 ## 一、性能与体积目标（v1.0.1 实测 vs v2.0 目标）
 
+> **测量口径**：目标值和实测值必须在同一台机器、同一 macOS 版本、安装后的 release 包上比较，各取三轮。内存用 `footprint`（`scripts/memory-usage.sh`），空闲值在最后一次补全后静置 30 秒再读。上屏延迟从 `EditBufferHook` 到达桌面进程算起，到弹窗的 `CATransaction` 提交为止，用 signpost 记录，取 200 次的 p50 和 p95；`< 1 ms` 指 p50，不含引擎耗时和屏幕刷新。没有按此口径测过的数字只算预期，不写进发行说明。
+
 | 指标 | v1.0.1（GPUI 0.3.0 实测） | v2.0 目标（Rust Core + AppKit/SwiftUI） | 核心收益来源 |
 | --- | --- | --- | --- |
 | **常驻主进程 `phys_footprint`** | `18 MB` | **`8–12 MB`** | 彻底移除 GPUI/Metal/resvg/taffy/font-kit |
@@ -17,156 +19,129 @@
 
 ---
 
-## 二、v2.x 目标目录布局
+## 二、目录布局
 
-保持现有仓库根结构清晰、职责单一：**Rust 核心全在 `crates/`，macOS 原生 UI 全在 `macos/`，协议全在 `proto/`，构建打包全在 `scripts/`**。
+**Rust 在 `crates/`，macOS 原生 UI 在 `macos/`，构建打包在 `scripts/`。** 目录随阶段建立，不提前放空骨架。
 
 ```text
-easy-complete/
-├── Cargo.toml                     # Rust workspace（移除 vendor/gpui* patch，新增 fastab_core_ffi）
-├── crates/
-│   ├── fastab_core_ffi/           # [新增] 唯一 Rust ↔ Swift 边界（C ABI / cbindgen 生成 FastabCore.h，输出 libfastab_core.a）
-│   │   ├── Cargo.toml             # crate-type = ["staticlib", "rlib"]
-│   │   ├── cbindgen.toml          # 生成 macos/Sources/CFastabCore/include/FastabCore.h
-│   │   └── src/
-│   │       ├── lib.rs             # 生命周期 init/start/shutdown、回调注册
-│   │       ├── overlay.rs         # 补全列表/选中项/坐标/AI 预览/主题的扁平 C struct 推送
-│   │       ├── settings.rs        # 设置读写、权限检查/修复、登录项、更新状态、诊断导出
-│   │       └── tray.rs            # 状态栏事件与菜单命令转发
-│   ├── fastab_desktop/            # [精简] 去掉 GPUI UI 代码，保留核心宿主状态机（overlay 控制器、IPC、AX/IME 监听、更新、权限）
-│   ├── fastab_engine/             # [不变] 零拷贝补全引擎、specs-ir、typed hooks、排序
-│   ├── fastab_term/               # [不变] fterm PTY（仅链 libSystem，~3 MB/tab）
-│   ├── fastab_cli/                # [不变] ftab CLI
-│   ├── fastab_input_method/       # [不变] FastabInputMethod.app（IMKit 独立 helper）
-│   ├── fastab_hitoolbox/          # [不变] CoreFoundation HIToolbox 读写
-│   ├── fastab_ipc/                # [不变] 本地 Unix socket + Protobuf
-│   ├── fastab_remote_ipc/         # [不变] SSH/远程 WebSocket IPC
-│   ├── fastab_integrations/       # [不变] Shell / IME / LoginItem 集成
-│   ├── fastab_settings/           # [不变] SQLite + settings.json 持久化
-│   ├── fastab_proto/              # [不变] Protobuf 生成类型
-│   ├── fastab_util/               # [不变] 通用 leaves（严禁链 AppKit）
-│   ├── fastab_log/                # [不变] 滚动日志
-│   ├── alacritty_terminal/        # [不变] 裁剪后的终端状态机
-│   └── ...                        # （Phase 3 移除 fastab_gpui、fastab_overlay_spike）
-│
-├── macos/                         # [新增] 独立 SwiftPM 包（零 Xcode 工程文件腐化，CI 直接 `swift build -c release`）
-│   ├── Package.swift              # macOS 13+ / Swift 6，定义 CFastabCore、FastabCore、FastabOverlay、FastabSettings、FastabApp
-│   ├── Sources/
-│   │   ├── CFastabCore/           # systemLibrary / binaryTarget 包装 libfastab_core.a + 自动生成的 FastabCore.h
-│   │   │   └── include/
-│   │   │       ├── module.modulemap
-│   │   │       └── FastabCore.h   # 由 crates/fastab_core_ffi/build.rs（cbindgen）生成并校验同步
-│   │   ├── FastabCore/            # Swift 安全封装层（将 C ABI / Socket 协议转为 Sendable 值类型与 Observable 状态）
-│   │   │   ├── CoreBridge.swift
-│   │   │   ├── Models.swift       # SuggestionItem, OverlayState, SettingsSnapshot, PermissionSnapshot
-│   │   │   └── SettingsClient.swift # Phase 1 复用现有 Unix socket 协议，Phase 2/3 可选直连
-│   │   ├── FastabOverlay/         # [纯 AppKit] 极致性能补全弹窗
-│   │   │   ├── OverlayPanel.swift         # NonActivatingPanel（永不抢焦点、跨 Space、全屏终端置顶）
-│   │   │   ├── SuggestionListView.swift   # 自绘/复用行视图（CoreText 一次排版 + 虚拟化可见行，零 SwiftUI diff 开销）
-│   │   │   ├── DescriptionPopoutView.swift# 侧边描述浮窗 + AI 预览条
-│   │   │   ├── IconCache.swift            # 原生 NSWorkspace.icon(forFile:) + SF Symbols 缓存
-│   │   │   └── ThemePalette.swift         # 原生 NSVisualEffectView / 跟随系统暗黑 + 自定义主题 JSON
-│   │   ├── FastabSettings/        # [纯 SwiftUI] 100% 原生 macOS 系统设置体验
-│   │   │   ├── SettingsWindowController.swift # 独立进程入口 / 窗口管理（关闭释放）
-│   │   │   ├── SettingsRootView.swift         # NavigationSplitView 左侧边栏 + 右侧详情
-│   │   │   ├── OnboardingView.swift           # 首次授权一屏页 + macOS 27.3+ 辅助功能引导浮窗 + All Set 页
-│   │   │   ├── Pages/
-│   │   │   │   ├── AppearancePage.swift
-│   │   │   │   ├── BehaviorPage.swift
-│   │   │   │   ├── KeybindingsPage.swift
-│   │   │   │   ├── PermissionsPage.swift
-│   │   │   │   ├── AIPage.swift
-│   │   │   │   ├── UpdatesPage.swift
-│   │   │   │   └── AboutPage.swift
-│   │   │   └── Components/                    # 原生 Form/Section/LabeledContent 复用组件
-│   │   └── FastabApp/             # [可执行入口] 最终替代 Rust 主进程入口（Phase 2/3）
-│   │       ├── main.swift         # NSApplication + AppDelegate + NSStatusItem 托盘 + 调用 fastab_core_start()
-│   │       └── StatusBarController.swift
-│   └── Tests/
-│       ├── FastabOverlayTests/    # 布局算高、贴边定位、主题解析、跑马灯边界单测
-│       └── FastabSettingsTests/   # 协议编解码、状态流转单测
-│
-├── vendor/                        # Phase 3 彻底删除 vendor/gpui、vendor/gpui_platform_apple、vendor/gpui_platform_macos
-├── proto/                         # [不变]
-├── bundle/                        # [不变] specs + specs-ir
-├── themes/                        # [不变]
-└── scripts/
-    ├── build-app.sh               # [更新] 编译 Rust staticlib/bin → 编译 SwiftPM release → 组装 Fastab.app
-    └── ...
+macos/                              # SwiftPM 包，无 Xcode 工程
+├── Package.swift                   # Swift 6，macOS 13+
+├── Sources/
+│   ├── SettingsCore/               # [Phase 1] 协议、socket、状态与首次设置流程；不依赖窗口，可单测
+│   ├── FastabSettings/             # [Phase 1] AppKit 窗口 + SwiftUI 页面
+│   ├── FastabOverlay/              # [Phase 2b] NSPanel、行绘制、描述浮窗、图标缓存
+│   └── FastabApp/                  # [Phase 2c] 主进程入口与 NSStatusItem
+└── Tests/
+
+crates/fastab_desktop/src/
+├── settings_process.rs             # 启动设置应用、连接生命周期
+├── settings_session.rs             # [Phase 1] 代设置应用执行权限、登录项、更新、设置写入
+├── settings_theme.rs               # [Phase 1] 主题目录（GPUI 与原生共用）
+└── settings_ui/                    # GPUI 设置页，Phase 1 验证后删除
+
+crates/fastab_core_ffi/             # [Phase 2b] Rust ↔ Swift 的唯一 C 边界
 ```
 
 ---
 
-## 三、架构通信拓扑
+## 三、架构
 
 ```mermaid
 flowchart LR
-    subgraph Shell["终端进程"]
-        FTERM["fterm (Rust PTY, ~3MB)"]
-        IME["FastabInputMethod.app (IMKit)"]
+    FTERM["fterm"] <-->|"Unix socket + Protobuf"| CORE
+    IME["FastabInputMethod.app"] -->|"光标坐标"| CORE
+    subgraph App["Fastab.app（app.fastab，常驻）"]
+        CORE["Rust Core：引擎、IPC、AX、更新、权限"]
+        UI["补全弹窗与托盘<br/>Phase 2 前为 GPUI，之后为 AppKit"]
+        CORE <--> UI
     end
-
-    subgraph App["Fastab.app (单二进制: Swift 壳 + libfastab_core.a)"]
-        CORE["Rust Core (fastab_desktop + fastab_engine)"]
-        FFI["C ABI (fastab_core_ffi / FastabCore.h)"]
-        OVERLAY["FastabOverlay (纯 AppKit NSPanel)"]
-        TRAY["NSStatusItem (原生托盘)"]
-        CORE <-->|"零拷贝回调 / 指令"| FFI
-        FFI <--> OVERLAY
-        FFI <--> TRAY
+    subgraph Settings["FastabSettings.app（app.fastab.settings，短命）"]
+        SUI["SwiftUI 窗口"]
     end
-
-    subgraph Settings["FastabSettings (独立短命 SwiftUI 进程)"]
-        SUI["SwiftUI Form(.grouped) + Onboarding"]
-    end
-
-    FTERM <-->|"Unix Socket + Protobuf"| CORE
-    IME -->|"Unix Socket (光标坐标)"| CORE
-    CORE <-->|"Unix Socket (settings-pid.sock)"| SUI
+    CORE <-->|"settings-pid.sock，逐行 JSON"| SUI
 ```
 
-> **为什么保留「设置独立短命进程」**：设置页依然独立成轻量 SwiftUI 进程（`FastabSettings`），打开时仅占 ~15–20 MB，关闭即彻底退出归零，**绝不污染常驻 `Fastab.app`（`8–12 MB`）**。
+两条边界：
+
+1. **设置应用只画窗口。** 它有自己的 bundle ID，在它那里调用 `AXIsProcessTrusted`、`SMAppService.mainApp` 得到的是它自己的答案，不是 FasTab 的。因此权限检查与修复、登录项、更新、`settings.json` 写入全部留在主进程，窗口只发请求、收完整状态。协议由 `crates/fastab_desktop/testdata/settings-protocol.json` 固定，Rust 与 Swift 的测试读同一份文件。
+2. **设置应用不走 FFI。** FFI 只服务 Phase 2 的弹窗和托盘。
 
 ---
 
-## 四、4 阶段渐进式迁移路线（每阶段均可独立出 beta 验证）
+## 四、迁移路线
 
-所有迁移工作在独立分支 **`v2/native-macos-ui`** 上进行，版本号切至 **`2.0.0-beta.x`**，不影响 `v1.0.x` 稳定线。
+工作在 `v2/native-macos-ui` 分支，版本号 `2.0.0-beta.x`。每个阶段都遵守：
 
-### Phase 0：目录骨架与混合构建打通（`v2.0.0-beta.1`）
-- 创建 `macos/Package.swift` 骨架与 `crates/fastab_core_ffi`（含 `cbindgen` 自动生成 `FastabCore.h`）。
-- 在 `scripts/build-app.sh` 与 `.github/workflows/ci.yml` 中接入 `swift build -c release` 与 `swift test`。
-- **验收标准**：CI 同时跑通 Cargo + SwiftPM 编译与测试，现有功能 0 变更。
+- **先切换，后删除。** 新实现上线时旧实现保留为回退开关；在安装版上验证过一个 beta 后，才在下一个 beta 删除。
+- **阶段门槛。** CI 通过只说明能编译、单测和冒烟通过。焦点、光标、授权、内存要在安装版上实测，通过后才进入下一阶段。
 
-### Phase 1：设置界面迁移至纯 SwiftUI（`v2.0.0-beta.2`）
-- 将 `macos/Sources/FastabSettings` 编成独立轻量子进程 `Contents/Helpers/FastabSettings`（或 `Contents/MacOS/fastab-settings`）。
-- 直接复用现有 [settings_process.rs](../crates/fastab_desktop/src/settings_process.rs) 的 Unix socket JSON 协议，宿主端几乎零改动即可无缝切换！
-- 完整实现 7 个设置页 + 首次授权一屏页 + macOS 27.3+ 辅助功能引导卡片 + 「设置完成」页 + 中英双语 + 应用内更新。
-- 删除 `crates/fastab_desktop/src/settings_ui/`（~5500 行 GPUI 手绘代码）。
-- **验收标准**：设置页打开 `phys_footprint < 22 MB`，功能与 v1.0.1 100% 对齐，关闭自动退出归零。
+### Phase 0 + 1：SwiftUI 设置应用（`2.0.0-beta.1`）
 
-### Phase 2：补全弹窗迁移至纯 AppKit `NSPanel`（`v2.0.0-beta.3`）
-- 实现 `macos/Sources/FastabOverlay`（`NSPanel` + 虚拟化行绘制 + CoreText + 跑马灯 + 描述浮窗 + AI 预览 + 图标缓存 + 主题/模糊）。
-- `crates/fastab_core_ffi` 提供零拷贝/扁平快照推送接口，按键事件与点击插入走同步 C 回调，彻底消除中间层开销。
-- 实现 `macos/Sources/FastabApp` 原生入口与 `NSStatusItem`（替代 `tao` + `muda` + `gpui_host.rs`）。
-- **验收标准**：
-  - 按键到补全上屏 `< 1 ms`；
-  - 严禁抢焦点（Ghostty / Otty / iTerm2 / Terminal / Kitty / WezTerm / Zed / VS Code 全验证）；
-  - 常驻主进程 `phys_footprint < 12 MB`。
+- [x] `macos/` SwiftPM 包，CI 的 Swift 任务（测试、release 构建、真实窗口冒烟测试）。
+- [x] 主进程侧 `settings_session.rs` 与共享协议文件。
+- [x] 6 个页面（外观、通用、补全、权限、更新、关于）、首次授权页、「设置完成」页、中英双语、应用内更新。
+- [x] `Contents/Helpers/FastabSettings.app` 的组装、签名、安装、卸载。
+- [x] 回退开关 `app.legacySettingsWindow`：`ftab settings app.legacySettingsWindow true` 后重新打开设置，即用 GPUI 窗口。
+- [ ] 安装版验证（见第五节），设置打开时 `phys_footprint < 22 MB`。
+- [ ] 验证后的下一个 beta：删除 `settings_ui/` 与 GPUI 设置进程。隐藏的 AI 页（`AI_SETTINGS_VISIBLE = false`）此时必须决定移植还是放弃，因为它的配置与凭据写入路径会随之变成死代码。
 
-### Phase 3：彻底清除 GPUI 依赖 & 性能封版（`v2.0.0`）
-- 删除 `vendor/gpui`、`vendor/gpui_platform_apple`、`vendor/gpui_platform_macos`、`crates/fastab_gpui`、`crates/fastab_overlay_spike`。
-- 清理 `Cargo.toml` / `Cargo.lock` 中 200+ 个图形/渲染传递依赖，重新生成 `THIRD_PARTY_NOTICES.txt`。
-- 更新 `AGENTS.md`、`README.md`、`README.zh-CN.md`、`CHANGELOG.md`、`CHANGELOG.zh-CN.md`。
-- 跑完整 `Release smoke & perf` + `Binary size` + `footprint` 实测对比，发布 **`v2.0.0`**！
+### Phase 2a：补全控制器与 GPUI 解耦（无可见变化）
+
+- `overlay.rs` 的 `OverlayController` 到处传 `&mut App`。先把它依赖的 UI 能力收成一个 trait（显示快照、隐藏、定位、主线程定时器与派发），GPUI 作为第一个实现。
+- 快照是扁平值类型：行、选中项、光标矩形、主题、描述、AI 预览。
+- **验收**：现有 overlay 测试全部通过；弹窗行为与内存没有变化。
+
+### Phase 2b：AppKit 弹窗
+
+- 新增 `fastab_core_ffi`（cbindgen 生成头文件，CI 校验同步）与 `FastabOverlay`。
+- Swift 在启动时向 Rust 注册一张回调函数表，Rust 不直接引用 Swift 符号，`cargo test` 和 `clippy` 因此不需要 Swift 工具链。
+- `ProcessInfo`、字体、图标、`NSPanel` 只在主线程访问；跨边界传递的内存由分配方释放，回调不得在 Rust 锁内发生。release 是 `panic = "abort"`，panic 不会穿过边界展开。
+- bundled spec 图标目前由 `fastab_gpui` 用 `include_bytes!` 内嵌，需要在这里迁到新位置。
+- 保留行为：隐藏即 `orderOut`、10 秒后释放窗口；描述浮窗、跑马灯、鼠标点击插入、多显示器坐标（`NSScreen.screens[0]`）。
+- 开关 `app.legacyOverlay` 回退到 GPUI。
+- **验收**：第五节的终端矩阵；p50 上屏 `< 1 ms`；空闲内存不高于 v1.0.1。
+
+### Phase 2c：Swift 主入口与托盘
+
+- Swift `main` 链接 Rust staticlib，替代 `tao`、`muda`、`gpui_host.rs`。可执行文件仍叫 `fastab`，bundle ID 不变，否则已授予的辅助功能权限和登录项会失效。
+- 受影响：`clap` 参数入口、`build-spec-inputs.mjs`（一次 cargo 构建四个二进制）、dSYM 收集、LTO、`LSEnvironment` 中的 `MallocSpaceEfficient`（不得改回 re-exec，macOS 27 上会丢托盘图标）。
+- 主循环必须在 `tokio::Runtime::block_on` 之外运行。`heap_trim` 的触发点要从 GPUI 的空闲缓存回调迁出。
+- **验收**：托盘、深链、单实例、退出与重启、更新后重启；空闲 `phys_footprint < 12 MB`。
+
+### Phase 3：移除 GPUI（`2.0.0`）
+
+- 删除 `vendor/gpui*`、`fastab_gpui`、`fastab_overlay_spike` 与全部回退开关；重新生成 `THIRD_PARTY_NOTICES.txt`。
+- `ci.yml` 里按数量固定的 `resource_ownership` 测试随之移除或改写。
+- 按第一节口径复测全部指标，更新 README、官网与 CHANGELOG 后发布。
+- **发布前置条件**：见下节「macOS 12」。
 
 ---
 
-## 五、关键风险与应对
+## 五、安装版验证
 
-| 风险 | 应对方案 |
+CI 没有辅助功能授权和真实终端，以下由人在安装版上完成。
+
+| 范围 | 检查 |
 | --- | --- |
-| **本地禁止编译（`AGENTS.md`）** | Rust 与 Swift 全部走 GitHub Actions `macos-26` CI 验证；本地只做源码编写、格式检查、`git diff --check` 与 `Cargo.lock` 解析。 |
-| **Swift / Rust 头文件漂移** | CI 增加 `cbindgen --check` 步骤，任何 `FastabCore.h` 不一致直接阻断合并。 |
-| **IME 热更新身份不受影响** | `crates/fastab_input_method` 与 `fastab_hitoolbox` 完全独立，不碰其代码与 digest，升级 `v2.0` 不会断开已打开终端的 IMK 连接。 |
-| **补全弹窗抢焦点 / 跨 Space 闪烁** | 严格复用已在 `crates/fastab_gpui/src/macos.rs` 验证过的 `NSWindowStyleMaskNonactivatingPanel` + `collectionBehavior` + `orderFrontRegardless` + `CGWindowLevel` 配置。 |
+| 设置窗口 | 托盘、Dock、`ftab`、`fastab://` 深链打开；已打开时再次打开会置前；关闭与 Cmd-W 后进程退出；Cmd-Q 退出整个 FasTab；`ftab quit` 后无残留 |
+| 首次设置 | 撤销权限后出现授权页；Grant 打开系统设置和引导卡片（27.3 以下为拖拽，27.3 起为开关）；授权后自动进入「设置完成」并在 6 秒后关闭 |
+| 设置项 | 每项修改后补全弹窗立即生效；外部改动 `settings.json` 后窗口同步；登录项状态与系统设置一致 |
+| 更新 | 检查、下载、取消、跳过、安装重启；安装期间窗口不能关闭 |
+| 辅助使用 | 全键盘操作；VoiceOver 能读出每个控件；减弱动态效果时窗口不做缩放动画；12 个主题与深浅色 |
+| 弹窗（Phase 2） | Terminal、iTerm2、Ghostty、Otty、Kitty、WezTerm、Alacritty、Zed、VS Code、Cursor：不抢焦点、位置正确、全屏与多 Space、外接显示器、点击插入 |
+| 升级 | 从 v1.0.1 应用内升级后，已打开的 Ghostty / Otty 窗口仍有光标跟踪（IME 进程未重启） |
+
+---
+
+## 六、风险与应对
+
+| 风险 | 应对 |
+| --- | --- |
+| **macOS 12 用户升级后无法启动** | SwiftUI 设置需要 macOS 13，而 v1.0.1 的应用内更新不检查 `LSMinimumSystemVersion`。检查已加入 `update.rs`，但只对带它的版本有效：**稳定版 v2.0.0 之前必须先发布一个带此检查的 v1.0.x**。beta 是预发布，不会推给稳定版用户。README 与官网的「macOS 12+」在 v2.0.0 发布时再改。 |
+| **IME 被替换，已打开终端丢光标** | `MACOSX_DEPLOYMENT_TARGET`、workspace `[profile]`、编译器版本和锁定依赖都计入 IME 的 `FastabCodeDigest`。Rust 的部署目标保持 12.0，只把 app 的 `LSMinimumSystemVersion` 提到 13.0。改 profile 或升级工具链前先确认 digest 影响。 |
+| **旧主进程启动新设置应用** | 安装中途两端可能版本不一致。协议带版本号，不匹配时窗口提示重新启动 FasTab。 |
+| **设置应用卡死或主进程退出** | 连接即生命周期：EOF 后退出，主线程卡住时 2 秒后强制退出。 |
+| **界面主题的原生化差异** | SwiftUI 卡片由系统绘制，具名主题只设置深浅色、强调色、页面与侧边栏背景，不再逐像素复刻 GPUI 配色。这是有意的差异。 |
+| **Swift 与 Rust 头文件漂移**（Phase 2） | CI 校验 cbindgen 输出与提交的头文件一致。 |
+| **弹窗抢焦点、跨 Space 闪烁**（Phase 2） | 沿用 `crates/fastab_gpui/src/macos.rs` 已验证的 `NSPanel` 样式、`collectionBehavior`、`orderFrontRegardless` 与窗口层级。 |
+| **本地禁止编译** | Rust 与 Swift 都由 `macos-26` CI 编译；本地只做源码、格式和 `git diff --check` 检查。 |

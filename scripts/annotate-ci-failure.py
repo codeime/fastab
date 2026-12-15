@@ -8,6 +8,8 @@ failure.
 
   annotate-ci-failure.py cargo-test LOG   one annotation per failing test (panic
                                           text) or compile error
+  annotate-ci-failure.py swift LOG        one annotation per compile error or
+                                          failed XCTest assertion
   annotate-ci-failure.py tail LOG [N]     the last N lines (default 60)
 """
 
@@ -67,6 +69,17 @@ def cargo_test(lines: list[str]) -> int:
     return 0
 
 
+def swift(lines: list[str]) -> int:
+    found = []
+    for index, line in enumerate(lines):
+        # The compiler repeats an error for every file that imports the module.
+        if re.search(r"\berror: ", line) and line not in [title for title, _ in found]:
+            found.append((line, lines[index : index + 8]))
+    for title, body in found[:MAX_ANNOTATIONS]:
+        annotate(title.rsplit("/", 1)[-1][:120], body)
+    return 0 if found else tail(lines, 60)
+
+
 def tail(lines: list[str], count: int) -> int:
     # The error is at the end; keep the end when trimming to MAX_LINES.
     annotate("last output lines", lines[-count:], keep_last=True)
@@ -74,13 +87,15 @@ def tail(lines: list[str], count: int) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 3 or argv[1] not in ("cargo-test", "tail"):
+    if len(argv) < 3 or argv[1] not in ("cargo-test", "swift", "tail"):
         print(__doc__, file=sys.stderr)
         return 2
     with open(argv[2], encoding="utf-8", errors="replace") as handle:
         lines = handle.read().splitlines()
     if argv[1] == "cargo-test":
         return cargo_test(lines)
+    if argv[1] == "swift":
+        return swift(lines)
     return tail(lines, int(argv[3]) if len(argv) > 3 else 60)
 
 

@@ -120,6 +120,18 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     false
 }
 
+/// Whether macOS `major.minor` satisfies an `LSMinimumSystemVersion`. A value
+/// that cannot be read does not block the update.
+#[cfg(target_os = "macos")]
+fn meets_minimum_os(minimum: &str, major: i64, minor: i64) -> bool {
+    let mut parts = minimum.trim().split('.').map(|part| part.parse::<i64>().ok());
+    let Some(Some(minimum_major)) = parts.next() else {
+        return true;
+    };
+    let minimum_minor = parts.next().flatten().unwrap_or(0);
+    (major, minor) >= (minimum_major, minimum_minor)
+}
+
 /// Interval in seconds between automatic background update checks.
 /// Slightly shorter than the nominal period (matching SnipLite) so a check
 /// a few hours early still counts.
@@ -557,6 +569,15 @@ fn unpack_and_verify(
         return Err("Downloaded app failed bundle identity verification".to_string());
     }
 
+    // LaunchServices refuses an app that needs a newer macOS, and by then the
+    // running one would already be gone.
+    if let Some(minimum) = read_plist_string(&plist, "LSMinimumSystemVersion") {
+        let os = macos_utils::os::OperatingSystemVersion::get();
+        if !meets_minimum_os(&minimum, os.major() as i64, os.minor() as i64) {
+            return Err(format!("This version needs macOS {minimum} or later"));
+        }
+    }
+
     // Verify code signature (passes for both Developer ID and ad-hoc signed builds).
     if !run_tool(
         "/usr/bin/codesign",
@@ -813,6 +834,17 @@ mod tests {
         assert!(!is_newer("0.0.27-beta.4", "0.0.27"));
         assert!(!is_newer("0.0.26", "0.0.27"));
         assert!(is_newer("1.2", "1.1"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_that_needs_a_newer_macos_is_refused() {
+        assert!(meets_minimum_os("13.0", 13, 0));
+        assert!(meets_minimum_os("13.0", 27, 3));
+        assert!(meets_minimum_os("13", 13, 5));
+        assert!(!meets_minimum_os("13.0", 12, 7));
+        assert!(!meets_minimum_os("14.2", 14, 1));
+        assert!(meets_minimum_os("", 12, 0));
     }
 
     #[test]

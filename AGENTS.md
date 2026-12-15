@@ -14,7 +14,7 @@ This file provides guidance to coding agents (Claude Code, Codex and others) whe
 
 ## Build & Run
 
-**Local builds are prohibited by user instruction (2026-10-09).** Do not build or compile this project on this machine, including `cargo check`, `cargo test`, `cargo clippy`, `cargo run`, direct `rustc` probes, JS/website builds, IR generation, or install scripts that build. Use remote CI for compilation and executable regression tests. Local source review, direct `rustfmt --check`, and `git diff --check` are allowed. The commands below are references for CI or other build environments, not permission to run them locally. Keep local build caches cleared.
+**Local builds are prohibited by user instruction (2026-10-09).** Do not build or compile this project on this machine, including `cargo check`, `cargo test`, `cargo clippy`, `cargo run`, direct `rustc` probes, `swift build`, `swift test`, `swiftc`, JS/website builds, IR generation, or install scripts that build. Use remote CI for compilation and executable regression tests. Local source review, direct `rustfmt --check`, and `git diff --check` are allowed. The commands below are references for CI or other build environments, not permission to run them locally. Keep local build caches cleared.
 
 ### Rust
 
@@ -58,6 +58,15 @@ pnpm lint:fix
 # Run tests (Vitest)
 pnpm test
 pnpm test:ci   # with coverage
+```
+
+### Swift
+
+```bash
+# The native UI in macos/ (CI's Swift job runs all three)
+swift test --package-path macos
+swift build --package-path macos -c release
+python3 scripts/settings-process-smoke.py --native macos/.build/release/FastabSettings
 ```
 
 ### Full Install (macOS)
@@ -193,6 +202,13 @@ The host defers application-wide UI cache retirement until the last GPUI window 
 - **Passed through to the desktop app:** Check for Updates (Sparkle stays out of this process), Quit (the menu item means the whole app), and `ReloadAccessibility` (tray and overlay). Permission checks run in the Settings process, and the desktop app only asks for a refresh. `Event::JevSettingsChanged` is not passed through, so re-enabling `AI_SETTINGS_VISIBLE` has to add it.
 - **The desktop app is always Accessory and never sets a main menu.** `the_desktop_app_hosts_no_settings_window_and_no_menu` pins that. The window's menu and the Regular policy GPUI sets at launch belong to the Settings process.
 - **Two running applications share `app.fastab` while the window is open.** `NSRunningApplication` and `lsappinfo -app` can return either, so a pid taken from them may not be the desktop app, and `memory-usage.sh` lists two `fastab` rows. `BLOCKED_BUNDLE_IDS` is by bundle ID, so the window server still ignores the window. The desktop's own socket is what identifies it. The Settings process also outlives a desktop app that just quit by up to its 2 s forced-exit grace, so anything that reads "a process with our bundle id exists" as "the desktop app is running" is wrong for that long. A starting desktop app therefore treats the others as a running instance only if one answers on `desktop.sock`; otherwise it waits up to 3 s for them to exit and starts, or for a desktop app that is still starting to answer (`allow_multiple_running_check`). `ftab restart` waits for the bundle to be gone before it launches, and `ftab quit`'s last-resort kill signals every process of the bundle instead of the one pid `lsappinfo` names.
+
+**The window is now a SwiftUI app; the GPUI one is the fallback.** v2 moves the UI off GPUI (`docs/migration-plan-v2.md`). `settings_process::Window` picks `Contents/Helpers/FastabSettings.app` when the bundle has it, and the GPUI window when it does not (a build outside a bundle) or when `app.legacySettingsWindow` is `true`. The lifetime rules above hold for both. What differs:
+
+- **It is a separate bundle, `app.fastab.settings`, and only draws.** `AXIsProcessTrusted` and `SMAppService.mainApp` there would answer for the helper, not for FasTab. `settings_session.rs` therefore does everything in the desktop app: permission checks and repairs, the Accessibility guide, the login item, updates, and writes to `settings.json` (only the keys in its `SETTINGS` list). Do not call those APIs from Swift. `app.fastab.settings` is in `BLOCKED_BUNDLE_IDS`.
+- **Every request is answered with a whole `State`.** The window shows a change at once and the answer takes a refused one back. Both ends are tested against `crates/fastab_desktop/testdata/settings-protocol.json`; change it with them, and raise the protocol version when an older window could not read the result.
+- **`macos/` needs macOS 13, Rust still targets 12.0.** `MACOSX_DEPLOYMENT_TARGET` is part of the IME's code digest, so raising it would replace the IME and cut every open terminal's connection. `build-app.sh` keeps it and sets the app's `LSMinimumSystemVersion` from `APP_MINIMUM_MACOS`. The updater refuses a release that needs a newer macOS (`meets_minimum_os`), but v1.0.1 and older do not: a v1.0.x release with that check has to ship before a stable v2.0.0.
+- **`SettingsCore` holds what can be tested without a window** (protocol, socket, setup flow, SF Symbol names); `FastabSettings` is the AppKit window and SwiftUI pages. The GPUI pages go away only after the native ones are verified on an installed beta.
 
 `scripts/settings-process-smoke.py` runs the real binary against a stand-in host: connect, open, answer, close, and exit on EOF. CI on `main` runs it and posts the `settings process` notice, without gating, because a hosted runner may have no Metal device.
 
@@ -368,6 +384,7 @@ Everything under `packages/` now exists to serve `scripts/compile-spec-ir.mjs`; 
 ## macOS-Specific Notes
 
 - The `.app` bundle lives at `/Applications/Fastab.app`
+- v2 needs macOS 13 (`APP_MINIMUM_MACOS`); v1.0.x runs on macOS 12
 - Launch at login: `SMAppService.mainAppService` on macOS 13+; `~/Library/LaunchAgents/app.fastab.plist` fallback on macOS 12
 - IME symlink target: `~/Library/Input Methods/FastabInputMethod.app`
 - HIToolbox prefs (`com.apple.HIToolbox`) must include the IME bundle ID for Ghostty/Kitty cursor following to work

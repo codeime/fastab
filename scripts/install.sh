@@ -213,6 +213,7 @@ fi
 # otherwise leave files from the previous build behind.
 if [ "${keep_ime}" -eq 1 ] && [ -d "${APP_BUNDLE}/Contents" ]; then
   find "${APP_BUNDLE}/Contents" -mindepth 1 -maxdepth 1 ! -name Helpers -print0 | xargs -0 rm -rf
+  rm -rf "${APP_BUNDLE}/Contents/Helpers/FastabSettings.app"
 else
   rm -rf "${APP_BUNDLE}"
 fi

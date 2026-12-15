@@ -1,0 +1,93 @@
+{
+  "hello": {
+    "Hello": {
+      "protocol": 1,
+      "version": "2.0.0-beta.2",
+      "cli": "ftab",
+      "accessibilityGuide": { "en": "guide", "zh": "指南" },
+      "accessibilityHint": { "en": "hint", "zh": "提示" },
+      "links": {
+        "homepage": "https://example.com/home",
+        "releases": "https://example.com/releases",
+        "issues": "https://example.com/issues"
+      },
+      "themes": [
+        {
+          "id": "system",
+          "name": { "en": "System", "zh": "跟随系统" },
+          "appearance": "system",
+          "chrome": null,
+          "popup": null
+        },
+        {
+          "id": "nord",
+          "name": { "en": "Nord", "zh": "Nord" },
+          "appearance": "dark",
+          "chrome": {
+            "bg": 1,
+            "sidebar": 2,
+            "sidebarBorder": 3,
+            "text": 4,
+            "muted": 5,
+            "card": 6,
+            "separator": 7,
+            "accent": 8,
+            "accentText": 9,
+            "trackOff": 10,
+            "selection": 11,
+            "success": 12,
+            "successBg": 13,
+            "warning": 14,
+            "warningBg": 15,
+            "danger": 16
+          },
+          "popup": { "background": 1, "border": 2, "text": 3, "muted": 4, "selected": 5, "selectedText": 6 }
+        }
+      ]
+    }
+  },
+  "state": {
+    "State": {
+      "settings": {
+        "autocomplete.fuzzySearch": true,
+        "autocomplete.fontSize": 13,
+        "dashboard.language": "zh-CN"
+      },
+      "permissions": {
+        "accessibility": "missing",
+        "shell": "ready",
+        "inputMethod": "checking",
+        "error": "refused",
+        "repairing": "inputMethod"
+      },
+      "loginItem": { "enabled": true, "error": null },
+      "update": {
+        "phase": "downloading",
+        "message": null,
+        "release": {
+          "version": "2.0.0",
+          "pageUrl": "https://example.com/v2.0.0",
+          "notesEn": ["Faster", "Smaller"],
+          "notesZh": ["Faster", "Smaller"]
+        },
+        "received": 50,
+        "total": 200,
+        "lastCheck": 1700000000
+      }
+    }
+  },
+  "requests": [
+    { "Set": { "key": "autocomplete.fontSize", "value": 14 } },
+    { "Set": { "key": "autocomplete.fuzzySearch", "value": false } },
+    { "Set": { "key": "autocomplete.theme", "value": "nord" } },
+    { "SetLaunchAtLogin": { "enabled": true } },
+    { "CheckPermissions": { "reset": true } },
+    { "Repair": { "permission": "inputMethod" } },
+    "RepairAll",
+    "CheckUpdate",
+    "InstallUpdate",
+    "CancelUpdate",
+    "SkipUpdate",
+    "OpenLicenses"
+  ]
+}

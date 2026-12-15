@@ -13,8 +13,11 @@
 //! That connection is also the lifetime: when the desktop app goes away for any
 //! reason, the Settings process sees EOF and exits.
 //!
-//! Settings need no message. The process writes `settings.json`, and the file
-//! watcher each side already runs picks the change up.
+//! The window is drawn by the native app in `macos/` when the bundle carries it.
+//! That app asks for everything it does, so this side keeps a [`Session`] for it.
+//! The GPUI window below is the fallback until the native one has been through a
+//! stable release. It needs no session: it writes `settings.json` itself, and the
+//! file watcher each side already runs picks the change up.
 
 use std::borrow::Cow;
 use std::io::{BufRead as _, BufReader, IsTerminal as _, Write as _};
@@ -30,6 +33,7 @@ use gpui::{App, AppContext as _, Entity};
 use serde::{Deserialize, Serialize};
 use tao::event_loop::ControlFlow;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader as AsyncBufReader};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream as AsyncUnixStream};
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, trace, warn};
@@ -37,6 +41,7 @@ use tracing::{debug, error, info, trace, warn};
 use crate::EventLoopProxy;
 use crate::event::{Event, WindowEvent};
 use crate::event_loop::EventLoopReceiver;
+use crate::settings_session::{Session, SessionEvent};
 use crate::settings_ui::{self, SettingsHandle};
 use crate::webview::DASHBOARD_ID;
 
@@ -52,6 +57,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HOST_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// EOF quits through AppKit. A wedged UI thread must not outlive the desktop app.
 const FORCED_EXIT_GRACE: Duration = Duration::from_secs(2);
+/// How soon a grant changed in System Settings shows in a native window.
+const ACCESSIBILITY_POLL: Duration = Duration::from_millis(800);
 const BACKGROUND_WORK_POLL: Duration = Duration::from_millis(250);
 
 /// From the desktop app to the Settings process.
@@ -104,6 +111,35 @@ fn encode(message: &impl Serialize) -> Vec<u8> {
 /// The desktop app's handle on a running Settings process.
 pub(crate) struct SettingsProcess {
     commands: mpsc::UnboundedSender<HostMessage>,
+    events: mpsc::UnboundedSender<SessionEvent>,
+}
+
+/// Which program draws the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Window {
+    /// `FastabSettings.app`, which leaves the work to this process.
+    Native(PathBuf),
+    /// This program again, drawing with GPUI and doing the work itself. For a
+    /// build outside a bundle, and behind [`GPUI_WINDOW_KEY`] until the native
+    /// window has been through a stable release.
+    Gpui,
+}
+
+const NATIVE_APP: &str = "Contents/Helpers/FastabSettings.app";
+const GPUI_WINDOW_KEY: &str = "app.legacySettingsWindow";
+
+impl Window {
+    fn choose() -> Self {
+        if fastab_settings::settings::get_bool_or(GPUI_WINDOW_KEY, false) {
+            return Self::Gpui;
+        }
+        current_bundle().map_or(Self::Gpui, |bundle| Self::in_bundle(&bundle))
+    }
+
+    fn in_bundle(bundle: &Path) -> Self {
+        let app = bundle.join(NATIVE_APP);
+        if app.is_dir() { Self::Native(app) } else { Self::Gpui }
+    }
 }
 
 impl SettingsProcess {
@@ -116,7 +152,8 @@ impl SettingsProcess {
         std::fs::remove_file(&socket).ok();
         let listener = UnixListener::bind(&socket)?;
 
-        let launcher = launcher_command(&socket).and_then(|mut command| command.spawn());
+        let window = Window::choose();
+        let launcher = launcher_command(&window, &socket).and_then(|mut command| command.spawn());
         let mut launcher = match launcher {
             Ok(launcher) => launcher,
             Err(err) => {
@@ -133,8 +170,15 @@ impl SettingsProcess {
         });
 
         let (commands, inbox) = mpsc::unbounded_channel();
-        tokio::spawn(serve(listener, socket, inbox, proxy));
-        Ok(Self { commands })
+        let (events, session_inbox) = mpsc::unbounded_channel();
+        let native = matches!(window, Window::Native(_)).then(|| events.clone());
+        tokio::spawn(serve(listener, socket, inbox, session_inbox, native, proxy));
+        Ok(Self { commands, events })
+    }
+
+    /// Something a native window shows has changed. A GPUI one finds out itself.
+    pub(crate) fn notify(&self, event: SessionEvent) {
+        self.events.send(event).ok();
     }
 
     /// Hands `message` back once the process has gone, for the caller to start
@@ -157,17 +201,24 @@ fn enclosing_bundle(exe: &Path) -> Option<PathBuf> {
         .then(|| bundle.to_path_buf())
 }
 
-fn launcher_command(socket: &Path) -> std::io::Result<tokio::process::Command> {
-    let bundle = fastab_util::app_bundle_path_opt().or_else(|| {
+fn current_bundle() -> Option<PathBuf> {
+    fastab_util::app_bundle_path_opt().or_else(|| {
         fastab_util::current_exe_origin()
             .ok()
             .as_deref()
             .and_then(enclosing_bundle)
-    });
-    let mut command = match bundle {
-        Some(bundle) => {
+    })
+}
+
+fn launcher_command(window: &Window, socket: &Path) -> std::io::Result<tokio::process::Command> {
+    let app = match window {
+        Window::Native(app) => Some(app.clone()),
+        Window::Gpui => current_bundle(),
+    };
+    let mut command = match app {
+        Some(app) => {
             let mut open = tokio::process::Command::new("/usr/bin/open");
-            open.arg("-n").arg(bundle).arg("--args");
+            open.arg("-n").arg(app).arg("--args");
             open
         },
         // A dev build outside a bundle has nothing for LaunchServices to open.
@@ -186,6 +237,8 @@ async fn serve(
     listener: UnixListener,
     socket: PathBuf,
     inbox: mpsc::UnboundedReceiver<HostMessage>,
+    session_inbox: mpsc::UnboundedReceiver<SessionEvent>,
+    native: Option<mpsc::UnboundedSender<SessionEvent>>,
     proxy: EventLoopProxy,
 ) {
     let accepted = tokio::time::timeout(CONNECT_TIMEOUT, listener.accept()).await;
@@ -193,17 +246,26 @@ async fn serve(
     drop(listener);
     std::fs::remove_file(&socket).ok();
     match accepted {
-        Ok(Ok((stream, _))) => serve_connection(stream, inbox, proxy).await,
+        Ok(Ok((stream, _))) => serve_connection(stream, inbox, session_inbox, native, proxy).await,
         Ok(Err(err)) => warn!(%err, "Failed to accept the Settings process"),
         Err(_) => warn!("The Settings process did not connect"),
     }
 }
 
+/// `native` is the sending half of `session_inbox` when the window is the native
+/// app, which is served by a [`Session`].
 async fn serve_connection(
     stream: AsyncUnixStream,
     mut inbox: mpsc::UnboundedReceiver<HostMessage>,
+    mut session_inbox: mpsc::UnboundedReceiver<SessionEvent>,
+    native: Option<mpsc::UnboundedSender<SessionEvent>>,
     proxy: EventLoopProxy,
 ) {
+    let window_pid = stream
+        .peer_cred()
+        .ok()
+        .and_then(|peer| peer.pid())
+        .and_then(|pid| u32::try_from(pid).ok());
     let (reader, mut writer) = stream.into_split();
     let mut lines = AsyncBufReader::new(reader).lines();
     let send = |event| {
@@ -215,10 +277,36 @@ async fn serve_connection(
     // otherwise be restarted forever.
     let mut answered_before = false;
     let mut unanswered = None;
+
+    let mut session = native.map(|events| Session::start(proxy.clone(), events));
+    let mut greeting = session.is_some().then(Session::hello_line);
+    let mut accessibility_poll = tokio::time::interval(ACCESSIBILITY_POLL);
+    accessibility_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        // The window draws nothing before it has both, so they go first.
+        if let Some(session) = &mut session {
+            if let Err(err) = write_session(&mut writer, session, greeting.take(), window_pid).await {
+                debug!(%err, "The Settings window stopped reading");
+                break;
+            }
+        }
         tokio::select! {
             message = inbox.recv() => {
-                let Some(message) = message else { return };
+                let Some(message) = message else {
+                    // The desktop app dropped its handle; it wants nothing repeated.
+                    unanswered = None;
+                    break;
+                };
+                if let Some(session) = &mut session {
+                    match &message {
+                        HostMessage::Show { path } => session.on_show(path.as_deref()),
+                        HostMessage::Close => {},
+                        HostMessage::RefreshPermissions => {
+                            session.check_permissions();
+                            continue;
+                        },
+                    }
+                }
                 if let HostMessage::Show { path } = &message {
                     unanswered = Some(path.clone());
                 }
@@ -237,19 +325,67 @@ async fn serve_connection(
                     Ok(HelperMessage::ReloadAccessibility) => send(Event::ReloadAccessibility),
                     Ok(HelperMessage::CheckForUpdates) => send(Event::CheckForUpdates),
                     Ok(HelperMessage::Quit) => send(Event::ControlFlow(ControlFlow::Exit)),
-                    Err(err) => warn!(%err, %line, "Ignoring an unreadable message from the Settings process"),
+                    Err(err) => match (&mut session, serde_json::from_str(&line)) {
+                        (Some(session), Ok(request)) => session.handle(request),
+                        (Some(_), Err(err)) => warn!(%err, "Ignoring an unreadable request from the Settings window"),
+                        (None, _) => {
+                            warn!(%err, %line, "Ignoring an unreadable message from the Settings process");
+                        },
+                    },
+                }
+            },
+            Some(event) = session_inbox.recv() => {
+                if let Some(session) = &mut session {
+                    session.on_event(event);
+                    // A burst of download progress is one state for the window.
+                    while let Ok(event) = session_inbox.try_recv() {
+                        session.on_event(event);
+                    }
+                }
+            },
+            _ = accessibility_poll.tick(), if session.is_some() => {
+                if let Some(session) = &session {
+                    session.poll_accessibility();
                 }
             },
         }
     }
     // Close the inbox first, so that the repeat starts a new process.
     drop(inbox);
+    if let Some(session) = session {
+        session.finish(session_inbox);
+    }
     if let Some(path) = unanswered.filter(|_| answered_before) {
         send(Event::WindowEvent {
             window_id: DASHBOARD_ID,
             window_event: HostMessage::Show { path }.into_window_event(),
         });
     }
+}
+
+/// Brings the window up to date with `session`.
+async fn write_session(
+    writer: &mut OwnedWriteHalf,
+    session: &mut Session,
+    greeting: Option<Vec<u8>>,
+    window_pid: Option<u32>,
+) -> std::io::Result<()> {
+    if let Some(greeting) = greeting {
+        writer.write_all(&greeting).await?;
+    }
+    if let Some(state) = session.changed_state_line() {
+        writer.write_all(&state).await?;
+    }
+    // Only now, so the window says "installing" and refuses to close.
+    if session.install_staged(window_pid) {
+        if let Some(state) = session.changed_state_line() {
+            writer.write_all(&state).await?;
+        }
+    }
+    if session.take_raise_window() {
+        writer.write_all(&encode(&HostMessage::Show { path: None })).await?;
+    }
+    Ok(())
 }
 
 // The Settings process's side. It uses blocking I/O: it lives only as long as
@@ -495,7 +631,7 @@ mod tests {
 
     use super::{
         DASHBOARD_ID, Event, EventLoopReceiver, HelperMessage, HostMessage, SETTINGS_WINDOW_FLAG, SettingsProcess,
-        UnixStream, WindowEvent, encode, read_host_messages, serve_connection,
+        UnixStream, Window, WindowEvent, encode, read_host_messages, serve_connection,
     };
 
     async fn next_event(events: &EventLoopReceiver) -> Event {
@@ -517,8 +653,13 @@ mod tests {
         let (proxy, events) = crate::event_loop::channel();
         let (ours, theirs) = AsyncUnixStream::pair().expect("socket pair");
         let (commands, inbox) = mpsc::unbounded_channel();
-        tokio::spawn(serve_connection(ours, inbox, proxy));
-        (SettingsProcess { commands }, events, theirs)
+        let (session_events, session_inbox) = mpsc::unbounded_channel();
+        tokio::spawn(serve_connection(ours, inbox, session_inbox, None, proxy));
+        let process = SettingsProcess {
+            commands,
+            events: session_events,
+        };
+        (process, events, theirs)
     }
 
     async fn wait_until_gone(process: &SettingsProcess) {
@@ -594,6 +735,59 @@ mod tests {
     }
 
     #[test]
+    fn a_bundle_without_the_native_app_falls_back_to_gpui() {
+        let bundle = tempfile::tempdir().unwrap();
+        assert_eq!(Window::in_bundle(bundle.path()), Window::Gpui);
+        let app = bundle.path().join(super::NATIVE_APP);
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(Window::in_bundle(bundle.path()), Window::Native(app));
+    }
+
+    #[tokio::test]
+    async fn a_native_window_is_greeted_and_given_the_state_before_it_is_shown() {
+        let (proxy, _events) = crate::event_loop::channel();
+        let (ours, theirs) = AsyncUnixStream::pair().unwrap();
+        let (commands, inbox) = mpsc::unbounded_channel();
+        let (session_events, session_inbox) = mpsc::unbounded_channel();
+        commands.send(HostMessage::Show { path: None }).unwrap();
+        tokio::spawn(serve_connection(
+            ours,
+            inbox,
+            session_inbox,
+            Some(session_events),
+            proxy,
+        ));
+
+        let (reader, mut writer) = theirs.into_split();
+        let mut lines = AsyncBufReader::new(reader).lines();
+        let mut next = async || {
+            let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+                .await
+                .expect("a line arrives")
+                .unwrap()
+                .expect("the connection is open");
+            serde_json::from_str::<serde_json::Value>(&line).unwrap()
+        };
+        assert!(next().await["Hello"]["themes"].is_array());
+        assert!(next().await["State"]["settings"].is_object());
+        // The login item may be read first, which is another state.
+        loop {
+            let message = next().await;
+            if message.get("State").is_none() {
+                assert_eq!(message, serde_json::json!({ "Show": { "path": null } }));
+                break;
+            }
+        }
+
+        // A refused write is answered, so the window can take it back.
+        writer
+            .write_all(b"{\"Set\":{\"key\":\"not.a.setting\",\"value\":1}}\n")
+            .await
+            .unwrap();
+        assert!(next().await["State"].is_object());
+    }
+
+    #[test]
     fn the_launcher_flag_is_the_one_the_cli_parses() {
         let cli = crate::cli::Cli::try_parse_from(["fastab", SETTINGS_WINDOW_FLAG, "/tmp/settings.sock"]).unwrap();
         assert_eq!(cli.settings_window, Some(PathBuf::from("/tmp/settings.sock")));
@@ -638,14 +832,18 @@ mod tests {
         let (proxy, _events) = crate::event_loop::channel();
         let (ours, theirs) = AsyncUnixStream::pair().unwrap();
         let (commands, inbox) = mpsc::unbounded_channel();
-        let process = SettingsProcess { commands };
+        let (session_events, session_inbox) = mpsc::unbounded_channel();
+        let process = SettingsProcess {
+            commands,
+            events: session_events,
+        };
         process
             .send(HostMessage::Show {
                 path: Some("/about".into()),
             })
             .unwrap();
         process.send(HostMessage::RefreshPermissions).unwrap();
-        tokio::spawn(serve_connection(ours, inbox, proxy));
+        tokio::spawn(serve_connection(ours, inbox, session_inbox, None, proxy));
 
         let mut lines = AsyncBufReader::new(theirs).lines();
         assert_eq!(

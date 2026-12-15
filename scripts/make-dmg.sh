@@ -58,7 +58,7 @@ info "Creating DMG: $OUT"
 #
 # ULMO is LZMA. Against create-dmg's default UDZO (zlib-9) it shrinks this
 # bundle from ~23.6 MB to an estimated ~17 MB, almost all of it in the Mach-O
-# binaries. It needs macOS 10.15 to mount; LSMinimumSystemVersion is 12.0.
+# binaries. It needs macOS 10.15 to mount; LSMinimumSystemVersion is 13.0.
 DMG_FORMAT="ULMO"
 create-dmg \
   --format          "$DMG_FORMAT" \

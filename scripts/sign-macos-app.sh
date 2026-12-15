@@ -36,6 +36,7 @@ sign_if_exists "$APP_PATH/Contents/MacOS/ftab"
 sign_if_exists "$APP_PATH/Contents/MacOS/fterm"
 sign_if_exists "$APP_PATH/Contents/MacOS/fastab"
 sign_deep_if_exists "$APP_PATH/Contents/Helpers/FastabInputMethod.app"
+sign_if_exists "$APP_PATH/Contents/Helpers/FastabSettings.app"
 codesign "${codesign_args[@]}" "$APP_PATH"
 
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"

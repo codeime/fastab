@@ -12,6 +12,8 @@ mod overlay_session;
 mod permissions;
 mod settings_process;
 mod settings_refresh;
+mod settings_session;
+mod settings_theme;
 mod settings_ui;
 // mod figterm;
 mod file_watcher;

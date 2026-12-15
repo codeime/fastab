@@ -7,6 +7,7 @@
 //! theme keeps the two parts of the product visually related.
 
 use fastab_gpui::system_appearance_is_dark;
+use serde::Serialize;
 
 const BUILTIN_LIGHT: Chrome = Chrome {
     bg: 0xf7f8fa,
@@ -53,7 +54,7 @@ const LIGHT_STATUS: (u32, u32, u32, u32, u32) = (0x248a3d, 0xe3f5e7, 0xb25000, 0
 const DARK_STATUS: (u32, u32, u32, u32, u32) = (0x30d158, 0x1c3d2a, 0xff9f0a, 0x3d2e16, 0xff453a);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ThemeAppearance {
+pub(crate) enum ThemeAppearance {
     System,
     Light,
     Dark,
@@ -69,16 +70,16 @@ impl ThemeAppearance {
     }
 }
 
-pub(super) struct ThemeSwatch {
-    pub(super) id: &'static str,
-    pub(super) label_en: &'static str,
-    pub(super) label_zh: &'static str,
-    pub(super) appearance: ThemeAppearance,
+pub(crate) struct ThemeSwatch {
+    pub(crate) id: &'static str,
+    pub(crate) label_en: &'static str,
+    pub(crate) label_zh: &'static str,
+    pub(crate) appearance: ThemeAppearance,
 }
 
 /// The settings chrome offers the same twelve choices as the completion
 /// popup: three built-ins plus nine bundled named palettes.
-pub(super) const THEMES: &[ThemeSwatch] = &[
+pub(crate) const THEMES: &[ThemeSwatch] = &[
     ThemeSwatch {
         id: "system",
         label_en: "System",
@@ -153,29 +154,32 @@ pub(super) const THEMES: &[ThemeSwatch] = &[
     },
 ];
 
-#[derive(Clone, Copy)]
-pub(super) struct Chrome {
-    pub(super) bg: u32,
-    pub(super) sidebar: u32,
-    pub(super) sidebar_border: u32,
-    pub(super) text: u32,
-    pub(super) muted: u32,
-    pub(super) card: u32,
-    pub(super) separator: u32,
-    pub(super) accent: u32,
-    pub(super) accent_text: u32,
-    pub(super) track_off: u32,
-    pub(super) selection: u32,
-    pub(super) success: u32,
-    pub(super) success_bg: u32,
-    pub(super) warning: u32,
-    pub(super) warning_bg: u32,
-    pub(super) danger: u32,
+/// The native Settings app receives these as they are, so the names are part of
+/// its protocol (`settings_session`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Chrome {
+    pub(crate) bg: u32,
+    pub(crate) sidebar: u32,
+    pub(crate) sidebar_border: u32,
+    pub(crate) text: u32,
+    pub(crate) muted: u32,
+    pub(crate) card: u32,
+    pub(crate) separator: u32,
+    pub(crate) accent: u32,
+    pub(crate) accent_text: u32,
+    pub(crate) track_off: u32,
+    pub(crate) selection: u32,
+    pub(crate) success: u32,
+    pub(crate) success_bg: u32,
+    pub(crate) warning: u32,
+    pub(crate) warning_bg: u32,
+    pub(crate) danger: u32,
 }
 
 impl Chrome {
     /// Resolve the current dashboard theme without changing user settings.
-    pub(super) fn current() -> Self {
+    pub(crate) fn current() -> Self {
         let theme = fastab_settings::settings::get_string_or("dashboard.theme", "system".into());
         Self::for_theme(&theme, system_appearance_is_dark())
     }
@@ -255,6 +259,12 @@ impl Palette {
             danger: status.4,
         }
     }
+}
+
+/// The surfaces of a named theme, or `None` for the three built-in ones, which
+/// the native Settings app leaves to the system.
+pub(crate) fn named_chrome(name: &str) -> Option<Chrome> {
+    named_palette(name).map(Palette::to_chrome)
 }
 
 /// Colors are copied from the corresponding `themes/*.json` files.  The

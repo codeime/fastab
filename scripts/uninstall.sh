@@ -253,6 +253,7 @@ rm -rf /tmp/fastabrun /tmp/ftablog 2>/dev/null || true
 # Preferences
 defaults delete "$BUNDLE_ID"          2>/dev/null || true
 defaults delete "$IME_BUNDLE_ID"      2>/dev/null || true
+defaults delete "${BUNDLE_ID}.settings" 2>/dev/null || true
 
 # Accessibility grant — drop the now-dead TCC entry so it doesn't linger in
 # System Settings pointing at a removed binary.

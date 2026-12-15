@@ -2,6 +2,9 @@
 """Drive the Settings process the way the desktop app does, with no desktop app.
 
     scripts/settings-process-smoke.py target/dist/fastab
+    scripts/settings-process-smoke.py --native macos/.build/release/FastabSettings
+
+`--native` is the SwiftUI app, which is greeted and given the state first.
 
 Unit tests cover the protocol from both ends. This covers what they cannot: that
 the real binary reaches its socket, opens a real window, answers, and leaves when
@@ -9,7 +12,7 @@ it should, both when told to close and when the desktop app disappears. A build
 that passes everything else could still fail any of that at launch. Needs a GUI
 session and a Metal device; a runner without one fails at the first `Show`.
 
-The messages are pinned in `settings_process.rs`. Exits non-zero on any failure.
+The messages are pinned in `settings_process.rs` and `settings-protocol.json`. Exits non-zero on any failure.
 """
 
 import json
@@ -53,6 +56,22 @@ class Helper:
             os.unlink(path)
         self.unread = b""
 
+    def greet(self):
+        """What the native window is told before it is shown, ready or not."""
+        fixture = os.path.join(
+            os.path.dirname(__file__), "..", "crates", "fastab_desktop", "testdata", "settings-protocol.json"
+        )
+        with open(fixture, encoding="utf-8") as file:
+            messages = json.load(file)
+        state = messages["state"]["State"]
+        # Everything granted and no release, so that the settings are on show.
+        state["permissions"].update(
+            accessibility="ready", shell="ready", inputMethod="ready", error=None, repairing=None
+        )
+        state["update"].update(phase="idle", release=None, received=0, total=0)
+        self.send(messages["hello"])
+        self.send(messages["state"])
+
     def failure(self, what):
         return f"FAIL: {what} (exit status: {self.process.poll()})"
 
@@ -91,12 +110,16 @@ class Helper:
 
 
 def main():
-    if len(sys.argv) != 2:
+    arguments = sys.argv[1:]
+    native = arguments[:1] == ["--native"]
+    if len(arguments) != 1 + native:
         raise SystemExit(__doc__)
-    binary = os.path.abspath(sys.argv[1])
+    binary = os.path.abspath(arguments[-1])
     # A socket path has a low length limit, and $TMPDIR on a runner can be long.
     with tempfile.TemporaryDirectory(prefix="fs", dir="/tmp") as directory:
         helper = Helper(binary, directory)
+        if native:
+            helper.greet()
         helper.send({"Show": {"path": "/about"}})
         opened = helper.wait_for("Shown")
         print(f"window opened, answered   {opened:7.0f} ms")
@@ -107,11 +130,14 @@ def main():
             print(f"footprint with the window {kib:7d} KiB")
         helper.send({"Show": {"path": None}})
         helper.wait_for("Shown")
-        helper.send("RefreshPermissions")
+        if not native:
+            helper.send("RefreshPermissions")
         helper.send("Close")
         print(f"close to exit             {helper.wait_for_exit():7.0f} ms")
 
         helper = Helper(binary, directory)
+        if native:
+            helper.greet()
         helper.send({"Show": {"path": None}})
         helper.wait_for("Shown")
         helper.connection.close()

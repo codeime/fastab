@@ -17,7 +17,11 @@ BUNDLE_ID="app.fastab"
 APP_CATEGORY="public.app-category.productivity"   # Finder / Launchpad "Developer Tools"
 COPYRIGHT="${COPYRIGHT:-© 2026 Fastab contributors}"
 DEFAULT_SPARKLE_APPCAST_URL="https://github.com/codeime/easy-complete/releases/latest/download/appcast.xml"
+# For the Rust binaries only. It is part of the input method's code digest, so
+# raising it replaces that helper on update and cuts every open terminal's
+# connection to it. What the app needs is APP_MINIMUM_MACOS below.
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+APP_MINIMUM_MACOS="13.0"   # macos/Package.swift; the SwiftUI settings need it
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -344,6 +348,67 @@ cp crates/fastab_input_method/resources/*  "${IM_APP}/Contents/Resources/" 2>/de
 node "${REPO_DIR}/scripts/build-spec-inputs.mjs" \
   --verify-snapshot "$SPECS_IR_BUILD_SNAPSHOT"
 
+# Settings window (macos/). Its own bundle, so that LaunchServices starts it and
+# it does not count as a second `app.fastab`.
+info "Building the settings app..."
+swift_build=(env -u MACOSX_DEPLOYMENT_TARGET xcrun swift build
+  --package-path "${REPO_DIR}/macos" --configuration release --arch arm64 --product FastabSettings)
+"${swift_build[@]}"
+SETTINGS_BIN="$("${swift_build[@]}" --show-bin-path)/FastabSettings"
+SETTINGS_APP="${STAGING_BUNDLE}/Contents/Helpers/FastabSettings.app"
+mkdir -p "${SETTINGS_APP}/Contents/MacOS" "${SETTINGS_APP}/Contents/Resources"
+# Where collect-dsyms.sh looks.
+mkdir -p "${REPO_DIR}/target"
+dsymutil "$SETTINGS_BIN" -o "${REPO_DIR}/target/FastabSettings.dSYM"
+strip -o "${SETTINGS_APP}/Contents/MacOS/FastabSettings" "$SETTINGS_BIN"
+cp "${REPO_DIR}/crates/fastab_desktop/icons/icon.icns" "${SETTINGS_APP}/Contents/Resources/icon.icns"
+cat > "${SETTINGS_APP}/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}.settings</string>
+    <key>CFBundleName</key>
+    <string>${APP_DISPLAY}</string>
+    <key>CFBundleDisplayName</key>
+    <string>${APP_DISPLAY}</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
+    <key>CFBundleExecutable</key>
+    <string>FastabSettings</string>
+    <key>CFBundleVersion</key>
+    <string>${VERSION}</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${APP_MINIMUM_MACOS}</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>${COPYRIGHT}</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>LSEnvironment</key>
+    <dict>
+      <key>MallocSpaceEfficient</key>
+      <string>1</string>
+    </dict>
+</dict>
+</plist>
+PLIST
+
 while IFS= read -r -d '' binary; do
   if file -b "$binary" | grep -q "Mach-O"; then
     archs="$(lipo -archs "$binary")"
@@ -381,7 +446,7 @@ cat > "${STAGING_BUNDLE}/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key>
     <string>${APP_CATEGORY}</string>
     <key>LSMinimumSystemVersion</key>
-    <string>${MACOSX_DEPLOYMENT_TARGET}</string>
+    <string>${APP_MINIMUM_MACOS}</string>
     <key>NSHumanReadableCopyright</key>
     <string>${COPYRIGHT}</string>
     <key>NSHighResolutionCapable</key>
@@ -442,6 +507,7 @@ cp "${REPO_DIR}/crates/fastab_desktop/icons/icon.icns" "${RESOURCES_DIR}/icon.ic
 info "Ad-hoc code signing..."
 codesign --force --deep --sign - "${FRAMEWORKS_DIR}/Sparkle.framework" 2>/dev/null || true
 codesign --force --deep --sign - "${IM_APP}" 2>/dev/null || true
+codesign --force --sign - "${SETTINGS_APP}" 2>/dev/null || true
 codesign --force --deep --sign - "${STAGING_BUNDLE}" 2>/dev/null || true
 
 ATOMIC_SWAP_HELPER="${BUILD_WORK_ROOT}/atomic-swap-darwin"

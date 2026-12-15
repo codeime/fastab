@@ -21,6 +21,7 @@ use crate::event_loop::{InputSequence, OverlayInputDispatch, QueuedOverlayInput}
 use crate::overlay::OverlayController;
 use crate::platform::{PlatformBoundEvent, PlatformState};
 use crate::settings_process::{HostMessage, SettingsProcess};
+use crate::settings_session::SessionEvent;
 use crate::tray::{self, get_context_menu, get_icon};
 use crate::webview::{DASHBOARD_ID, FigIdMap, WindowId};
 use fastab_os_shim::Context;
@@ -173,6 +174,7 @@ impl DesktopHost {
                 self.tray.set_menu(Some(Box::new(get_context_menu(is_logged_in))));
             },
             Event::ReloadCredentials => {
+                self.notify_settings(SessionEvent::SettingsChanged);
                 let needs_completion = self
                     .completion_settings
                     .refresh(&fastab_settings::settings::Settings::new());
@@ -201,8 +203,7 @@ impl DesktopHost {
                 let menu_event = MenuEvent { id: muda::MenuId(id) };
                 tray::handle_event(&menu_event, &self.proxy);
             },
-            // Only the Settings process checks permissions, and it keeps the result.
-            Event::PermissionSnapshot(_) => {},
+            Event::PermissionSnapshot(snapshot) => self.notify_settings(SessionEvent::Permissions(snapshot)),
             Event::EngineDiagnostics { mut reply } => {
                 if reply.is_canceled() {
                     return;
@@ -489,6 +490,12 @@ impl DesktopHost {
                 other => trace!(?other, "Ignoring settings-only event on GPUI overlay"),
             },
             other => trace!(%other, ?window_event, "Ignoring event for unknown window"),
+        }
+    }
+
+    fn notify_settings(&self, event: SessionEvent) {
+        if let Some(settings) = &self.settings {
+            settings.notify(event);
         }
     }
 
