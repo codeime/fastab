@@ -2,7 +2,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anstream::println;
-use clap::{Args, Subcommand, arg};
+use clap::{Args, Subcommand};
 use crossterm::style::Stylize;
 use eyre::{Result, bail};
 use fastab_install::InstallComponents;
