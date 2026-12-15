@@ -2191,9 +2191,5 @@ mod tests {
         assert!(!build.contains("Assets.car"));
         let dmg = include_str!("../../../scripts/make-dmg.sh");
         assert!(!dmg.contains("--volicon"));
-        let logo = include_str!("../../../assets/logo.svg");
-        assert!(logo.contains("#343637"));
-        assert!(logo.contains("#39DB68"));
-        assert!(!logo.contains("#D97757"));
     }
 }

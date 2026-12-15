@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- Draws the FasTab app icon. Open it in a browser with WebGL 2, save the three pictures over the
+     PNGs beside this file, then run scripts/make-app-icons.py. Coordinates are the 1024 px icon's.
+     The gold, glass and line materials follow SnipLite's icon, so change them together. -->
+<meta charset="utf-8"><title>FasTab app icon</title>
+<body style="background:#eceef2"><script>
+const FS=`#version 300 es
+precision highp float; out vec4 o; uniform sampler2D prev; uniform float fr; uniform float small, shadow;
+const vec3 C0=vec3(91,147,243)/255., C1=vec3(68,112,239)/255., C2=vec3(63,63,208)/255.;
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float seed; float rnd(){seed+=1.;return fract(sin(dot(vec2(seed,fr*1.37),vec2(12.9898,78.233))+hash(gl_FragCoord.xy+fr)*6.283)*43758.5453);}
+float sq(vec2 p,float r){p=abs(p-512.)/r;float n=4.7;float s=pow(p.x,n)+pow(p.y,n);float f=pow(s,1./n);vec2 g=pow(p,vec2(n-1.))*pow(max(s,1e-6),1./n-1.);return (f-1.)*r/max(length(g),.35);}
+float box(vec2 p,vec2 c,vec2 h,float r){p=abs(p-c)-h+r;return length(max(p,0.))+min(max(p.x,p.y),0.)-r;}
+float seg(vec2 p,vec2 a,vec2 b){vec2 q=p-a,d=b-a;return length(q-d*clamp(dot(q,d)/dot(d,d),0.,1.));}
+// the simplified drawing for 32 px and below
+bool S(){return small>.5;}
+// the glass: center, half size, corner radius. Its left edge is the arrow tip (x 311).
+vec2 PC(){return S()?vec2(583,600):vec2(561,612);} vec2 PH(){return S()?vec2(250,194):vec2(250,184);} float PR(){return S()?70.:58.;}
+// the bolt: center and scale
+vec2 BC(){return PC()+vec2(0,-6.);} float BS(){return S()?.94:.82;}
+// SnipLite's bolt, measured from its icon around (512,506)
+float bolt(vec2 p){p=(p-BC())/BS();vec2 v[7];v[0]=vec2(85,-182);v[1]=vec2(107,-178);v[2]=vec2(20,-30);v[3]=vec2(140,-10);v[4]=vec2(-99,181);v[5]=vec2(-23,24);v[6]=vec2(-138,4);
+ float d=dot(p-v[0],p-v[0]),s=1.;for(int i=0,j=6;i<7;j=i,i++){vec2 e=v[j]-v[i],w=p-v[i];vec2 b=w-e*clamp(dot(w,e)/dot(e,e),0.,1.);d=min(d,dot(b,b));bvec3 c=bvec3(p.y>=v[i].y,p.y<v[j].y,e.x*w.y>e.y*w.x);if(all(c)||all(not(c)))s=-s;}
+ return s*sqrt(d)*BS();}
+// end of the prompt line, half the arrow stroke, half the line stroke
+const float LX=545., CW=19., LW=12.5;
+float strokes(vec2 p){if(S())return min(seg(p,vec2(219,216),vec2(305,288)),seg(p,vec2(305,288),vec2(219,360)))-28.;
+ float t=311.-CW;float c=min(seg(p,vec2(t-70.,241),vec2(t,303)),seg(p,vec2(t,303),vec2(t-70.,365)))-CW;
+ return min(c,seg(p,vec2(366,CW+365.-LW),vec2(LX,CW+365.-LW))-LW);}
+float aa(float d){return clamp(.5-d,0.,1.);}
+float sh(float d,float b){return 1.-smoothstep(-b,b,d);}
+float band(float x,float a,float b,float f){return smoothstep(a-f,a+f,x)*(1.-smoothstep(b-f,b+f,x));}
+vec2 gr(vec2 p){return normalize(vec2(bolt(p+vec2(1,0))-bolt(p-vec2(1,0)),bolt(p+vec2(0,1))-bolt(p-vec2(0,1)))+1e-5);}
+vec3 base(vec2 p){vec2 q=(p-100.)/824.;float t=clamp(q.y*.80+(1.-q.x)*.20,0.,1.);return mix(mix(C0,C1,smoothstep(0.,.55,t)),C2,smoothstep(.45,1.05,t));}
+void main(){seed=fr*17.;vec2 p=vec2(gl_FragCoord.x,1024.-gl_FragCoord.y)+vec2(rnd(),rnd())-.5;
+ float d=sq(p,412.);vec3 c=base(p);
+ // plate: a dark lip outside, then the fine inset line SnipLite has
+ vec2 pg=normalize(vec2(sq(p+vec2(1,0),412.)-sq(p-vec2(1,0),412.),sq(p+vec2(0,1),412.)-sq(p-vec2(0,1),412.))+1e-5);
+ float up=smoothstep(-.35,.8,-pg.y),dn=smoothstep(.0,.9,pg.y);
+ c*=1.-.14*(1.-smoothstep(0.,15.,-d));c*=1.-.14*dn*(1.-smoothstep(0.,40.,-d));
+ float ln=smoothstep(3.4,1.,abs(d+16.));c=mix(c,vec3(.86,.91,1),ln*(.14+.46*up)*(1.-dn));c*=1.-.20*ln*dn;
+ // strokes
+ float k=strokes(p);c*=1.-.30*sh(strokes(p-vec2(2,9)),13.);
+ vec3 w=mix(vec3(.925,.945,1.),vec3(.835,.855,.965),smoothstep(230.,390.,p.y));w=mix(w,vec3(1),.75*sh(-strokes(p-vec2(-.8,-2.2)),1.5)*step(strokes(p-vec2(.8,2.2)),99.)*smoothstep(-5.,-1.,k));c=mix(c,w,aa(k));
+ // glass
+ vec2 P=PC(),H=PH();float R=PR();float g=box(p,P,H,R);vec2 q=(p-P)/H;
+ c*=1.-.22*sh(box(p,P+vec2(0,12),H-2.,R),22.)*step(0.,g);
+ if(g<.5){vec3 G=base(p);float milk=mix(.43,.21,smoothstep(-1.,.85,q.y-.12*q.x));G=mix(G,vec3(.96,.98,1),milk);
+  float st=dot(p-(P-H),normalize(vec2(1,.92)));float fade=1.-smoothstep(-.5,.75,q.y);
+  G=mix(G,vec3(1),fade*(.19*band(st,130.,192.,13.)+.10*band(st,222.,246.,9.)));
+  G*=1.-.13*(1.-smoothstep(4.,26.,g*-1.))*smoothstep(-.6,-1.,q.y);
+  G=mix(G,vec3(1),.17*(1.-smoothstep(3.,20.,-g))*smoothstep(.6,1.,q.y));
+  if(!S()){for(int i=0;i<3;i++){float y=P.y+(float(i)-1.)*112.;float x=P.x-H.x+54.,e=P.x+H.x-(i==0?82.:(i==1?150.:112.));float op=i==0?.95:(i==1?.66:.50);
+    if(i==0){float h=box(p,vec2(P.x,y),vec2(H.x-22.,42.),38.);G=mix(G,vec3(1),.17*aa(h));}
+    float r=min(length(p-vec2(x,y))-12.,seg(p,vec2(x+40.,y),vec2(e,y))-8.);G=mix(G,vec3(.95,.965,1),op*aa(r));}}
+  float bd=bolt(p);vec2 ex=vec2(7.5,16.)*(S()?1.5:.95);
+  G=mix(G,vec3(.86,.78,.66),.30*exp(-max(bd,0.)/24.));
+  G*=1.-vec3(.40,.36,.27)*sh(bolt(p-ex*1.3-vec2(3,6)),20.);
+  float m=1e3;vec2 at=p;for(int i=1;i<=16;i++){vec2 z=p-ex*float(i)/16.;float t=bolt(z);if(t<m){m=t;at=z;}}
+  vec2 sg=gr(at);float v=(p.y-BC().y)/(190.*BS());
+  vec3 side=mix(vec3(.78,.58,.33),vec3(.56,.37,.31),smoothstep(-1.,1.,v))*(.94+.10*sg.x);G=mix(G,side,aa(m));
+  vec3 f=mix(mix(vec3(.885,.835,.49),vec3(.885,.75,.375),smoothstep(-1.,-.1,v)),vec3(.81,.575,.265),smoothstep(-.1,1.05,v));
+  vec2 bg=gr(p);float lit=smoothstep(-.1,.25,dot(bg,normalize(vec2(-.62,-.78))));float ew=S()?8.:4.6;
+  f=mix(f,mix(vec3(.875,.585,.205),vec3(1.,.895,.63),lit),(1.-smoothstep(ew-1.2,ew+1.,-bd)));
+  f=mix(f,vec3(1.,.985,.93),.82*(1.-smoothstep(.15,1.,length((p-BC()-vec2(8,-104)*BS())/(34.*BS())))));
+  G=mix(G,f,aa(bd));
+  // rim: one pale line, a faint one inside it
+  G=mix(G,vec3(1),.20*smoothstep(1.8,.6,abs(g+11.)));
+  G=mix(G,vec3(.87,.89,.97),.86*(1.-smoothstep(3.6,5.,-g))*(.80+.20*abs(q.y)));
+  c=mix(c,G,aa(g));}
+ float a=aa(d);float s1=.34*sh(sq(p-vec2(0,16),402.),36.)+.10*sh(sq(p-vec2(0,4),410.),8.);
+ c=clamp(c,0.,1.);o=texelFetch(prev,ivec2(gl_FragCoord.xy),0)+vec4(c*a,a+(1.-a)*s1*shadow);}`;
+const VS=`#version 300 es
+void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}`;
+const AVERAGE=`#version 300 es
+precision highp float;out vec4 o;uniform sampler2D prev;uniform float n;void main(){o=texelFetch(prev,ivec2(gl_FragCoord.xy),0)/n;}`;
+const SAMPLES=160, canvas=document.createElement('canvas');canvas.width=canvas.height=1024;
+const G=canvas.getContext('webgl2',{premultipliedAlpha:true,preserveDrawingBuffer:true});G.getExtension('EXT_color_buffer_float');
+function program(f){const p=G.createProgram();for(const[t,s]of[[G.VERTEX_SHADER,VS],[G.FRAGMENT_SHADER,f]]){const h=G.createShader(t);G.shaderSource(h,s);G.compileShader(h);if(!G.getShaderParameter(h,G.COMPILE_STATUS))throw Error(G.getShaderInfoLog(h));G.attachShader(p,h)}G.linkProgram(p);return p}
+const draw=program(FS),average=program(AVERAGE);G.bindVertexArray(G.createVertexArray());G.viewport(0,0,1024,1024);
+const targets=[0,1].map(()=>{const t=G.createTexture();G.bindTexture(G.TEXTURE_2D,t);G.texStorage2D(G.TEXTURE_2D,1,G.RGBA32F,1024,1024);G.texParameteri(G.TEXTURE_2D,G.TEXTURE_MIN_FILTER,G.NEAREST);G.texParameteri(G.TEXTURE_2D,G.TEXTURE_MAG_FILTER,G.NEAREST);const f=G.createFramebuffer();G.bindFramebuffer(G.FRAMEBUFFER,f);G.framebufferTexture2D(G.FRAMEBUFFER,G.COLOR_ATTACHMENT0,G.TEXTURE_2D,t,0);return[t,f]});
+async function render(small,shadow){
+  for(const t of targets){G.bindFramebuffer(G.FRAMEBUFFER,t[1]);G.clearColor(0,0,0,0);G.clear(G.COLOR_BUFFER_BIT)}
+  G.useProgram(draw);G.uniform1f(G.getUniformLocation(draw,'small'),small);G.uniform1f(G.getUniformLocation(draw,'shadow'),shadow);
+  for(let i=0;i<SAMPLES;i++){G.bindFramebuffer(G.FRAMEBUFFER,targets[(i+1)%2][1]);G.bindTexture(G.TEXTURE_2D,targets[i%2][0]);G.uniform1f(G.getUniformLocation(draw,'fr'),i+1);G.drawArrays(G.TRIANGLES,0,3);if(i%4==3){G.finish();await new Promise(r=>setTimeout(r,0))}}
+  G.bindFramebuffer(G.FRAMEBUFFER,null);G.useProgram(average);G.bindTexture(G.TEXTURE_2D,targets[SAMPLES%2][0]);G.uniform1f(G.getUniformLocation(average,'n'),SAMPLES);G.drawArrays(G.TRIANGLES,0,3);
+  return new Promise(r=>canvas.toBlob(r));
+}
+// app-icon: 64 px and up. app-icon-small: 32 px and below. logo: no shadow, for the README and website.
+window.done=(async()=>{const out={};for(const[name,small,shadow]of[['app-icon',0,1],['app-icon-small',1,1],['logo',0,0]]){
+  const b=out[name]=await render(small,shadow),a=document.createElement('a'),i=new Image(320);a.href=i.src=URL.createObjectURL(b);a.download=name+'.png';a.append(i);document.body.append(a)}return out})();
+</script>

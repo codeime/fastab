@@ -419,7 +419,7 @@ while IFS= read -r -d '' binary; do
   fi
 done < <(find "$STAGING_BUNDLE" -type f -print0)
 
-# The Dock icon is icon.icns, painted from assets/logo.svg. A layered
+# The Dock icon is icon.icns, made from assets/app-icon. A layered
 # icon catalog would replace that file on macOS 26 and was showing only
 # the background fill, so this bundle does not compile or copy one.
 cat > "${STAGING_BUNDLE}/Contents/Info.plist" <<PLIST
