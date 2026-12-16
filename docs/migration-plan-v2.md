@@ -93,6 +93,7 @@ flowchart LR
 - [x] 保留行为：隐藏即 `orderOut`、10 秒后释放窗口；描述浮窗、跑马灯、滚轮、鼠标点击插入、多显示器坐标（`NSScreen.screens[0]`）。
 - [x] 托盘继续用 `muda` / `tray-icon`；`tao` 只剩类型定义。
 - [x] 删除 `vendor/gpui*`、`fastab_gpui`、`fastab_overlay_spike`、Metal 测试工作流与全部回退开关；锁文件少 321 个包，第三方声明少 210 项。
+- [x] 主程序实测：19.0 MB → 13.0 MB，压缩后 5.9 MB → 4.1 MB。据此估算 DMG 从 15.58 MB 降到约 13.7 MB；6–8 MB 的目标达不到，剩下的主要是补全数据、`ftab`、`fterm` 与 Sparkle，都不在 GPUI 里。
 - [ ] 安装版验证：第五节的终端矩阵、焦点与跨 Space、托盘图标、空闲 `phys_footprint < 12 MB`。
 - [ ] 按第一节口径复测全部指标后发布。
 - **发布前置条件**：见下节「macOS 12」。

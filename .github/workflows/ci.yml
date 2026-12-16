@@ -430,8 +430,10 @@ jobs:
           set -euo pipefail
           ./scripts/collect-dsyms.sh target/dist-dSYMs \
             target/dist/fastab target/dist/ftab target/dist/fterm target/dist/fastab_input_method
-          libs=(target/dist/build/libmimalloc-sys-*/out/libmimalloc.a)
-          if [ ! -f "${libs[0]}" ]; then
+          # Cargo has moved build script output before, so look for it by name.
+          libs=()
+          while IFS= read -r lib; do libs+=("$lib"); done < <(find target/dist/build -name libmimalloc.a)
+          if [ "${#libs[@]}" -eq 0 ]; then
             echo "::error::the dist build left no libmimalloc.a" >&2
             exit 1
           fi
