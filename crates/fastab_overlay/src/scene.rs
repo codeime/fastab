@@ -12,9 +12,9 @@ use crate::icons::Icon;
 use crate::list::{
     DEV_BANNER_HEIGHT, LOADING_DOTS, OverlayTheme, POPOUT_RADIUS, POPOUT_WIDTH, RunKind, ScrollStrategy,
     SuggestionItem, TitleOverflow, card_radius, common_prefix_for, icon_size_for_row, layout_gap, layout_pad,
-    name_runs, row_pad_left, selected_args_popout_height, selected_item_description, smart_scroll_strategy,
-    strip_typed_directory_prefix, suggestion_footer_height, suggestion_visible_rows, unquote_shell_token,
-    visible_range_for_scroll, visible_suggestion_title,
+    name_runs, row_pad_left, selected_item_description, smart_scroll_strategy, strip_typed_directory_prefix,
+    suggestion_footer_height, suggestion_visible_rows, unquote_shell_token, visible_range_for_scroll,
+    visible_suggestion_title,
 };
 use crate::state::OverlayState;
 use crate::{AiPreview, overlay_content_size_with_context};
@@ -402,12 +402,10 @@ impl View {
             } else {
                 column.right() + layout_gap(font_size)
             };
-            let args_height = selected_args_popout_height(args_hint, font_size, row_height, max_list_height);
             let frame = Popout {
                 x,
                 top,
                 bottom,
-                fixed_height: (args_height > 0.0).then_some(args_height),
                 above: overlay.is_above_cursor,
             };
             self.add_popout(overlay, measure, &mut scene, &description, args_hint, &frame);
@@ -750,10 +748,8 @@ impl View {
         let chip = (!overlay.always_show_description).then(|| hint_chip(overlay, 24.0, theme));
         let chip_height = chip.as_ref().map_or(0.0, |chip| chip.style.line_height());
         let around = TOP + BOTTOM + if chip.is_some() { GAP + chip_height } else { 0.0 };
-        let height = frame
-            .fixed_height
-            .unwrap_or(content + around)
-            .min(frame.bottom - frame.top);
+        // The window already has room for a few lines of arguments.
+        let height = (content + around).min(frame.bottom - frame.top);
         let y = if frame.above { frame.bottom - height } else { frame.top };
         let rect = Rect::new(frame.x, y, POPOUT_WIDTH, height);
         let clip = Rect::new(rect.x + 6.0, rect.y + TOP, width, (height - around).max(0.0));
@@ -807,7 +803,6 @@ struct Popout {
     x: f32,
     top: f32,
     bottom: f32,
-    fixed_height: Option<f32>,
     above: bool,
 }
 
@@ -1302,7 +1297,8 @@ mod tests {
         let point = (scene.popout.x + 20.0, scene.popout.y + 20.0);
         assert_eq!(view.scroll(&scene, &overlay, point, (0.0, -30.0)), Scrolled::Content);
         overlay.move_selection(1);
-        view.lay_out(&overlay, &Monospaced).unwrap();
+        let next = view.lay_out(&overlay, &Monospaced).unwrap();
+        assert!(next.popout.height < scene.popout.height, "as tall as its text");
         assert_eq!(view.popout_offset, 0.0, "another row starts at the top");
     }
 }

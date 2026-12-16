@@ -990,12 +990,7 @@ fn selected_args_hint_height(
     selected_args_hint_rows(args_hint, available_width, font_size, row_height, max_list_height) as f32 * row_height
 }
 
-pub(crate) fn selected_args_popout_height(
-    args_hint: &str,
-    font_size: f32,
-    row_height: f32,
-    max_list_height: f32,
-) -> f32 {
+fn selected_args_popout_height(args_hint: &str, font_size: f32, row_height: f32, max_list_height: f32) -> f32 {
     let hint_height = selected_args_hint_height(args_hint, POPOUT_WIDTH - 10.0, font_size, row_height, max_list_height);
     if hint_height > 0.0 {
         // Keep room for the description and the existing action hint. The
