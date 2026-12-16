@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.0.0-beta.3
+
+- fix: the links to the project page, the release notes and the issue tracker name the right repository, `codeime/fastab`.
+- change: on the Appearance tab, the theme preview no longer fills the whole row, and a number stands before its slider.
+
 ## v2.0.0-beta.2
 
 - perf: the completion popup, the run loop and the menu bar item no longer use GPUI. The popup is drawn with AppKit and Core Text, and the main program is about a third smaller (19 to 13 MB).
