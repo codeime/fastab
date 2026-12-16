@@ -361,7 +361,8 @@ mkdir -p "${SETTINGS_APP}/Contents/MacOS" "${SETTINGS_APP}/Contents/Resources"
 mkdir -p "${REPO_DIR}/target"
 dsymutil "$SETTINGS_BIN" -o "${REPO_DIR}/target/FastabSettings.dSYM"
 strip -o "${SETTINGS_APP}/Contents/MacOS/FastabSettings" "$SETTINGS_BIN"
-cp "${REPO_DIR}/crates/fastab_desktop/icons/icon.icns" "${SETTINGS_APP}/Contents/Resources/icon.icns"
+# The helpers' icon, which leaves out the pictures above 256 pixels.
+cp "${REPO_DIR}/crates/fastab_input_method/resources/product_icon.icns" "${SETTINGS_APP}/Contents/Resources/icon.icns"
 cat > "${SETTINGS_APP}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

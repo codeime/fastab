@@ -6,6 +6,7 @@ Needs Pillow and macOS's iconutil. The pictures come from assets/app-icon/render
 
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -46,4 +47,11 @@ save(logo, 512, REPO / "assets/logo.png")
 save(logo, 180, REPO / "website/src/assets/logo.png")
 
 subprocess.run(["iconutil", "-c", "icns", ICONSET, "-o", ICONS / "icon.icns"], check=True)
-shutil.copyfile(ICONS / "icon.icns", IME_ICON)
+
+# The helpers are never drawn above 128 points. Their own copies of the large
+# pictures were 0.9 MB of the download.
+with tempfile.TemporaryDirectory(suffix=".iconset") as directory:
+    for picture in ICONSET.iterdir():
+        if "512" not in picture.name and picture.name != "icon_256x256@2x.png":
+            shutil.copyfile(picture, Path(directory) / picture.name)
+    subprocess.run(["iconutil", "-c", "icns", directory, "-o", IME_ICON], check=True)

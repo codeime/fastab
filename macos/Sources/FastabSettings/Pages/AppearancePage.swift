@@ -5,30 +5,37 @@ import SwiftUI
 struct AppearancePage: View {
     @EnvironmentObject private var model: SettingsModel
 
+    private static let control: CGFloat = 150
     private static let fonts = ["Menlo", "Monaco", "Hack", "SF Mono", "JetBrains Mono"]
 
+    /// The size under the knob, so that the preview follows a drag.
+    @State private var draggedSize: Int?
+
     var body: some View {
+        // What the three rows change floats beside them, level with the first.
         RowCard {
-            Row((.theme, .purple), model.text("Theme", "主题")) {
-                ThemeMenu(title: model.text("Theme", "主题"), key: "autocomplete.theme")
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    Row((.theme, .purple), model.text("Theme", "主题")) {
+                        ThemeMenu(
+                            title: model.text("Theme", "主题"), key: "autocomplete.theme", width: Self.control)
+                    }
+                    RowDivider()
+                    Row((.font, .blue), model.text("Font", "字体")) {
+                        ChoiceMenu(
+                            title: model.text("Font", "字体"), choices: fonts,
+                            selection: model.choice("autocomplete.fontFamily"), width: Self.control)
+                    }
+                    RowDivider()
+                    NumberRow(
+                        (.fontSize, .blue), model.text("Font Size", "字号"), "autocomplete.fontSize", 10...24,
+                        unit: " pt", sliderWidth: 98, onDrag: { draggedSize = $0 })
+                }
+                .frame(width: 304)
+                CompletionPreview(size: draggedSize ?? model.int("autocomplete.fontSize"))
+                    .padding(.vertical, 10)
+                    .padding(.trailing, 14)
             }
-            // Under the name, about as wide as the real list.
-            CompletionPreview()
-                .frame(width: 320)
-                .padding(.leading, 51)
-                .padding(.top, 2)
-                .padding(.bottom, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        RowCard {
-            Row((.font, .blue), model.text("Font", "字体")) {
-                ChoiceMenu(
-                    title: model.text("Font", "字体"), choices: fonts,
-                    selection: model.choice("autocomplete.fontFamily"))
-            }
-            RowDivider()
-            NumberRow(
-                (.fontSize, .blue), model.text("Font Size", "字号"), "autocomplete.fontSize", 10...24, unit: " pt")
         }
         RowCard {
             NumberRow(
@@ -62,6 +69,8 @@ private struct NumberRow: View {
     let range: ClosedRange<Int>
     let step: Int
     let unit: String
+    let sliderWidth: CGFloat
+    let onDrag: (Int?) -> Void
     /// Where the knob is during a drag. Saving waits until it is let go: every
     /// change rewrites settings.json.
     @State private var dragged: Int?
@@ -69,7 +78,7 @@ private struct NumberRow: View {
 
     init(
         _ icon: (Symbol, Color), _ title: String, _ key: String, _ range: ClosedRange<Int>, step: Int = 1,
-        unit: String = ""
+        unit: String = "", sliderWidth: CGFloat = 200, onDrag: @escaping (Int?) -> Void = { _ in }
     ) {
         self.icon = icon
         self.title = title
@@ -77,6 +86,8 @@ private struct NumberRow: View {
         self.range = range
         self.step = step
         self.unit = unit
+        self.sliderWidth = sliderWidth
+        self.onDrag = onDrag
     }
 
     var body: some View {
@@ -99,10 +110,11 @@ private struct NumberRow: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 200)
+                .frame(width: sliderWidth)
                 .accessibilityValue("\(shown)\(unit)")
             }
         }
+        .onChange(of: dragged) { onDrag($0) }
     }
 
     private var value: Binding<Double> {
@@ -116,42 +128,57 @@ private struct NumberRow: View {
     }
 }
 
-/// The completion list in the chosen colors and font.
+/// The real list in small: its colors, its font at its size, and its
+/// proportions. It shows as many rows as fit beside the settings.
 private struct CompletionPreview: View {
     @EnvironmentObject private var model: SettingsModel
     @Environment(\.colorScheme) private var colorScheme
+    let size: Int
+
+    private static let height: CGFloat = 120
+    private static let names = [
+        "checkout", "cherry-pick", "check-ignore", "check-ref-format", "checkout-index", "cherry",
+    ]
 
     var body: some View {
         if let colors = model.popupColors(dark: colorScheme == .dark) {
-            VStack(spacing: 0) {
-                row("checkout", model.text("Switch branches", "切换分支"), colors, selected: true)
-                row("cherry-pick", model.text("Apply a commit", "应用指定提交"), colors)
-                row("check-ignore", model.text("Debug ignore rules", "检查忽略规则"), colors)
-                row("check-ref-format", model.text("Validate a ref", "检查引用名称"), colors)
+            let chosen = model.string("autocomplete.fontFamily")
+            let font = Font.custom(chosen.isEmpty ? "Monaco" : chosen, fixedSize: CGFloat(size))
+            let row = CGFloat(size) * 1.5625
+            // One of them is the description.
+            let rows = max(Int(Self.height / row) - 1, 1)
+            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Self.names.prefix(rows), id: \.self) { name in
+                    let selected = name == Self.names[0]
+                    HStack(spacing: 5) {
+                        Text(verbatim: "$")
+                            .font(.system(size: row * 0.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: row * 0.75, height: row * 0.75)
+                            .background(Color(rgb: 0x8a3fd1), in: RoundedRectangle(cornerRadius: row * 0.19))
+                        Text(verbatim: name).foregroundStyle(Color(rgb: selected ? colors.selectedText : colors.text))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: row)
+                    .background(Color(rgb: selected ? colors.selected : colors.background))
+                }
+                Text(model.text("Switch branches", "切换分支"))
+                    .italic()
+                    .foregroundStyle(Color(rgb: colors.muted))
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
+                    .overlay(alignment: .top) { Color(rgb: colors.border).frame(height: 1) }
             }
+            .font(font)
+            .lineLimit(1)
             .background(Color(rgb: colors.background))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(rgb: colors.border)) }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color(rgb: colors.border)) }
+            .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.text("Completion theme preview", "补全主题预览"))
         }
-    }
-
-    private func row(_ name: String, _ detail: String, _ colors: Theme.Popup, selected: Bool = false) -> some View {
-        let chosen = model.string("autocomplete.fontFamily")
-        let family = chosen.isEmpty ? "Menlo" : chosen
-        return HStack {
-            Text(verbatim: name)
-                .font(.custom(family, fixedSize: 12))
-                .foregroundStyle(Color(rgb: selected ? colors.selectedText : colors.text))
-            Spacer()
-            Text(detail)
-                .font(.custom(family, fixedSize: 11))
-                .foregroundStyle(Color(rgb: selected ? colors.selectedText : colors.muted))
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .frame(height: 25)
-        .background(Color(rgb: selected ? colors.selected : colors.background))
     }
 }

@@ -73,6 +73,8 @@ struct ChoiceMenu: View {
     let title: String
     let choices: [Choice]
     let selection: Binding<String>
+    /// As wide as its choice needs, unless given.
+    var width: CGFloat?
 
     var body: some View {
         let current = selection.wrappedValue
@@ -84,7 +86,8 @@ struct ChoiceMenu: View {
         }
         .labelsHidden()
         .pickerStyle(.menu)
-        .fixedSize()
+        .fixedSize(horizontal: width == nil, vertical: true)
+        .frame(width: width)
     }
 }
 
@@ -93,6 +96,7 @@ struct ThemeMenu: View {
     @EnvironmentObject private var model: SettingsModel
     let title: String
     let key: String
+    var width: CGFloat?
 
     var body: some View {
         let themes = model.hello?.themes ?? []
@@ -106,7 +110,8 @@ struct ThemeMenu: View {
         }
         .labelsHidden()
         .pickerStyle(.menu)
-        .fixedSize()
+        .fixedSize(horizontal: width == nil, vertical: true)
+        .frame(width: width)
     }
 
     private func items(_ themes: [Theme]) -> some View {
