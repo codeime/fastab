@@ -1177,7 +1177,7 @@ impl OverlayController {
         if input_ended {
             self.notify_input_ended(session_id);
         }
-        if !self.enabled || terminal_disabled || input_ended || cursor_is_inside_word(&buffer, cursor) {
+        if !self.enabled || terminal_disabled || input_ended {
             self.dismiss(cx);
             set_intercept(&figterm_state, session_id, false, false);
             return;
@@ -1191,15 +1191,26 @@ impl OverlayController {
                 overlay.forget_accepted();
             }
             let suppress = overlay.take_suppress_completion_for(&buffer);
-            if suppress {
+            if suppress && !duplicate_input {
                 overlay.hide();
                 cx.notify();
             }
             suppress
         });
         if suppress_insert_update {
-            self.hide(cx);
-            self.sync_intercept(&figterm_state, cx);
+            // A redraw of the same line has nothing left to hide.
+            if !duplicate_input {
+                self.hide(cx);
+                self.sync_intercept(&figterm_state, cx);
+            }
+            return;
+        }
+
+        // After the check above: the first report of an accepted row can have the
+        // caret still on its way, and dismissing would forget the row.
+        if cursor_is_inside_word(&buffer, cursor) {
+            self.dismiss(cx);
+            set_intercept(&figterm_state, session_id, false, false);
             return;
         }
 
@@ -3563,6 +3574,118 @@ fn screen_edges_containing(screens: &[(f64, f64, f64, f64)], x: f64, y: f64) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the shell reports after a row is accepted, through the whole input
+    /// path. Without a caret the list cannot open, but a controller that waits for
+    /// one wants to; an idle one keeps the list away.
+    #[test]
+    fn the_list_after_an_accepted_row_does_not_depend_on_how_the_line_arrives() {
+        use fastab_remote_ipc::figterm::{EditBuffer, FigtermSession};
+
+        let cx = &mut fastab_overlay::TestApp::default();
+        let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
+        let specs = tempfile::tempdir().unwrap();
+        let engine = EngineClient::spawn(specs.path().to_path_buf()).unwrap();
+        let (proxy, _events) = crate::event_loop::channel();
+        let sessions = Arc::new(FigtermState::new());
+        let platform = Arc::new(PlatformState::new(proxy.clone()));
+        let session = Uuid::new_v4();
+        let (sender, _commands) = fastab_remote_ipc::outbox::channel();
+        sessions.insert(FigtermSession {
+            id: session,
+            secret: String::new(),
+            sender,
+            dead_since: None,
+            edit_buffer: EditBuffer::default(),
+            last_receive: tokio::time::Instant::now(),
+            context: None,
+            flattened_env: Arc::new(Vec::new()),
+            terminal_cursor_coordinates: None,
+            current_session_metrics: None,
+            intercept: InterceptMode::Unlocked,
+            intercept_global: InterceptMode::Unlocked,
+        });
+        let mut overlay = cx.update(|cx| {
+            let mut overlay = OverlayController::start(cx, engine, proxy, sessions.clone(), platform).unwrap();
+            overlay.enabled = true;
+            overlay.state.update(cx, |state, _| state.only_show_on_tab = false);
+            overlay
+        });
+
+        // Reports `line` with the caret at its end, or before it, and says whether
+        // the list wants to open.
+        let report = |overlay: &mut OverlayController, cx: &mut App, line: &str, before_end: usize| {
+            overlay.complete_buffer(
+                line.into(),
+                String::new(),
+                (line.len() - before_end) as u32,
+                session,
+                sessions.clone(),
+                cx,
+            );
+            overlay.completion_display == CompletionDisplayState::WaitingForCaret
+        };
+        let accept = |overlay: &mut OverlayController, cx: &mut App, name: &str, kind: &str, opens_argument: bool| {
+            assert!(report(overlay, cx, "git ", 0));
+            assert!(report(overlay, cx, "git c", 0));
+            let item = SuggestionItem {
+                name: name.into(),
+                kind: kind.into(),
+                insert_value: Some(name.into()),
+                should_add_space: opens_argument,
+                // Keeps the test out of the recency file.
+                argument_value: true,
+                ..SuggestionItem::default()
+            };
+            overlay.state.update(cx, |state, _| {
+                state.items = vec![item];
+                state.selected = 0;
+                state.search_term = "c".into();
+            });
+            overlay.insert_selected(false, &sessions, cx);
+            assert!(overlay.completion_display == CompletionDisplayState::Idle);
+        };
+
+        cx.update(|cx| {
+            // A finished command, whole or in pieces, and reported again.
+            for pieces in [&[][..], &["git c", "git che", "git checkout m"][..]] {
+                accept(&mut overlay, cx, "checkout main", "history", false);
+                for piece in pieces {
+                    assert!(!report(&mut overlay, cx, piece, 0), "{piece}");
+                }
+                assert!(!report(&mut overlay, cx, "git checkout main", 4));
+                assert!(!report(&mut overlay, cx, "git checkout main", 0));
+                assert!(!report(&mut overlay, cx, "git checkout main", 0));
+                // Any key brings the list back.
+                assert!(report(&mut overlay, cx, "git checkout mai", 0));
+                overlay.end_input(session, cx);
+            }
+
+            // One that takes an argument shows what can follow, at once.
+            for pieces in [&[][..], &["git ch", "git checkout"][..]] {
+                accept(&mut overlay, cx, "checkout", "subcommand", true);
+                for piece in pieces {
+                    assert!(!report(&mut overlay, cx, piece, 0), "{piece}");
+                }
+                assert!(report(&mut overlay, cx, "git checkout ", 0));
+                overlay.end_input(session, cx);
+            }
+
+            // Typing on before the shell has reported anything.
+            accept(&mut overlay, cx, "checkout", "subcommand", true);
+            assert!(report(&mut overlay, cx, "git checkout m", 0));
+            overlay.end_input(session, cx);
+
+            // The command is run before its line is reported. The next prompt is
+            // an ordinary one, and a paste is still a paste.
+            accept(&mut overlay, cx, "checkout main", "history", false);
+            assert!(!report(&mut overlay, cx, "", 0));
+            assert!(overlay.self_insertion.lock().unwrap().is_none());
+            assert!(report(&mut overlay, cx, "g", 0));
+            assert!(!report(&mut overlay, cx, "git checkout main", 0));
+            assert!(report(&mut overlay, cx, "git checkout mai", 0));
+        });
+    }
 
     #[test]
     fn insertion_prediction_retires_with_input_but_survives_hidden_echo() {
