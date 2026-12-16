@@ -25,7 +25,7 @@ struct AppearancePage: View {
                             selection: model.choice("autocomplete.fontFamily"), width: Self.control)
                     }
                     RowDivider()
-                    Row((.fontSize, .blue), model.text("Font Size", "字号")) {
+                    Row((.fontSize, .orange), model.text("Font Size", "字号")) {
                         ChoiceMenu(
                             title: model.text("Font Size", "字号"), choices: Self.sizes, selection: size,
                             width: Self.control)
@@ -44,7 +44,7 @@ struct AppearancePage: View {
             NumberRow(
                 (.height, .green), model.text("Max Height", "最大高度"), "autocomplete.height", 80...600, step: 10)
             RowDivider()
-            Row((.longText, .orange), model.text("Long Names", "名称过长时")) {
+            Row((.longText, .teal), model.text("Long Names", "名称过长时")) {
                 Segments(
                     title: model.text("Long Names", "名称过长时"),
                     choices: [

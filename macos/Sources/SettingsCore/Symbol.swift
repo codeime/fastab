@@ -16,7 +16,7 @@ public enum Symbol: String, CaseIterable, Sendable {
     case execute = "bolt.fill"
     case first = "pin.fill"
     case font = "textformat"
-    case fontSize = "textformat.size"
+    case fontSize = "ruler.fill"
     case fuzzy = "wand.and.stars"
     case height = "arrow.up.and.down"
     case history = "clock.fill"
