@@ -268,7 +268,10 @@ inherits = "release"
 debug = "line-tables-only"
 split-debuginfo = "packed"
 incremental = false
-lto = "thin"
+# Small where speed does not show, and fast (below) where it does. Measured on
+# 2026-12-16: 26.6 to 19.7 MB of binaries, 8.9 to 7.0 MB as the DMG packs them.
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
@@ -279,6 +282,32 @@ panic = "abort"
 # into a non-release C build.
 [profile.dist.package.libmimalloc-sys]
 debug = false
+
+# Completion. Compiled with "z", reading a spec took two to three times as long.
+[profile.dist.package.fastab_engine]
+opt-level = 3
+
+[profile.dist.package.serde_json]
+opt-level = 3
+
+[profile.dist.package.sha2]
+opt-level = 3
+
+[profile.dist.package.regex-automata]
+opt-level = 3
+
+[profile.dist.package.memchr]
+opt-level = 3
+
+# Everything a terminal prints passes through these.
+[profile.dist.package.fastab_term]
+opt-level = 3
+
+[profile.dist.package.alacritty_terminal]
+opt-level = 3
+
+[profile.dist.package.vte]
+opt-level = 3
 
 [profile.dev.package.insta]
 opt-level = 3

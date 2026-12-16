@@ -360,7 +360,7 @@ jobs:
       - name: Replay completion resource lifecycle in one process
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check
 
-  # Thin LTO + codegen-units=1 + perf measurements run automatically every night
+  # Fat LTO + codegen-units=1 + perf measurements run automatically every night
   # (keeping the shared `ci-dist` cache warm for release.yml DMG builds) and on
   # demand via workflow_dispatch, so everyday pushes to main finish in ~5-6 min.
   release-smoke:

@@ -343,6 +343,9 @@ Shipped binaries are stripped (`strip = "symbols"`), but `dist` also writes line
 
 The CI `Binary size` job (main only, not a gate) builds the dist profile with symbols, runs `scripts/binary-size-report.sh` (cargo-bloat `--crates`, then `strip -x` and an LZMA size), and posts each binary's crate table as an annotation. Measure there before cutting a dependency. On the 2026-10-26 baseline, `fastab` was 20.2 MB stripped, `ftab` 14.4 MB, `fterm` 6.2 MB. On 2026-12-16, with GPUI gone, `fastab` is 13.0 MB (4.1 MB as LZMA), `ftab` 8.4 and 2.5, `fterm` 5.9 and 1.8; v1.0.1-beta.2 shipped `fastab` at 19.0 and 5.9. That run is why these are trimmed:
 
+- `dist` compiles for size (`opt-level = "s"`, fat LTO) except the crates on the completion path and the ones terminal output passes through, which `Cargo.toml` lists at `opt-level = 3`. CI compared six settings on 2026-12-16 (MB, then as 1 MB LZMA chunks, which is how ULMO packs a DMG): thin LTO at 3, 26.6 and 8.9; fat at 3, 25.1 and 8.6; `s` with the hot crates at 3, 19.7 and 7.0, as fast as before; `z` throughout, 15.3 and 6.4, but a spec took two to three times as long to read. Changing any profile table changes the IME's code digest, so the first update onto it replaces the IME once.
+- The helpers' `.icns` stops at 256 px. Three copies of the full one were 1.6 MB of the DMG.
+- ULMO compresses each 1 MB on its own: the whole bundle is 9.5 MB as one LZMA stream and 13.1 in chunks. Duplicates far apart cost their full size.
 - `image` is built with `png` only. Do not enable a format the app never decodes.
 - The workspace `reqwest` has no `http2`.
 - `ftab engine complete` exists only with the `engine-cli` feature. CI lints and tests with `--features fastab_cli/engine-cli`; the shipped `ftab` is built without it.
