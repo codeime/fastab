@@ -23,8 +23,6 @@ struct SettingsRoot: View {
 
 enum PageLayout {
     static let width: CGFloat = 640
-    /// The names in a form.
-    static let labelWidth: CGFloat = 150
 }
 
 /// A page at its natural height, which is what the window is sized to.

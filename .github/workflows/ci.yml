@@ -179,6 +179,8 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
+          export SNAPSHOT_DIR="$RUNNER_TEMP/settings"
+          mkdir -p "$SNAPSHOT_DIR"
           swift --version
           swift test --package-path macos 2>&1 | tee "$RUNNER_TEMP/swift.log" || {
             # Logs need a GitHub login; annotations do not.
@@ -193,6 +195,15 @@ jobs:
             python3 scripts/annotate-ci-failure.py swift "$RUNNER_TEMP/swift.log" || true
             exit 1
           }
+
+      - name: Keep the pictures the window tests took
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-pictures
+          path: ${{ runner.temp }}/settings
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Exercise the settings app
         run: |

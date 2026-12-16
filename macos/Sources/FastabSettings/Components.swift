@@ -62,61 +62,6 @@ extension View {
     }
 }
 
-/// Settings as a form: names in a column on the left, controls beside them.
-struct FormRow<Control: View>: View {
-    let title: String
-    let alignment: VerticalAlignment
-    let control: Control
-
-    init(
-        _ title: String, alignment: VerticalAlignment = .firstTextBaseline,
-        @ViewBuilder control: () -> Control
-    ) {
-        self.title = title
-        self.alignment = alignment
-        self.control = control()
-    }
-
-    var body: some View {
-        HStack(alignment: alignment, spacing: 16) {
-            Text(title)
-                .fontWeight(.medium)
-                .multilineTextAlignment(.trailing)
-                .frame(width: PageLayout.labelWidth, alignment: .trailing)
-                // Every control carries its own name.
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 9) { control }
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-/// A check box, with what it means under it.
-struct CheckRow: View {
-    let title: String
-    let detail: String?
-    let isOn: Binding<Bool>
-
-    init(_ title: String, _ detail: String? = nil, isOn: Binding<Bool>) {
-        self.title = title
-        self.detail = detail
-        self.isOn = isOn
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Toggle(title, isOn: isOn).toggleStyle(.checkbox)
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 20)
-            }
-        }
-    }
-}
-
 struct Choice: Identifiable {
     let id: String
     let label: String
@@ -140,6 +85,32 @@ struct ChoiceMenu: View {
         .labelsHidden()
         .pickerStyle(.menu)
         .fixedSize()
+    }
+}
+
+/// The light themes, then the dark ones.
+struct ThemeMenu: View {
+    @EnvironmentObject private var model: SettingsModel
+    let title: String
+    let key: String
+
+    var body: some View {
+        let themes = model.hello?.themes ?? []
+        let current = model.string(key)
+        Picker(title, selection: model.choice(key)) {
+            // A theme file this window does not know.
+            if !themes.contains(where: { $0.id == current }) { Text(current).tag(current) }
+            items(themes.filter { $0.appearance == .system })
+            Section(model.text("Light", "浅色")) { items(themes.filter { $0.appearance == .light }) }
+            Section(model.text("Dark", "深色")) { items(themes.filter { $0.appearance == .dark }) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
+    }
+
+    private func items(_ themes: [Theme]) -> some View {
+        ForEach(themes, id: \.id) { Text($0.name.text(zh: model.isChinese)).tag($0.id) }
     }
 }
 
@@ -229,6 +200,35 @@ struct Row<Control: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(minHeight: 46)
+    }
+}
+
+/// A row that turns something on or off.
+struct SwitchRow: View {
+    let icon: (Symbol, Color)
+    let title: String
+    let detail: String?
+    let detailColor: Color
+    let isOn: Binding<Bool>
+
+    init(
+        _ icon: (Symbol, Color), _ title: String, _ detail: String? = nil,
+        detailColor: Color = .secondary, isOn: Binding<Bool>
+    ) {
+        self.icon = icon
+        self.title = title
+        self.detail = detail
+        self.detailColor = detailColor
+        self.isOn = isOn
+    }
+
+    var body: some View {
+        Row(icon, title, detail, detailColor: detailColor) {
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
     }
 }
 

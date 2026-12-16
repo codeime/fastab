@@ -8,26 +8,40 @@ struct AppearancePage: View {
     private static let fonts = ["Menlo", "Monaco", "Hack", "SF Mono", "JetBrains Mono"]
 
     var body: some View {
-        FormRow(model.text("Theme", "主题")) {
-            ThemeMenu()
-            CompletionPreview().frame(width: 300)
+        RowCard {
+            Row((.theme, .purple), model.text("Theme", "主题")) {
+                ThemeMenu(title: model.text("Theme", "主题"), key: "autocomplete.theme")
+            }
+            CompletionPreview()
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 14)
         }
-        FormRow(model.text("Font", "字体")) {
-            ChoiceMenu(
-                title: model.text("Font", "字体"), choices: fonts,
-                selection: model.choice("autocomplete.fontFamily"))
+        RowCard {
+            Row((.font, .blue), model.text("Font", "字体")) {
+                ChoiceMenu(
+                    title: model.text("Font", "字体"), choices: fonts,
+                    selection: model.choice("autocomplete.fontFamily"))
+            }
+            RowDivider()
+            NumberRow(
+                (.fontSize, .blue), model.text("Font Size", "字号"), "autocomplete.fontSize", 10...24, unit: " pt")
         }
-        NumberRow(model.text("Font Size", "字号"), "autocomplete.fontSize", 10...24, unit: " pt")
-        Divider()
-        NumberRow(model.text("Max Width", "最大宽度"), "autocomplete.width", 150...800, step: 10)
-        NumberRow(model.text("Max Height", "最大高度"), "autocomplete.height", 80...600, step: 10)
-        FormRow(model.text("Long Descriptions", "描述过长时")) {
-            Segments(
-                title: model.text("Long Descriptions", "描述过长时"),
-                choices: [
-                    ("scroll", model.text("Scroll", "滚动显示")),
-                    ("ellipsis", model.text("Cut Off", "末尾省略")),
-                ], selection: model.choice("autocomplete.overflow"))
+        RowCard {
+            NumberRow(
+                (.width, .green), model.text("Max Width", "最大宽度"), "autocomplete.width", 150...800, step: 10)
+            RowDivider()
+            NumberRow(
+                (.height, .green), model.text("Max Height", "最大高度"), "autocomplete.height", 80...600, step: 10)
+            RowDivider()
+            Row((.longText, .orange), model.text("Long Names", "名称过长时")) {
+                Segments(
+                    title: model.text("Long Names", "名称过长时"),
+                    choices: [
+                        ("scroll", model.text("Scroll", "滚动显示")),
+                        ("ellipsis", model.text("Cut Off", "末尾省略")),
+                    ], selection: model.choice("autocomplete.overflow"))
+            }
         }
     }
 
@@ -37,32 +51,9 @@ struct AppearancePage: View {
     }
 }
 
-/// The light themes, then the dark ones.
-private struct ThemeMenu: View {
-    @EnvironmentObject private var model: SettingsModel
-
-    var body: some View {
-        let themes = model.hello?.themes ?? []
-        let current = model.string("autocomplete.theme")
-        Picker(model.text("Theme", "主题"), selection: model.choice("autocomplete.theme")) {
-            // A theme file this window does not know.
-            if !themes.contains(where: { $0.id == current }) { Text(current).tag(current) }
-            items(themes.filter { $0.appearance == .system })
-            Section(model.text("Light", "浅色")) { items(themes.filter { $0.appearance == .light }) }
-            Section(model.text("Dark", "深色")) { items(themes.filter { $0.appearance == .dark }) }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .fixedSize()
-    }
-
-    private func items(_ themes: [Theme]) -> some View {
-        ForEach(themes, id: \.id) { Text($0.name.text(zh: model.isChinese)).tag($0.id) }
-    }
-}
-
 private struct NumberRow: View {
     @EnvironmentObject private var model: SettingsModel
+    let icon: (Symbol, Color)
     let title: String
     let key: String
     let range: ClosedRange<Int>
@@ -73,7 +64,11 @@ private struct NumberRow: View {
     @State private var dragged: Int?
     @State private var dragging = false
 
-    init(_ title: String, _ key: String, _ range: ClosedRange<Int>, step: Int = 1, unit: String = "") {
+    init(
+        _ icon: (Symbol, Color), _ title: String, _ key: String, _ range: ClosedRange<Int>, step: Int = 1,
+        unit: String = ""
+    ) {
+        self.icon = icon
         self.title = title
         self.key = key
         self.range = range
@@ -83,7 +78,7 @@ private struct NumberRow: View {
 
     var body: some View {
         let shown = dragged ?? model.int(key)
-        FormRow(title, alignment: .center) {
+        Row(icon, title) {
             HStack(spacing: 14) {
                 // Not `step:`, which would draw a tick for every value.
                 Slider(value: value, in: Double(range.lowerBound)...Double(range.upperBound)) {
@@ -96,11 +91,13 @@ private struct NumberRow: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 230)
+                .frame(width: 200)
                 .accessibilityValue("\(shown)\(unit)")
                 Text("\(shown)\(unit)")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    // The sliders stay in line whatever the numbers.
+                    .frame(width: 40, alignment: .trailing)
                     .accessibilityHidden(true)
             }
         }

@@ -15,19 +15,11 @@ struct UpdatesPage: View {
                 ) { button(update) }
                 RowDivider()
             }
-            Row(
+            SwitchRow(
                 (.refresh, .green), model.text("Check Automatically", "自动检查更新"),
                 model.text(
-                    "Asks GitHub for the latest version; sends nothing.", "向 GitHub 查询最新版本，不发送任何信息。")
-            ) {
-                Toggle(
-                    model.text("Check Automatically", "自动检查更新"),
-                    isOn: model.toggle("app.disableAutoupdates", inverted: true)
-                )
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
+                    "Asks GitHub for the latest version; sends nothing.", "向 GitHub 查询最新版本，不发送任何信息。"),
+                isOn: model.toggle("app.disableAutoupdates", inverted: true))
             RowDivider()
             Row((.calendar, .orange), model.text("Check Frequency", "检查频率")) {
                 ChoiceMenu(
