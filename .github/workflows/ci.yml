@@ -337,14 +337,14 @@ jobs:
             exit "$status"
           fi
 
-      # What the popup's drawing tests drew. An annotation is readable without the
-      # login that logs and artifacts need: decode its base64 to look at it.
-      - name: Show the popup
-        continue-on-error: true
-        run: |
-          for picture in "$RUNNER_TEMP"/popup/*.png; do
-            echo "::notice title=popup $(basename "$picture")::$(base64 -i "$picture" | tr -d '\n')"
-          done
+      - name: Keep the pictures the popup tests drew
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: popup-pictures
+          path: ${{ runner.temp }}/popup
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Replay completion resource lifecycle in one process
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check

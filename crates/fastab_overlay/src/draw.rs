@@ -743,10 +743,11 @@ mod tests {
             let data: *const u8 = msg_send![*bitmap, bitmapData];
             let pixels = std::slice::from_raw_parts(data, (wide * high * 4) as usize).to_vec();
             if let Some(dir) = std::env::var_os("POPUP_SNAPSHOT_DIR") {
-                let name = std::thread::current().name().unwrap_or("popup").replace("::", "-");
+                static DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let name = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let empty: id = msg_send![class!(NSDictionary), dictionary];
                 let png: id = msg_send![*bitmap, representationUsingType: 4usize properties: empty];
-                let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+                let path = std::path::Path::new(&dir).join(format!("popup-{name}.png"));
                 let path = ns_string(path.to_str().expect("a text path"));
                 let written: bool = msg_send![png, writeToFile: *path atomically: YES];
                 assert!(written);
