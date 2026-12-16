@@ -530,11 +530,11 @@ mod testing {
     }
 
     impl TestApp {
-        pub fn update<R>(&mut self, work: impl FnOnce(&mut App) -> R) -> R {
+        pub fn update<R>(&self, work: impl FnOnce(&mut App) -> R) -> R {
             enter(&self.app, work)
         }
 
-        pub fn run_until_parked(&mut self) {
+        pub fn run_until_parked(&self) {
             loop {
                 while let Some(task) = {
                     let mut state = self.queue.state();
@@ -551,7 +551,7 @@ mod testing {
         }
 
         /// Moves the clock, running what comes due on the way in its order.
-        pub fn advance_clock(&mut self, by: Duration) {
+        pub fn advance_clock(&self, by: Duration) {
             let until = self.queue.state().now + by;
             self.run_until_parked();
             while let Some(work) = self.queue.take_due(until) {
