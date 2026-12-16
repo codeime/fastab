@@ -1,6 +1,6 @@
 // Page content, ported verbatim from the Claude Design source (Fastab.dc.html).
 
-export const GITHUB_URL = "https://github.com/codeime/easy-complete";
+export const GITHUB_URL = "https://github.com/codeime/fastab";
 
 /** System Settings list for the Accessibility TCC toggle. macOS 27 renamed it. */
 export const AX_SETTINGS_PANE_EN =

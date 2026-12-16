@@ -127,7 +127,7 @@ function publisherSchema() {
     email: "help@emmmm.dev",
     sameAs: [
       "https://fastab.app/",
-      "https://github.com/codeime/easy-complete",
+      "https://github.com/codeime/fastab",
       "https://x.com/chen86860",
     ],
   };
@@ -162,9 +162,9 @@ export function homeSchema(locale: Locale = "en") {
         screenshot: `${origin}/og-image.png`,
         softwareVersion: APP_VERSION,
         releaseNotes:
-          "https://github.com/codeime/easy-complete/blob/main/CHANGELOG.md",
+          "https://github.com/codeime/fastab/blob/main/CHANGELOG.md",
         downloadUrl: DOWNLOAD_URL,
-        codeRepository: "https://github.com/codeime/easy-complete",
+        codeRepository: "https://github.com/codeime/fastab",
         softwareRequirements: "macOS 12 or later; Apple Silicon (ARM64)",
         license: "https://opensource.org/license/mit",
         publisher: { "@id": PUBLISHER_ID },

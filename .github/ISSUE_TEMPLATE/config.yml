@@ -7,5 +7,5 @@ contact_links:
     url: "https://fastab.app/docs#terminals"
     about: "Completions not appearing in your terminal? Check its setup guide first. / 补全没出现？先看看对应终端的配置指南。"
   - name: "Questions & ideas / 提问与讨论"
-    url: "https://github.com/codeime/easy-complete/issues/new?template=2_question_idea_template.yml"
+    url: "https://github.com/codeime/fastab/issues/new?template=2_question_idea_template.yml"
     about: "For usage questions and ideas while Discussions is unavailable. / 使用问题和想法请在这里反馈。"

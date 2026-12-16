@@ -133,7 +133,7 @@ pub enum CliRootCommands {
 
 const HELP_TEXT: &str = color_print::cstr! {"
 <magenta,em>{name}</magenta,em> (fastab) v{version}
-<dim>Project:</dim> https://github.com/codeime/easy-complete
+<dim>Project:</dim> https://github.com/codeime/fastab
 
 <magenta,em>Usage:</magenta,em> {usage}
 
@@ -435,7 +435,7 @@ mod test {
     fn help_banner_includes_version_and_project_url() {
         let help = Cli::command().render_help().to_string();
         assert!(help.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
-        assert!(help.contains("https://github.com/codeime/easy-complete"));
+        assert!(help.contains("https://github.com/codeime/fastab"));
     }
 
     #[test]

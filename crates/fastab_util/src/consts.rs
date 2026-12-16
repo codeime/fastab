@@ -48,14 +48,14 @@ pub const DATA_DIR_NAME: &str = "fastab";
 /// Backup directory name
 pub const BACKUP_DIR_NAME: &str = ".fastab.dotfiles.bak";
 
-pub const GITHUB_REPO_NAME: &str = "codeime/easy-complete";
+pub const GITHUB_REPO_NAME: &str = "codeime/fastab";
 
 pub mod url {
-    pub const USER_MANUAL: &str = "https://github.com/codeime/easy-complete";
-    pub const RELEASE_NOTES: &str = "https://github.com/codeime/easy-complete/releases";
-    pub const ISSUE_TRACKER: &str = "https://github.com/codeime/easy-complete/issues/new/choose";
-    pub const AUTOCOMPLETE_WIKI: &str = "https://github.com/codeime/easy-complete";
-    pub const AUTOCOMPLETE_SSH_WIKI: &str = "https://github.com/codeime/easy-complete";
+    pub const USER_MANUAL: &str = "https://github.com/codeime/fastab";
+    pub const RELEASE_NOTES: &str = "https://github.com/codeime/fastab/releases";
+    pub const ISSUE_TRACKER: &str = "https://github.com/codeime/fastab/issues/new/choose";
+    pub const AUTOCOMPLETE_WIKI: &str = "https://github.com/codeime/fastab";
+    pub const AUTOCOMPLETE_SSH_WIKI: &str = "https://github.com/codeime/fastab";
 }
 
 /// Build time env vars

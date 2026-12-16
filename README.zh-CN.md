@@ -15,12 +15,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/codeime/easy-complete/releases"><img alt="Release" src="https://img.shields.io/github/v/release/codeime/easy-complete?color=brightgreen"></a>
+  <a href="https://github.com/codeime/fastab/releases"><img alt="Release" src="https://img.shields.io/github/v/release/codeime/fastab?color=brightgreen"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS-lightgrey">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-orange">
   <img alt="Native AppKit" src="https://img.shields.io/badge/UI-native%20AppKit-8A2BE2">
   <a href="#-许可证"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <a href="https://github.com/codeime/easy-complete/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/codeime/easy-complete?style=social"></a>
+  <a href="https://github.com/codeime/fastab/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/codeime/fastab?style=social"></a>
 </p>
 
 <p align="center">
@@ -69,8 +69,8 @@ spec hook（`postProcess`、`script`、`custom`、`generateSpec`）同样在构�
 
 Native 构建是本仓库的 Apple Silicon DMG：
 
-[下载最新版 DMG](https://github.com/codeime/easy-complete/releases/download/v2.0.0-beta.2/Fastab-arm64.dmg) ·
-[所有 Releases](https://github.com/codeime/easy-complete/releases)
+[下载最新版 DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.2/Fastab-arm64.dmg) ·
+[所有 Releases](https://github.com/codeime/fastab/releases)
 
 然后：
 
@@ -103,7 +103,7 @@ ftab doctor
 如果你要做开发，或需要在本机自行构建，可以克隆仓库并运行安装脚本：
 
 ```bash
-git clone https://github.com/codeime/easy-complete.git
+git clone https://github.com/codeime/fastab.git
 cd easy-complete
 ./scripts/install.sh
 ```

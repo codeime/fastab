@@ -1,6 +1,6 @@
 //! Self-contained GitHub Releases updater inspired by SnipLite.
 //!
-//! Queries the GitHub Releases API for `codeime/easy-complete`, selects the
+//! Queries the GitHub Releases API for `codeime/fastab`, selects the
 //! highest published version (including prereleases when the running build is
 //! itself a prerelease), downloads the ARM64 DMG with streaming progress,
 //! verifies its bundle ID, version, and code signature, strips quarantine,
@@ -20,7 +20,7 @@ use crate::EventLoopProxy;
 use crate::event::{Event, WindowEvent};
 use crate::webview::DASHBOARD_ID;
 
-const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/codeime/easy-complete/releases?per_page=30";
+const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/codeime/fastab/releases?per_page=30";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const BACKGROUND_START_DELAY: Duration = Duration::from_secs(15);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_secs(3 * 3600);

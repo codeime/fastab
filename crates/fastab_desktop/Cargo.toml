@@ -2,7 +2,7 @@
 name = "fastab_desktop"
 authors = ["Fastab contributors"]
 edition.workspace = true
-homepage = "https://github.com/codeime/easy-complete"
+homepage = "https://github.com/codeime/fastab"
 publish.workspace = true
 version.workspace = true
 license.workspace = true

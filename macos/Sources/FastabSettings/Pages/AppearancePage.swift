@@ -12,10 +12,13 @@ struct AppearancePage: View {
             Row((.theme, .purple), model.text("Theme", "主题")) {
                 ThemeMenu(title: model.text("Theme", "主题"), key: "autocomplete.theme")
             }
+            // Under the name, about as wide as the real list.
             CompletionPreview()
-                .padding(.horizontal, 14)
+                .frame(width: 320)
+                .padding(.leading, 51)
                 .padding(.top, 2)
                 .padding(.bottom, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         RowCard {
             Row((.font, .blue), model.text("Font", "字体")) {
@@ -79,7 +82,12 @@ private struct NumberRow: View {
     var body: some View {
         let shown = dragged ?? model.int(key)
         Row(icon, title) {
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
+                Text("\(shown)\(unit)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityHidden(true)
                 // Not `step:`, which would draw a tick for every value.
                 Slider(value: value, in: Double(range.lowerBound)...Double(range.upperBound)) {
                     Text(title)
@@ -93,12 +101,6 @@ private struct NumberRow: View {
                 .labelsHidden()
                 .frame(width: 200)
                 .accessibilityValue("\(shown)\(unit)")
-                Text("\(shown)\(unit)")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    // The sliders stay in line whatever the numbers.
-                    .frame(width: 40, alignment: .trailing)
-                    .accessibilityHidden(true)
             }
         }
     }

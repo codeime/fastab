@@ -16,7 +16,7 @@ APP_BUNDLE_NAME="Fastab.app" # stable installation path across display-name chan
 BUNDLE_ID="app.fastab"
 APP_CATEGORY="public.app-category.productivity"   # Finder / Launchpad "Developer Tools"
 COPYRIGHT="${COPYRIGHT:-© 2026 Fastab contributors}"
-DEFAULT_SPARKLE_APPCAST_URL="https://github.com/codeime/easy-complete/releases/latest/download/appcast.xml"
+DEFAULT_SPARKLE_APPCAST_URL="https://github.com/codeime/fastab/releases/latest/download/appcast.xml"
 # For the Rust binaries only. It is part of the input method's code digest, so
 # raising it replaces that helper on update and cuts every open terminal's
 # connection to it. What the app needs is APP_MINIMUM_MACOS below.
