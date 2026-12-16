@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.0.0-beta.5
+
+- fix: after you accept a whole command, such as `git checkout main` from history, the list stays closed until the line changes. It could open again at once with more past commands.
+- fix: after you accept a command that takes an argument, such as `checkout`, the list of what can follow opens at once. It sometimes took another key.
+
 ## v2.0.0-beta.4
 
 - perf: a much smaller download. The three programs are about 40% smaller than in beta.3 (27 to 16 MB), from building for size where speed does not show and from removing libraries. Completions are as fast as before.
