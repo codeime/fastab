@@ -30,16 +30,6 @@ pub enum Event {
         revision: (u64, u64),
         range: std::ops::Range<usize>,
     },
-    JevCredentialsLoaded {
-        epoch: u64,
-        credentials: crate::overlay::ai::LoadedCredentials,
-    },
-    JevDebounced(crate::overlay::ai::RequestToken),
-    JevComplete {
-        token: crate::overlay::ai::RequestToken,
-        result: crate::overlay::ai::Completed,
-    },
-    JevContextChanged,
     ReloadAccessibility,
     /// Someone asked for an update check. Sparkle lives in the desktop app, so
     /// the Settings process passes this on.
@@ -171,31 +161,17 @@ impl Event {
                             .capacity()
                             .saturating_mul(std::mem::size_of::<String>())
                             .saturating_add(row.alias_names.iter().map(String::capacity).sum::<usize>());
-                        let public = row
-                            .public_ai_candidate
-                            .as_ref()
-                            .map_or(0, |row| row.name.capacity().saturating_add(row.description.capacity()));
                         bytes
                             .saturating_add(strings)
                             .saturating_add(optional)
                             .saturating_add(aliases)
-                            .saturating_add(public)
                     },
                 );
-                let context = result.public_ai_context.as_ref().map_or(0, |context| {
-                    context
-                        .command_path
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<String>())
-                        .saturating_add(context.command_path.iter().map(String::capacity).sum::<usize>())
-                        .saturating_add(context.token_prefix.capacity())
-                });
                 let arg = result
                     .current_arg
                     .as_ref()
                     .map_or(0, |arg| arg.name.capacity().saturating_add(arg.description.capacity()));
-                rows.saturating_add(context)
-                    .saturating_add(arg)
+                rows.saturating_add(arg)
                     .saturating_add(cwd.capacity())
                     .saturating_add(result.search_term.capacity())
                     .saturating_add(result.match_term.capacity())

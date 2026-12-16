@@ -1235,15 +1235,8 @@ mod tests {
                 .unwrap()
                 .should_add_space
         );
-        assert!(overlay.promote_ai_suggestion(1));
-        assert!(click_insert_at_revision(&overlay, refreshed, 0, "f").is_none());
-        let promoted = overlay.icon_request_revision();
-        assert_eq!(
-            click_insert_at_revision(&overlay, promoted, 0, "f").unwrap().name,
-            "second"
-        );
         overlay.hide();
-        assert!(click_insert_at_revision(&overlay, promoted, 0, "f").is_none());
+        assert!(click_insert_at_revision(&overlay, refreshed, 0, "f").is_none());
     }
 
     #[test]

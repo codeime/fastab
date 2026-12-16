@@ -1,6 +1,5 @@
 //! Popup controller: suggestion list, caret placement, key actions, engine.
 
-pub(crate) mod ai;
 mod file_icons;
 
 #[cfg(test)]
@@ -190,9 +189,7 @@ pub struct OverlayController {
     /// heuristic from mistaking an accepted completion for a paste.
     self_insertion: Arc<Mutex<Option<String>>>,
     proxy: EventLoopProxy,
-    jev: ai::JevRuntime,
     file_icons: Entity<file_icons::FileIconCache>,
-    _ai_observer: fastab_overlay::Subscription,
 }
 
 impl OverlayController {
@@ -274,15 +271,6 @@ impl OverlayController {
                 });
             }));
         });
-        let mut observed_ai_revision = state.read(cx).ai_revision;
-        let ai_proxy = proxy.clone();
-        let ai_observer = cx.observe(&state, move |state, cx| {
-            let revision = state.read(cx).ai_revision;
-            if revision != observed_ai_revision {
-                observed_ai_revision = revision;
-                let _ = ai_proxy.send_event(Event::JevContextChanged);
-            }
-        });
         let handle = Arc::new(Mutex::new(None));
         let configured_fuzzy_search = state.read(cx).fuzzy_search;
         let accessibility_enabled = PlatformState::accessibility_is_enabled().unwrap_or(true);
@@ -315,11 +303,8 @@ impl OverlayController {
             pending_insert_action: None,
             self_insertion: Arc::new(Mutex::new(None)),
             proxy,
-            jev: ai::JevRuntime::default(),
             file_icons: cx.new(|_| file_icons::FileIconCache::default()),
-            _ai_observer: ai_observer,
         };
-        controller.reload_jev(cx);
         Ok(controller)
     }
 
@@ -427,15 +412,13 @@ impl OverlayController {
     pub fn apply_theme(&mut self, cx: &mut App) {
         // Startup and the file watcher populate the shared settings cache;
         // in-process writes also update it before dispatching this event.
-        // Reloading here would take a blocking file lock on the UI thread,
-        // including after an AI input edit triggers a background save.
+        // Reloading here would take a blocking file lock on the UI thread.
         let previous_fuzzy_search = self.configured_fuzzy_search;
         self.configured_fuzzy_search = self.state.update(cx, |overlay, cx| {
             let configured = apply_settings(overlay, Some(previous_fuzzy_search));
             cx.notify();
             configured
         });
-        self.reload_jev(cx);
     }
 
     /// `ftab hook clear-autocomplete-cache`. The WebView answered its
@@ -541,7 +524,6 @@ impl OverlayController {
     pub fn hide(&mut self, cx: &mut App) {
         self.cancel_show();
         self.retire_completion();
-        self.cancel_jev(cx);
         self.bump_generation();
         self.take_loading_owner();
         self.state.update(cx, |overlay, cx| {
@@ -574,7 +556,6 @@ impl OverlayController {
     pub fn hide_until_shown(&mut self, cx: &mut App) {
         self.cancel_show();
         self.retire_completion();
-        self.cancel_jev(cx);
         // Hiding is a cancellation boundary too. Otherwise an in-flight
         // completion can repopulate hidden state and later be shown as stale.
         self.bump_generation();
@@ -600,7 +581,6 @@ impl OverlayController {
     pub fn dismiss(&mut self, cx: &mut App) {
         self.cancel_show();
         self.retire_completion();
-        self.cancel_jev(cx);
         self.bump_generation();
         self.take_loading_owner();
         self.state.update(cx, |overlay, cx| {
@@ -1112,9 +1092,6 @@ impl OverlayController {
             let duplicate = should_skip_duplicate_input(last_input.as_ref(), &next_input, force);
             (duplicate, last_input.replace(next_input))
         };
-        if !duplicate_input || !self.jev_context_is_current() {
-            self.cancel_jev(cx);
-        }
         let previous_buffer = previous_input
             .filter(|input| input.session_id == session_id)
             .map(|input| input.buffer);
@@ -1271,12 +1248,10 @@ impl OverlayController {
             current_process,
             environment_variables,
             alias,
-            include_public_ai: self.jev.is_ready(),
             // `apply_completion` schedules the follow-up a pending
             // result asks for, so slow generators need not hold up the list.
             defer_slow_generators: true,
         };
-        self.capture_jev_request_context(&request, session_id);
         // Submit before spawning: queue order is the input-event order, not
         // whichever future happens to be polled first.
         let complete = self
@@ -1421,7 +1396,6 @@ impl OverlayController {
             // accept it. Retained rows are never used by the hidden Tab path.
             self.state.update(cx, |overlay, _| overlay.suppress_until_shown = true);
         }
-        let ai_candidates = result.as_ref().ok().and_then(|complete| self.prepare_jev(complete));
         let positioned = self.file_icons.update(cx, |icons, cx| {
             icons.begin_batch();
             let positioned = apply_complete_result(
@@ -1469,10 +1443,8 @@ impl OverlayController {
                 self.return_intercepted_key(&input, key);
             }
             self.retire_completion();
-            self.cancel_jev(cx);
             return;
         }
-        self.schedule_jev(ai_candidates, cx);
         if let Some(delay_ms) = pending {
             self.schedule_debounce(delay_ms, cx);
         }
@@ -1577,7 +1549,6 @@ impl OverlayController {
             debug!(%action_session_id, current_session = ?self.current_session(), action, "ignoring stale overlay action");
             return;
         }
-        self.reconcile_jev_context(cx);
         if self.show_intent.is_some()
             && matches!(
                 action,
@@ -1604,22 +1575,6 @@ impl OverlayController {
                 self.pending_insert_action = Some((action.to_string(), current_input, key));
                 return;
             }
-        }
-        if matches!(
-            action,
-            "navigateUp"
-                | "navigateDown"
-                | "insertSelected"
-                | "insertSelectedAndExecute"
-                | "insertCommonPrefix"
-                | "insertCommonPrefixOrInsertSelected"
-                | "insertCommonPrefixOrNavigateDown"
-                | "execute"
-                | "toggleHistoryMode"
-                | "toggleFuzzySearch"
-        ) || action.starts_with("selectSuggestion")
-        {
-            self.cancel_jev_request(cx);
         }
         match action {
             "navigateUp" => self.move_selection(-1, true, figterm_state, cx),
@@ -1762,7 +1717,6 @@ impl OverlayController {
         figterm_state: &FigtermState,
         cx: &mut App,
     ) {
-        self.reconcile_jev_context(cx);
         let click_is_current = {
             let overlay = self.state.read(cx);
             click_matches_current(&click, overlay)
@@ -1912,8 +1866,6 @@ impl OverlayController {
     }
 
     fn insert_item(&mut self, item: ClickInsert, execute: bool, figterm_state: &FigtermState, cx: &mut App) {
-        let ai_acceptance = self.take_jev_acceptance(&item);
-        self.cancel_jev(cx);
         let input_before_accept = self.current_input_snapshot();
         let acceptance = (!item.argument_value)
             .then(|| accepted_suggestion_key(&item, input_before_accept.as_ref()))
@@ -1952,7 +1904,6 @@ impl OverlayController {
         );
         let should_suppress = should_suppress_after_insert(execute, &kind, opens_new_arg, &text);
         let inserted = self.insert_text_with_offset(&insertion, deletion, offset, execute, figterm_state, cx);
-        Self::finish_jev_acceptance(ai_acceptance, inserted);
         if inserted {
             if let Some((scope, accepted_name)) = scoped_acceptance {
                 if let Err(err) = self.engine.record_scoped_acceptance(scope, accepted_name) {
@@ -2221,7 +2172,7 @@ fn overlay_window_size_from(overlay: &OverlayState) -> LogicalSize<f64> {
         overlay.current_arg_rows(),
         overlay.selected_item().map_or("", |item| item.args_hint.as_str()),
     );
-    LogicalSize::new(f64::from(width), f64::from(height + overlay.ai_height()))
+    LogicalSize::new(f64::from(width), f64::from(height))
 }
 
 pub fn resolve_overlay_theme() -> OverlayTheme {
@@ -3715,11 +3666,7 @@ mod tests {
         cx.update(|cx| {
             overlay.complete_buffer("git ".into(), String::new(), 4, old_session, sessions.clone(), cx);
         });
-        // The initial hide notifies the AI observer before this fixture's
-        // ingress sequence begins. Account for that real host event explicitly.
-        for event in events.try_iter() {
-            assert!(matches!(event, Event::JevContextChanged));
-        }
+        assert!(events.is_empty());
         let old_input = proxy.begin_overlay_input();
         let old_empty = proxy.begin_overlay_input();
         proxy
@@ -3822,9 +3769,7 @@ mod tests {
         cx.update(|cx| {
             overlay.complete_buffer("git ".into(), String::new(), 4, typing, sessions.clone(), cx);
         });
-        for event in events.try_iter() {
-            assert!(matches!(event, Event::JevContextChanged));
-        }
+        assert!(events.is_empty());
 
         let dispatch = |overlay: &mut OverlayController, text: &str, session_id, redraw| {
             futures::executor::block_on(proxy.send_overlay_input_async(OverlayInput {

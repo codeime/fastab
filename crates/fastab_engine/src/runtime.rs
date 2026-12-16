@@ -41,9 +41,6 @@ const HISTORY_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_se
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompleteRequest {
-    /// Desktop-only opt-in. Never enabled by serialized CLI/protocol input.
-    #[serde(skip)]
-    pub include_public_ai: bool,
     /// Desktop-only: the caller re-requests on `pending_generators`, so a
     /// generator that ran slow last time can wait for that follow-up.
     #[serde(skip)]
@@ -88,7 +85,6 @@ fn empty_env(value: &Arc<Vec<(String, String)>>) -> bool {
 impl Default for CompleteRequest {
     fn default() -> Self {
         Self {
-            include_public_ai: false,
             defer_slow_generators: false,
             buffer: String::new(),
             cwd: String::new(),
@@ -107,9 +103,6 @@ impl Default for CompleteRequest {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Suggestion {
-    /// Provenance for the separate, constrained AI projection; not wire data.
-    #[serde(skip)]
-    pub public_ai_candidate: Option<crate::public_ai::PublicAiCandidate>,
     /// The row came from the active parser argument, even when cwd is absent
     /// and no durable scope can be formed. It must never use global recency.
     #[serde(skip)]
@@ -173,7 +166,6 @@ pub struct Suggestion {
 impl Suggestion {
     pub fn new(name: impl Into<String>, description: impl Into<String>, kind: impl Into<String>) -> Self {
         Self {
-            public_ai_candidate: None,
             argument_value: false,
             acceptance_scope: None,
             name: name.into(),
@@ -328,8 +320,6 @@ pub struct CurrentArg {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CompleteResult {
-    #[serde(skip)]
-    pub public_ai_context: Option<crate::public_ai::PublicAiContext>,
     pub suggestions: Vec<Suggestion>,
     /// Effective fuzzy/prefix mode after applying the current spec/argument
     /// filterStrategy. This is distinct from CompleteRequest::fuzzy, which is
@@ -963,7 +953,6 @@ impl Engine {
             let prefix = rank::history_prefix_from_buffer(buffer, ends_with_space, &tokens);
             rank::merge_history_with_prefix(&mut result, &tokens, prefix, &self.frecency, effective_fuzzy);
         }
-        crate::public_ai::validate_provenance(&mut result);
         let alphabetical =
             fastab_settings::settings::get_string_or("autocomplete.sortMethod", "default".into()) == "alphabetical";
         let root_command = tokens.first().map_or("", String::as_str);
@@ -992,7 +981,6 @@ impl Engine {
                 );
             }
         }
-        crate::public_ai::finalize_ranked_candidates(&mut result);
         Ok(result)
     }
 }
@@ -1734,153 +1722,6 @@ mod tests {
     fn engine_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|err| err.into_inner())
-    }
-
-    #[test]
-    fn public_ai_acceptance_promotes_a_candidate_beyond_the_collection_budget() {
-        let _lock = engine_lock();
-        let _settings =
-            fastab_settings::settings::install_override(fastab_settings::settings::Settings::from_slice(&[
-                ("autocomplete.history.disableLoading", serde_json::json!(true)),
-                ("autocomplete.sortMethod", serde_json::json!("default")),
-                ("autocomplete.hideAutoExecuteSuggestion", serde_json::json!(true)),
-            ]));
-        let dir = tempfile::tempdir().unwrap();
-        let mut subcommands: Vec<_> = (0..25)
-            .map(|index| serde_json::json!({"names": [format!("a{index:02}")]}))
-            .collect();
-        subcommands.push(serde_json::json!({"names": ["z-last"]}));
-        write_spec(
-            dir.path(),
-            "git",
-            &serde_json::json!({"names": ["git"], "subcommands": subcommands}).to_string(),
-        );
-        let acceptance = Arc::new(Mutex::new(rank::AcceptanceIndex::default()));
-        let mut engine = Engine::new_with_acceptance(dir.path().to_path_buf(), Arc::clone(&acceptance)).unwrap();
-        engine.registry.trust_public_ai_fixture_for_test();
-        let request = CompleteRequest {
-            buffer: "git ".into(),
-            cwd: dir.path().display().to_string(),
-            include_history: false,
-            include_public_ai: true,
-            ..CompleteRequest::default()
-        };
-
-        let before = engine.complete(request.clone()).unwrap();
-        assert_eq!(before.suggestions.len(), 26);
-        assert_eq!(
-            before
-                .suggestions
-                .iter()
-                .filter(|row| row.public_ai_candidate.is_some())
-                .count(),
-            20
-        );
-        assert!(
-            before
-                .suggestions
-                .iter()
-                .find(|row| row.name == "z-last")
-                .unwrap()
-                .public_ai_candidate
-                .is_none()
-        );
-
-        acceptance.lock().unwrap().record_at("git", "z-last", 2_000_000_000_000);
-        let after = engine.complete(request.clone()).unwrap();
-        assert_eq!(after.suggestions.len(), 26);
-        assert_eq!(after.suggestions[0].name, "z-last");
-        assert!(after.suggestions[0].public_ai_candidate.is_some());
-        assert_eq!(
-            after
-                .suggestions
-                .iter()
-                .filter(|row| row.public_ai_candidate.is_some())
-                .count(),
-            20
-        );
-        assert!(
-            after
-                .suggestions
-                .iter()
-                .find(|row| row.name == "a19")
-                .unwrap()
-                .public_ai_candidate
-                .is_none()
-        );
-
-        let lone = engine
-            .complete(CompleteRequest {
-                buffer: "git a24".into(),
-                ..request
-            })
-            .unwrap();
-        assert!(lone.public_ai_context.is_none());
-        assert!(lone.suggestions.iter().all(|row| row.public_ai_candidate.is_none()));
-    }
-
-    #[test]
-    fn public_ai_rejects_same_name_dynamic_origin_before_ranking_deduplicates() {
-        let _lock = engine_lock();
-        let _settings =
-            fastab_settings::settings::install_override(fastab_settings::settings::Settings::from_slice(&[
-                ("autocomplete.history.disableLoading", serde_json::json!(true)),
-                ("autocomplete.hideAutoExecuteSuggestion", serde_json::json!(true)),
-            ]));
-        let dir = tempfile::tempdir().unwrap();
-        write_typed_custom(dir.path(), "git#custom#0", "collision");
-        write_spec(
-            dir.path(),
-            "git",
-            &serde_json::json!({
-                "names": ["git"],
-                "args": [{"name": "target", "jsCustom": "git#custom#0"}],
-                "subcommands": [
-                    {"names": ["collision"], "insertValue": "collision"},
-                    {"names": ["safe-one"]},
-                    {"names": ["safe-two"]}
-                ]
-            })
-            .to_string(),
-        );
-        let mut engine = Engine::new_with_frecency(dir.path().to_path_buf(), Frecency::default()).unwrap();
-        engine.registry.trust_public_ai_fixture_for_test();
-        let result = engine
-            .complete(CompleteRequest {
-                buffer: "git ".into(),
-                cwd: dir.path().display().to_string(),
-                include_history: false,
-                include_public_ai: true,
-                ..CompleteRequest::default()
-            })
-            .unwrap();
-
-        assert!(result.public_ai_context.is_some(), "{result:?}");
-        assert!(result.suggestions.iter().any(|row| row.name == "collision"));
-        assert_eq!(
-            result.suggestions.iter().filter(|row| row.name == "collision").count(),
-            1,
-            "the conflicting rows should deduplicate after provenance validation"
-        );
-        assert!(
-            result
-                .suggestions
-                .iter()
-                .filter(|row| row.name == "collision")
-                .all(|row| row.public_ai_candidate.is_none())
-        );
-        for name in ["safe-one", "safe-two"] {
-            assert!(
-                result
-                    .suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .unwrap()
-                    .public_ai_candidate
-                    .is_some(),
-                "{name} should remain eligible: {result:?}"
-            );
-        }
     }
 
     #[test]
@@ -2727,7 +2568,6 @@ mod tests {
             rebuilt.suggestions, first.suggestions,
             "all row metadata and ordering survive retirement"
         );
-        assert_eq!(rebuilt.public_ai_context, first.public_ai_context);
         assert_eq!(rebuilt.fuzzy, first.fuzzy);
         assert_eq!(rebuilt.search_term, first.search_term);
         assert_eq!(rebuilt.match_term, first.match_term);
@@ -3385,7 +3225,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_release_leaves_public_ai_stubs_excluded() {
+    fn a_spec_left_behind_is_released_and_read_back_unchanged() {
         let _lock = engine_lock();
         let _settings = quiet_settings();
         let dir = tempfile::tempdir().unwrap();
@@ -3427,89 +3267,38 @@ mod tests {
         .unwrap();
         fs::write(dir.path().join("index.json"), r#"{"files":{"gcloud":"gcloud.json"}}"#).unwrap();
         let mut engine = Engine::new_with_frecency(dir.path().to_path_buf(), Frecency::default()).expect("engine");
-        engine.registry.trust_public_ai_fixture_for_test();
 
-        let ai = |engine: &mut Engine, buffer: &str| {
+        let complete = |engine: &mut Engine, buffer: &str| {
             engine
                 .complete(CompleteRequest {
                     buffer: buffer.into(),
                     cwd: "/".into(),
                     include_history: false,
-                    include_public_ai: true,
                     ..CompleteRequest::default()
                 })
                 .expect("complete")
         };
 
-        let menu = ai(&mut engine, "gcloud ");
-        assert!(menu.public_ai_context.is_some(), "{menu:?}");
-        for name in ["config", "auth"] {
-            assert!(
-                menu.suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_some()),
-                "{name}: {menu:?}"
-            );
-        }
-        for name in ["compute", "sql"] {
-            assert!(
-                menu.suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_none()),
-                "{name}: {menu:?}"
-            );
-        }
+        let menu = complete(&mut engine, "gcloud ");
         assert!(engine.registry.cached_load_spec("gcloud/compute").is_none());
         assert!(engine.registry.cached_load_spec("gcloud/sql").is_none());
 
-        let typing = ai(&mut engine, "gcloud comp");
-        assert!(
-            typing
-                .suggestions
-                .iter()
-                .find(|row| row.name == "compute")
-                .is_some_and(|row| row.public_ai_candidate.is_none())
-        );
+        complete(&mut engine, "gcloud comp");
         assert!(engine.registry.cached_load_spec("gcloud/compute").is_none());
 
-        let config = ai(&mut engine, "gcloud config ");
-        assert!(config.public_ai_context.is_some(), "{config:?}");
-        for name in ["list", "get"] {
-            assert!(
-                config
-                    .suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_some()),
-                "{name}: {config:?}"
-            );
-        }
+        complete(&mut engine, "gcloud config ");
         assert!(engine.registry.cached_load_spec("gcloud/compute").is_none());
 
-        let entered = ai(&mut engine, "gcloud compute ");
-        assert!(entered.public_ai_context.is_none(), "{entered:?}");
+        let entered = complete(&mut engine, "gcloud compute ");
         let entered_rows = entered.suggestions.clone();
-        for name in ["instances", "disks"] {
-            assert!(
-                entered
-                    .suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_none()),
-                "{name}: {entered:?}"
-            );
-        }
         let compute = engine
             .registry
             .cached_load_spec("gcloud/compute")
             .expect("compute file");
-        assert!(!compute.meta.ai_resolved_reference);
         assert!(engine.registry.cached_load_spec("gcloud/sql").is_none());
         let parent = engine.registry.get_arc("gcloud").expect("gcloud");
 
-        let _back = ai(&mut engine, "gcloud ");
+        complete(&mut engine, "gcloud ");
         let marked = engine
             .registry
             .idle_mark("gcloud/compute")
@@ -3532,55 +3321,22 @@ mod tests {
             .find_subcommand("compute")
             .expect("stub")
             .clone();
-        assert!(!stub.meta.ai_resolved_reference);
         assert!(matches!(stub.load_spec, Some(crate::ir::LoadSpec::Path(ref path)) if path == "gcloud/compute"));
 
-        let menu_after = ai(&mut engine, "gcloud ");
+        let menu_after = complete(&mut engine, "gcloud ");
         assert_eq!(menu_after.suggestions, menu.suggestions);
-        for name in ["config", "auth"] {
-            assert!(
-                menu_after
-                    .suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_some()),
-                "{name}: {menu_after:?}"
-            );
-        }
-        for name in ["compute", "sql"] {
-            assert!(
-                menu_after
-                    .suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_none()),
-                "{name}: {menu_after:?}"
-            );
-        }
         assert!(
             engine.registry.cached_load_spec("gcloud/compute").is_none(),
             "the parent menu must not read the released child back"
         );
 
-        let entered_again = ai(&mut engine, "gcloud compute ");
-        assert!(entered_again.public_ai_context.is_none(), "{entered_again:?}");
+        let entered_again = complete(&mut engine, "gcloud compute ");
         assert_eq!(entered_again.suggestions, entered_rows);
-        for name in ["instances", "disks"] {
-            assert!(
-                entered_again
-                    .suggestions
-                    .iter()
-                    .find(|row| row.name == name)
-                    .is_some_and(|row| row.public_ai_candidate.is_none()),
-                "{name}: {entered_again:?}"
-            );
-        }
         let reloaded = engine
             .registry
             .cached_load_spec("gcloud/compute")
             .expect("compute reloaded");
         assert!(!Arc::ptr_eq(&compute, &reloaded));
-        assert!(!reloaded.meta.ai_resolved_reference);
         assert!(Arc::ptr_eq(
             &parent,
             &engine.registry.get_arc("gcloud").expect("parent arc")
@@ -3592,22 +3348,12 @@ mod tests {
             .find_subcommand("compute")
             .expect("stub")
             .clone();
-        assert!(!stub.meta.ai_resolved_reference);
         assert!(matches!(stub.load_spec, Some(crate::ir::LoadSpec::Path(ref path)) if path == "gcloud/compute"));
 
         let root = engine.registry.get_arc("gcloud").expect("gcloud");
         let mut tokens = vec!["gcloud".to_string(), "compute".to_string()];
         let walked = lookup::resolve_context(root, &mut tokens, true, "", "", Some(&mut engine.registry));
-        assert!(walked.spec.meta.ai_resolved_reference);
         assert!(!Arc::ptr_eq(&reloaded, &walked.spec));
-        let stub = engine
-            .registry
-            .get_arc("gcloud")
-            .expect("gcloud")
-            .find_subcommand("compute")
-            .expect("stub")
-            .clone();
-        assert!(!stub.meta.ai_resolved_reference);
     }
 
     /// Bytes from `footprint --noCategories -f bytes -p <pid>`, the same field
@@ -3640,7 +3386,6 @@ mod tests {
         let parent = engine.registry.get_arc("gcloud").expect("gcloud");
         let stub = parent.find_subcommand("compute").expect("compute stub").clone();
         drop(parent);
-        assert!(!stub.meta.ai_resolved_reference);
         assert!(matches!(
             &stub.load_spec,
             Some(crate::ir::LoadSpec::Path(path)) if path == "gcloud/compute"
@@ -3691,7 +3436,6 @@ mod tests {
                 .registry
                 .cached_load_spec("gcloud/compute")
                 .expect("compute loaded");
-            assert!(!resident.meta.ai_resolved_reference);
             assert!(!engine.registry.is_cached("compute"));
             resident.allocated_bytes()
         };
@@ -3710,7 +3454,6 @@ mod tests {
             .registry
             .cached_load_spec("gcloud/compute")
             .expect("compute reloaded");
-        assert!(!previous.meta.ai_resolved_reference);
         drop(reloaded);
         leave_gcloud_compute_and_release(&mut engine);
         let again = complete_listed(&mut engine, "gcloud compute ");

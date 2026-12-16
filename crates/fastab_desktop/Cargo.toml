@@ -131,4 +131,4 @@ objc2-app-kit = { workspace = true, features = [
     "NSVisualEffectView",
     "NSWindow",
 ] }
-objc2-foundation = { workspace = true, features = ["NSArray", "NSLocale", "NSString", "NSUserDefaults"] }
+objc2-foundation = { workspace = true, features = ["NSUserDefaults"] }

@@ -60,16 +60,6 @@ impl FilterStrategy {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SuggestionMeta {
-    /// Set when a static path `loadSpec` is followed: the file root at read
-    /// time, or a subcommand path once the walker enters that token. Skipped
-    /// by serde so input JSON cannot grant or erase provenance.
-    #[serde(skip)]
-    pub ai_resolved_reference: bool,
-    /// Runtime-only taint for rows that came from a generateSpec/loadSpec
-    /// hook result. Pinned static siblings remain eligible after a mixed
-    /// static/dynamic spec is merged.
-    #[serde(skip)]
-    pub ai_generated: bool,
     /// Explicit Fig suggestion type.  The surrounding collection supplies a
     /// default (`arg`, `subcommand`, or `option`), but static rows may override
     /// it with values such as `file`, `folder`, or `special`.
@@ -981,10 +971,6 @@ fn opt_string_heap(value: &Option<String>) -> usize {
 
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
-    /// Cached release-pin decision, evaluated only for an AI opt-in request.
-    public_ai_baseline: Option<bool>,
-    /// Programmatic insertion has no verified source even in a pinned tree.
-    public_ai_inserted: bool,
     specs: HashMap<String, Arc<Spec>>,
     /// The captured generation against which both the index and lazy spec
     /// files are checked. Cloning a registry clones this handle, not an
@@ -1125,33 +1111,7 @@ impl Registry {
     }
 
     pub fn insert(&mut self, spec: Spec) {
-        self.public_ai_inserted = true;
         self.insert_loaded(spec, None);
-    }
-
-    pub(crate) fn is_public_ai_root(&mut self, name: &str, root: &Arc<Spec>) -> bool {
-        if self.public_ai_inserted
-            || std::env::var_os("EC_SPECS_DIR").is_some()
-            || self.versioned.contains_key(name)
-            || self.pinned.iter().any(|spec| Arc::ptr_eq(spec, root))
-            || !self.specs.get(name).is_some_and(|spec| Arc::ptr_eq(spec, root))
-        {
-            return false;
-        }
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return false;
-        };
-        if snapshot.is_stale() || snapshot.generation_changed() {
-            return false;
-        }
-        *self
-            .public_ai_baseline
-            .get_or_insert_with(|| crate::spec_pair::matches_public_ai_baseline(snapshot))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn trust_public_ai_fixture_for_test(&mut self) {
-        self.public_ai_baseline = Some(true);
     }
 
     fn insert_loaded(&mut self, mut spec: Spec, path: Option<&Path>) {
@@ -2182,7 +2142,6 @@ fn follow_load_spec(
             }
         }
     }
-    spec.meta.ai_resolved_reference = true;
 }
 
 fn resolve_unentered_descendants(
@@ -2308,7 +2267,6 @@ fn follow_snapshot_load_spec(
             replace_spec_with_loaded(spec, loaded);
         }
     }
-    spec.meta.ai_resolved_reference = true;
     Ok(())
 }
 
@@ -2855,19 +2813,20 @@ mod tests {
     fn option_fingerprint_collisions_still_require_structural_equality() {
         let plain = Arc::new(OptionSpec {
             names: vec!["--same".into()],
+            args: vec![ArgSpec::default()],
             ..OptionSpec::default()
         });
         let mut tainted = plain.as_ref().clone();
-        // Provenance is excluded from JSON, so these unequal options have a
+        // A resolved spec is excluded from JSON, so these unequal options have a
         // real fingerprint collision without weakening the production hash.
-        tainted.meta.ai_generated = true;
+        tainted.args[0].resolved_spec = Some(Default::default());
         assert_ne!(plain.as_ref(), &tainted);
         assert_eq!(hash_option(&plain), hash_option(&tainted));
         let mut pool = HashMap::new();
         let original = intern_one_option(Arc::clone(&plain), &mut pool);
         let collision = intern_one_option(Arc::new(tainted), &mut pool);
         assert!(!Arc::ptr_eq(&original, &collision));
-        assert!(collision.meta.ai_generated);
+        assert!(collision.args[0].resolved_spec.is_some());
         let equal = intern_one_option(Arc::new(plain.as_ref().clone()), &mut pool);
         assert!(Arc::ptr_eq(&original, &equal));
     }
@@ -3436,8 +3395,6 @@ mod tests {
         let later = wrapper.find_subcommand("later").expect("later stub");
         assert!(matches!(later.load_spec, Some(LoadSpec::Path(ref path)) if path == "later"));
         assert!(later.find_subcommand("nope").is_none());
-        assert!(wrapper.meta.ai_resolved_reference);
-        assert!(!later.meta.ai_resolved_reference);
         assert!(registry.cached_load_spec("later").is_none());
     }
 
@@ -3467,11 +3424,9 @@ mod tests {
         let now = tool.find_subcommand("now").expect("now");
         assert_eq!(now.description, "expanded");
         assert!(now.find_subcommand("inside").is_some());
-        assert!(now.meta.ai_resolved_reference);
         let later = tool.find_subcommand("later").expect("later");
         assert_eq!(later.description, "stub");
         assert!(matches!(later.load_spec, Some(LoadSpec::Path(ref path)) if path == "later"));
-        assert!(!later.meta.ai_resolved_reference);
         assert!(later.find_subcommand("hidden").is_none());
     }
 
@@ -4127,7 +4082,6 @@ mod tests {
             assert_eq!(walked.spec.description, "kept");
             assert!(walked.spec.find_subcommand("still-here").is_some());
             assert!(walked.spec.find_subcommand("stay").is_none());
-            assert!(!walked.spec.meta.ai_resolved_reference);
         });
         assert_eq!(warns, 1);
         assert!(registry.is_cached("tool"));
@@ -4162,7 +4116,6 @@ mod tests {
             assert_eq!(walked.spec.names, vec!["broken"]);
             assert_eq!(walked.spec.description, "kept");
             assert!(walked.spec.find_subcommand("still-here").is_some());
-            assert!(!walked.spec.meta.ai_resolved_reference);
         });
         assert_eq!(warns, 1);
         assert!(registry.is_cached("tool"));
@@ -4198,7 +4151,6 @@ mod tests {
         assert_eq!(wrapper.names, vec!["wrapper"]);
         assert_eq!(wrapper.description, "from-b");
         assert!(wrapper.find_subcommand("leaf").is_some());
-        assert!(wrapper.meta.ai_resolved_reference);
         assert!(wrapper.load_spec.is_none());
         assert!(registry.get("a").is_none());
         assert!(registry.get("b").is_none());

@@ -5,7 +5,6 @@ mod heap_trim;
 mod host;
 #[cfg(target_os = "macos")]
 mod ime_watch;
-mod jev;
 mod overlay;
 #[cfg(test)]
 mod overlay_session;

@@ -23,6 +23,6 @@ pub use popup::{OverlayHandle, close_overlay_window, open_overlay_window, park_o
 #[cfg(any(test, feature = "test-support"))]
 pub use runtime::TestApp;
 pub use runtime::{App, AsyncApp, Context, Entity, Executor, Subscription, Task, WeakEntity};
-pub use state::{AiPreview, OverlayState, VisibleRowsCallback};
+pub use state::{OverlayState, VisibleRowsCallback};
 pub use theme::{parse_color, theme_from_json};
 pub use window::{OVERLAY_WINDOW_TITLE, screens_quartz, set_overlay_window_level, system_appearance_is_dark};

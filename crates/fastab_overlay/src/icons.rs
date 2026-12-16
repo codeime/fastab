@@ -84,7 +84,6 @@ pub(crate) enum Icon {
     /// An emoji or a few letters a spec supplied.
     Glyph(String),
     History,
-    Ai,
 }
 
 impl Icon {
@@ -114,7 +113,6 @@ impl Icon {
         if let Some(name) = icon_type_from_identifier(identifier) {
             return Some(match name {
                 "history" => Self::History,
-                "ai" => Self::Ai,
                 name => Self::Bundled(name),
             });
         }
@@ -166,7 +164,6 @@ fn canonical_icon_name(name: &str) -> Option<&'static str> {
         "file" => Some("file"),
         "symlink" => Some("symlink"),
         "history" => Some("history"),
-        "ai" | "ai-black" => Some("ai"),
         _ => BUNDLED_ICONS
             .binary_search_by_key(&canonical, |(icon_name, _)| *icon_name)
             .ok()

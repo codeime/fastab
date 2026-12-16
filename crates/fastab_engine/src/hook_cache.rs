@@ -143,9 +143,6 @@ pub(crate) fn suggestion_heap(suggestion: &Suggestion) -> usize {
         + suggestion.original_type.as_ref().map_or(0, String::capacity)
         + suggestion.query_term.as_ref().map_or(0, String::capacity)
         + suggestion.acceptance_scope.as_ref().map_or(0, String::capacity)
-        + suggestion.public_ai_candidate.as_ref().map_or(0, |candidate| {
-            candidate.name.capacity() + candidate.description.capacity()
-        })
         + suggestion.alias_names.capacity() * std::mem::size_of::<String>()
         + suggestion.alias_names.iter().map(String::capacity).sum::<usize>()
 }
@@ -629,10 +626,6 @@ mod tests {
         assert_eq!(aliases.capacity(), 1);
         let mut suggestion = Suggestion::new("git", "checkout", "subcommand").with_alias_names(aliases);
         suggestion.acceptance_scope = Some("scope".into());
-        suggestion.public_ai_candidate = Some(crate::public_ai::PublicAiCandidate {
-            name: "public-name".into(),
-            description: "public-description".into(),
-        });
         let rows = vec![suggestion];
         assert_eq!(rows.capacity(), 1);
         let suggestion_expected = std::mem::size_of::<String>()
@@ -643,8 +636,6 @@ mod tests {
             + "checkout".len()
             + "subcommand".len()
             + "scope".len()
-            + "public-name".len()
-            + "public-description".len()
             + std::mem::size_of::<String>()
             + "g".len();
         cache_put(&cache.suggestion_cache, "rows".into(), rows);

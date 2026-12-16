@@ -16,8 +16,8 @@ use crate::list::{
     suggestion_footer_height, suggestion_visible_rows, unquote_shell_token, visible_range_for_scroll,
     visible_suggestion_title,
 };
+use crate::overlay_content_size_with_context;
 use crate::state::OverlayState;
-use crate::{AiPreview, overlay_content_size_with_context};
 
 /// What a line takes up for each point of its font, as the popup always had it.
 const LINE_HEIGHT: f32 = std::f32::consts::GOLDEN_RATIO;
@@ -176,8 +176,6 @@ pub(crate) enum Item {
     Icon {
         rect: Rect,
         icon: Icon,
-        /// The request this icon breathes for.
-        pulse: Option<u64>,
     },
     /// Wrapped text whose first line starts at `rect.y`, cut off at `clip`.
     Paragraph {
@@ -238,16 +236,6 @@ impl Scene {
     pub(crate) fn marquee(&self) -> Option<(Marquee, Rect)> {
         self.lines().find_map(|line| Some((line.marquee?, line.clip)))
     }
-
-    pub(crate) fn pulse(&self) -> Option<(u64, Rect)> {
-        self.cards
-            .iter()
-            .flat_map(|card| &card.items)
-            .find_map(|item| match item {
-                Item::Icon { rect, pulse, .. } => Some(((*pulse)?, *rect)),
-                _ => None,
-            })
-    }
 }
 
 pub(crate) trait Measure {
@@ -259,10 +247,7 @@ pub(crate) trait Measure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scrolled {
     Nothing,
-    /// The list or a description moved.
-    Content,
-    /// A title moved: the user is reading it, which counts as browsing.
-    Title,
+    Moved,
 }
 
 /// What the window remembers between two scenes.
@@ -327,7 +312,6 @@ impl View {
             overlay.current_arg_rows(),
             args_hint,
         );
-        let height = height + overlay.ai_height();
         let banner = if overlay.show_dev_banner {
             DEV_BANNER_HEIGHT
         } else {
@@ -344,7 +328,7 @@ impl View {
         } else {
             suggestion_footer_height(count, row_height, popout, false)
         };
-        let column_height = list_height + footer_height + overlay.ai_height();
+        let column_height = list_height + footer_height;
         let column_x =
             pad + if popout && overlay.description_on_left {
                 POPOUT_WIDTH + layout_gap(font_size)
@@ -389,10 +373,6 @@ impl View {
             add_argument(overlay, measure, &scene.family, &mut card.items, footer, row_height);
         } else if !popout {
             self.add_footer(overlay, measure, &scene.family, &description, &mut card.items, footer);
-        }
-        if let Some(preview) = overlay.ai_preview.as_ref().filter(|_| overlay.ai_height() > 0.0) {
-            let row = Rect::new(column.x, footer.bottom(), column.width, overlay.ai_height());
-            add_ai_row(preview, theme, font_size, &mut card.items, row, row_height);
         }
         scene.cards.push(card);
 
@@ -462,7 +442,7 @@ impl View {
                 return Scrolled::Nothing;
             }
             self.title_offsets.1.insert(row, offset);
-            return Scrolled::Title;
+            return Scrolled::Moved;
         }
         if horizontal {
             return Scrolled::Nothing;
@@ -548,12 +528,7 @@ impl View {
             );
             items.push(Item::Icon {
                 rect: icon,
-                icon: if index == 0 && overlay.has_ai_promotion() {
-                    Icon::Ai
-                } else {
-                    Icon::for_row(&item.kind, item.icon_png.as_ref(), item.icon_identifier.as_deref())
-                },
-                pulse: None,
+                icon: Icon::for_row(&item.kind, item.icon_png.as_ref(), item.icon_identifier.as_deref()),
             });
 
             let (text, marks) = title(item, overlay, &typed, &common_prefix, &colors);
@@ -650,17 +625,8 @@ impl View {
         });
         let middle = rect.middle() + 0.5;
         let style = Style::italic(overlay.effective_font_size());
-        let mut left = rect.x + TITLE_GAP;
+        let left = rect.x + TITLE_GAP;
         let mut right = rect.right() - TITLE_GAP;
-        if let Some(AiPreview::Loading(request)) = &overlay.ai_preview {
-            let size = rect.height * 0.65;
-            items.push(Item::Icon {
-                rect: Rect::new(left, middle - size / 2.0, size, size),
-                icon: Icon::Ai,
-                pulse: Some(*request),
-            });
-            left += size + 6.0;
-        }
         if !overlay.always_show_description {
             let chip = hint_chip(overlay, rect.height, theme);
             let width = measure.line_width(family, chip.style, &chip.text);
@@ -816,7 +782,7 @@ fn shift(offset: &mut f32, delta: f32, limit: f32) -> bool {
 }
 
 fn moved(changed: bool) -> Scrolled {
-    if changed { Scrolled::Content } else { Scrolled::Nothing }
+    if changed { Scrolled::Moved } else { Scrolled::Nothing }
 }
 
 /// Line breaks would start a second line in a place that has one. The text keeps
@@ -969,49 +935,6 @@ fn add_argument(
             truncate: (width > clip.width).then_some(clip.width),
             marquee: None,
         }));
-    }
-}
-
-fn add_ai_row(
-    preview: &AiPreview,
-    theme: OverlayTheme,
-    font_size: f32,
-    items: &mut Vec<Item>,
-    rect: Rect,
-    row_height: f32,
-) {
-    let left = rect.x + TITLE_GAP;
-    let icon = |size: f32, pulse| Item::Icon {
-        rect: Rect::new(left, rect.middle() - size / 2.0, size, size),
-        icon: Icon::Ai,
-        pulse,
-    };
-    match preview {
-        AiPreview::Loading(request) => {
-            items.push(Item::Fill {
-                rect: Rect::new(rect.x, rect.y, rect.width, 1.0),
-                color: Color::rgb(theme.border),
-                radius: 0.0,
-            });
-            items.push(icon(row_height * 0.65, Some(*request)));
-        },
-        AiPreview::Status(message) => {
-            let size = row_height * 0.75;
-            items.push(icon(size, None));
-            let x = left + size + TITLE_GAP;
-            let clip = Rect::new(x, rect.y, (rect.right() - TITLE_GAP - x).max(0.0), rect.height);
-            items.push(Item::Line(Line {
-                text: single_line(message),
-                marks: Vec::new(),
-                style: Style::plain(font_size),
-                color: Color::rgb(theme.text),
-                x,
-                middle: rect.middle(),
-                clip,
-                truncate: Some(clip.width),
-                marquee: None,
-            }));
-        },
     }
 }
 
@@ -1179,11 +1102,11 @@ mod tests {
         assert_eq!(view.newly_visible(&scene), Some(15..21), "nearest edge");
 
         let point = (scene.list.x + 5.0, scene.list.y + 5.0);
-        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 100.0)), Scrolled::Content);
+        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 100.0)), Scrolled::Moved);
         let scene = view.lay_out(&overlay, &Monospaced).unwrap();
         assert_eq!(scene.visible, 10..16, "the selection may leave the view");
 
-        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 10_000.0)), Scrolled::Content);
+        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 10_000.0)), Scrolled::Moved);
         assert_eq!(view.lay_out(&overlay, &Monospaced).unwrap().visible, 0..6);
         assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 10.0)), Scrolled::Nothing);
     }
@@ -1223,12 +1146,12 @@ mod tests {
         let point = (scene.rows[0].1.right() - 20.0, scene.rows[0].1.middle());
 
         assert_eq!(view.scroll(&scene, &overlay, point, (40.0, 0.0)), Scrolled::Nothing);
-        assert_eq!(view.scroll(&scene, &overlay, point, (-40.0, -5.0)), Scrolled::Title);
+        assert_eq!(view.scroll(&scene, &overlay, point, (-40.0, -5.0)), Scrolled::Moved);
         let scene = view.lay_out(&overlay, &Monospaced).unwrap();
         assert!((title_line(&scene, 0).x - (start - 40.0)).abs() < 0.01);
         assert_eq!(scene.visible, 0..2, "the list did not move with it");
 
-        assert_eq!(view.scroll(&scene, &overlay, point, (-10_000.0, 0.0)), Scrolled::Title);
+        assert_eq!(view.scroll(&scene, &overlay, point, (-10_000.0, 0.0)), Scrolled::Moved);
         let scene = view.lay_out(&overlay, &Monospaced).unwrap();
         let hint = scene
             .lines()
@@ -1295,7 +1218,7 @@ mod tests {
         let mut view = View::default();
         let scene = view.lay_out(&overlay, &Monospaced).unwrap();
         let point = (scene.popout.x + 20.0, scene.popout.y + 20.0);
-        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, -30.0)), Scrolled::Content);
+        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, -30.0)), Scrolled::Moved);
         overlay.move_selection(1);
         let next = view.lay_out(&overlay, &Monospaced).unwrap();
         assert!(next.popout.height < scene.popout.height, "as tall as its text");

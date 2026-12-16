@@ -83,7 +83,7 @@ flowchart LR
 - [x] 更新用独立弹窗：检查一有结果（有新版、已是最新、失败）就弹出，下载进度、跳过、稍后、重试都在弹窗里；从托盘检查时只出弹窗，不打开设置窗口。
 - [x] `Contents/Helpers/FastabSettings.app` 的组装、签名、安装、卸载。
 - [ ] 安装版验证（见第五节），设置打开时 `phys_footprint < 22 MB`。 CI 实测（1x 显示）单页 21–25 MB，切完所有页 27 MB；空白 SwiftUI 窗口 11 MB，带五个控件 17 MB。补全页目前超出目标约 3 MB，能关的只剩工具栏（约 1.8 MB）。
-- [x] 删除 GPUI 设置页与它的进程、`app.legacySettingsWindow` 和隐藏的 AI 页（2026-12-15）。已保存的 AI 配置仍会读取，只是不再有界面可改。
+- [x] 删除 GPUI 设置页与它的进程、`app.legacySettingsWindow` 和隐藏的 AI 页（2026-12-15）。AI 推荐功能（Jev）随后整个移除。
 
 ### Phase 2：AppKit 弹窗、主循环与移除 GPUI（2026-12-16 合并完成）
 

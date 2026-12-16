@@ -135,7 +135,7 @@ impl Popup {
     /// Keeps redrawing what moves, for as long as something does.
     fn animate(&mut self, app: &App) {
         let scene = self.panel.scene();
-        if scene.marquee().is_none() && scene.pulse().is_none() {
+        if scene.marquee().is_none() {
             self.animation = None;
             return;
         }
@@ -156,32 +156,21 @@ impl Popup {
     }
 
     fn step(&mut self, last: &mut f32) -> bool {
-        let scene = self.panel.scene();
-        let clock = &self.panel.canvas.clock;
-        let mut moving = false;
-        if let Some((marquee, area)) = scene.marquee() {
-            moving = true;
-            let offset = clock.marquee_offset(marquee.extra);
-            // It rests at both ends.
-            if (offset - *last).abs() > 0.1 || last.is_nan() {
-                *last = offset;
-                self.panel.redraw(area);
-            }
-        }
-        if let Some((_, area)) = scene.pulse()
-            && clock.is_pulsing()
-        {
-            moving = true;
-            self.panel.redraw(area);
-        }
-        if !moving {
+        let Some((marquee, area)) = self.panel.scene().marquee() else {
             // Dropping it here would cancel the task this runs in, which is
             // about to return anyway.
             if let Some(task) = self.animation.take() {
                 task.detach();
             }
+            return false;
+        };
+        let offset = self.panel.canvas.clock.marquee_offset(marquee.extra);
+        // It rests at both ends.
+        if (offset - *last).abs() > 0.1 || last.is_nan() {
+            *last = offset;
+            self.panel.redraw(area);
         }
-        moving
+        true
     }
 }
 
@@ -229,7 +218,6 @@ impl Popup {
                 state.update(app, |overlay, cx| {
                     let search = overlay.search_term.clone();
                     let click = click_insert_at_revision(overlay, scene.revision, row, &search)?;
-                    overlay.invalidate_ai_request();
                     overlay.selected = row;
                     overlay.has_changed_index = true;
                     cx.notify();
@@ -240,17 +228,8 @@ impl Popup {
                 let overlay = self.state.read(app);
                 match self.view.scroll(&scene, overlay, at, delta) {
                     Scrolled::Nothing => {},
-                    Scrolled::Content => {
+                    Scrolled::Moved => {
                         self.render(app);
-                    },
-                    Scrolled::Title => {
-                        // Reading a row is browsing: late recommendations must
-                        // not reorder the list, and what Enter accepts stays.
-                        let state = self.state.clone();
-                        state.update(app, |overlay, cx| {
-                            overlay.invalidate_ai_request();
-                            cx.notify();
-                        });
                     },
                 }
                 None

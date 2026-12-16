@@ -7,20 +7,6 @@ use crate::runtime::Context;
 /// Notification from the laid out suggestion viewport.
 pub type VisibleRowsCallback = Arc<dyn Fn(std::ops::Range<usize>, (u64, u64)) + Send + Sync>;
 
-/// What the recommendations say about themselves. One they made is an ordinary row.
-#[derive(Clone, Debug)]
-pub enum AiPreview {
-    /// The request revision gives each new request a fresh animation clock.
-    Loading(u64),
-    Status(String),
-}
-
-impl AiPreview {
-    pub fn is_loading(&self) -> bool {
-        matches!(self, Self::Loading(_))
-    }
-}
-
 /// Shared overlay entity: visibility, selection, and the suggestion rows.
 pub struct OverlayState {
     pub visible: bool,
@@ -95,12 +81,6 @@ pub struct OverlayState {
     pub on_disable_dev_mode: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_visible_range: Option<VisibleRowsCallback>,
     icon_result_revision: u64,
-    pub ai_preview: Option<crate::AiPreview>,
-    /// Changes synchronously with UI content so queued acceptance cannot
-    /// target a row from before a local click or refresh.
-    pub ai_revision: u64,
-    /// Original index of the row temporarily promoted by Jev.
-    ai_promoted_from: Option<usize>,
 }
 
 impl OverlayState {
@@ -149,9 +129,6 @@ impl OverlayState {
             on_disable_dev_mode: None,
             on_visible_range: None,
             icon_result_revision: 0,
-            ai_preview: None,
-            ai_revision: 0,
-            ai_promoted_from: None,
         }
     }
 
@@ -217,7 +194,6 @@ impl OverlayState {
         match_term: String,
     ) {
         self.icon_result_revision = self.icon_result_revision.wrapping_add(1);
-        self.invalidate_ai();
         let content_changed = self.items.len() != items.len()
             || self
                 .items
@@ -279,7 +255,6 @@ impl OverlayState {
     }
 
     pub fn hide(&mut self) {
-        self.invalidate_ai();
         self.visible = false;
         self.loading = false;
         self.shaking = false;
@@ -323,7 +298,6 @@ impl OverlayState {
     }
 
     pub fn clear_suggestions(&mut self) {
-        self.invalidate_ai();
         self.retained_selection = None;
         if !self.items.is_empty() {
             self.suggestions_revision = self.suggestions_revision.wrapping_add(1);
@@ -343,7 +317,6 @@ impl OverlayState {
         if self.visible {
             return;
         }
-        self.invalidate_ai();
         let selection = self
             .has_changed_index
             .then(|| self.selected_item())
@@ -369,62 +342,6 @@ impl OverlayState {
             if text.is_empty() {
                 text.shrink_to_fit();
             }
-        }
-    }
-
-    pub fn invalidate_ai(&mut self) {
-        self.invalidate_ai_request();
-        let Some(from) = self.ai_promoted_from.take() else {
-            return;
-        };
-        if let Some(prefix) = self.items.get_mut(..=from) {
-            prefix.rotate_left(1);
-            self.selected = if !self.has_changed_index {
-                0
-            } else if self.selected == 0 {
-                from
-            } else if self.selected <= from {
-                self.selected - 1
-            } else {
-                self.selected
-            };
-        }
-        self.suggestions_revision = self.suggestions_revision.wrapping_add(1);
-    }
-
-    /// Cancel late responses without changing the list the user is navigating.
-    pub fn invalidate_ai_request(&mut self) {
-        self.ai_preview = None;
-        self.ai_revision = self.ai_revision.wrapping_add(1);
-    }
-
-    pub fn has_ai_promotion(&self) -> bool {
-        self.ai_promoted_from.is_some()
-    }
-
-    /// Move one existing local row to the front, retaining all of its metadata.
-    pub fn promote_ai_suggestion(&mut self, index: usize) -> bool {
-        if index >= self.items.len() || self.has_changed_index || self.has_ai_promotion() {
-            return false;
-        }
-        self.items[..=index].rotate_right(1);
-        self.ai_promoted_from = Some(index);
-        self.selected = 0;
-        self.suggestions_revision = self.suggestions_revision.wrapping_add(1);
-        self.ai_preview = None;
-        true
-    }
-
-    pub fn ai_height(&self) -> f32 {
-        if self.loading {
-            0.
-        } else {
-            self.ai_preview
-                .as_ref()
-                // Pending AI shares the existing description footer. Popout
-                // descriptions need their own small footer below the list.
-                .filter(|preview| !preview.is_loading() || (self.description_popout && !self.items.is_empty()))
-                .map_or(0., |_| self.effective_row_height())
         }
     }
 
@@ -593,50 +510,6 @@ mod tests {
             "c".into(),
         );
         overlay
-    }
-
-    #[test]
-    fn ai_loading_shares_the_footer_unless_descriptions_pop_out() {
-        let mut overlay = two_items();
-        overlay.ai_preview = Some(crate::AiPreview::Loading(overlay.ai_revision));
-        assert_eq!(overlay.ai_height(), 0.);
-
-        overlay.description_popout = true;
-        assert_eq!(overlay.ai_height(), overlay.effective_row_height());
-
-        overlay.loading = true;
-        assert_eq!(overlay.ai_height(), 0.);
-        overlay.loading = false;
-
-        overlay.ai_preview = Some(crate::AiPreview::Status("Request timed out".into()));
-        overlay.description_popout = false;
-        assert_eq!(overlay.ai_height(), overlay.effective_row_height());
-    }
-
-    #[test]
-    fn ai_loading_does_not_block_local_selection_and_clears_on_cancel() {
-        let mut overlay = two_items();
-        let revision = overlay.ai_revision;
-        overlay.ai_preview = Some(crate::AiPreview::Loading(overlay.ai_revision));
-        assert!(!overlay.loading);
-        assert!(overlay.move_selection_with_wrap(1, false));
-        assert_eq!(overlay.selected_item().unwrap().name, "commit");
-        overlay.invalidate_ai_request();
-        assert!(overlay.ai_preview.is_none());
-        assert!(overlay.ai_revision > revision);
-        assert_eq!(overlay.selected_item().unwrap().name, "commit");
-    }
-
-    #[test]
-    fn ai_promotion_retires_loading_without_changing_candidate_metadata() {
-        let mut overlay = two_items();
-        overlay.items[1].description = "Record changes".into();
-        overlay.ai_preview = Some(crate::AiPreview::Loading(overlay.ai_revision));
-        assert!(overlay.promote_ai_suggestion(1));
-        assert!(overlay.ai_preview.is_none());
-        let item = overlay.selected_item().unwrap();
-        assert_eq!(item.name, "commit");
-        assert_eq!(item.description, "Record changes");
     }
 
     #[test]

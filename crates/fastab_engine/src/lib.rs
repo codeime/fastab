@@ -21,7 +21,6 @@ mod ir;
 mod lookup;
 mod native_adapters;
 mod process;
-mod public_ai;
 mod query;
 mod rank;
 mod runtime;
@@ -41,10 +40,8 @@ pub use diagnostics::{
 pub use ir::{ArgSpec, Builtin, OptionSpec, Registry, Spec, Template};
 pub use lookup::{completion_buffer, current_command_slice, tokenize};
 pub use native_adapters::{dump_native_adapter_catalog, native_adapter_catalog_path};
-pub use public_ai::{PublicAiCandidate, PublicAiContext};
 pub use rank::{ACCEPTANCE_STATE_KEY, AcceptanceIndex};
 pub use runtime::{CompleteRequest, CompleteResult, CurrentArg, Engine, Suggestion, ranking_root_command};
-pub use spec_pair::public_ai_baseline_ok;
 pub use worker::{
     CompletionTask, EngineClient, EngineClientOptions, SessionId, attempt_context_for_panic, default_specs_dir,
     engine_attempt_timeout, ui_completion_deadline,

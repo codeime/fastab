@@ -45,30 +45,6 @@ fn load_from_memory() -> Icon {
     Icon::from_rgba(icon_rgba, icon_width, icon_height).expect("Failed to open icon")
 }
 
-/// The language of text the desktop app shows itself.
-pub fn locale_is_zh() -> bool {
-    match fastab_settings::settings::get_string_or("dashboard.language", "system".into()).as_str() {
-        "zh-CN" | "zh" => true,
-        "en" => false,
-        _ => system_locale_is_zh(),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn system_locale_is_zh() -> bool {
-    objc2::rc::autoreleasepool(|_| {
-        let languages = unsafe { objc2_foundation::NSLocale::preferredLanguages() };
-        languages
-            .first()
-            .is_some_and(|language| language.to_string().starts_with("zh"))
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_locale_is_zh() -> bool {
-    false
-}
-
 /// A logical rect, where the origin point is the top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {

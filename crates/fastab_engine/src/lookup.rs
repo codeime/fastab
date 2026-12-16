@@ -730,14 +730,6 @@ pub(crate) struct ActiveArg {
     /// of that list. A separated value is not this case; the walker's
     /// `canConsume*` flags decide those.
     pub only_suggest_args: bool,
-    pub source: ActiveArgSource,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ActiveArgSource {
-    OptionName,
-    OptionValue,
-    PositionalValue,
 }
 
 #[derive(Debug)]
@@ -765,10 +757,6 @@ pub(crate) struct CompletionContext {
     /// Fig `isEndOfOptions`. Combined with [`ActiveArg::only_suggest_args`]
     /// this is `onlySuggestArgs`, which suppresses both subcommands and options.
     pub end_of_options: bool,
-    /// The parser entered a spec through an argument loadSpec, command, or
-    /// script transition. Public AI only accepts literal paths in the pinned
-    /// tree, so this remains set even if the loaded node reuses pinned names.
-    pub crossed_loaded_spec: bool,
     /// Argument slots the token being typed fills, for `template: history`.
     pub history_slots: Vec<crate::history::ArgSlot>,
 }
@@ -905,7 +893,6 @@ pub(crate) fn resolve_context(
         options_allowed: walked.options_allowed,
         subcommands_allowed: walked.subcommands_allowed,
         end_of_options: walked.end_of_options,
-        crossed_loaded_spec: walked.crossed_loaded_spec,
         history_slots: trace.current,
     }
 }
@@ -922,7 +909,6 @@ struct WalkedSpec {
     options_allowed: bool,
     subcommands_allowed: bool,
     end_of_options: bool,
-    crossed_loaded_spec: bool,
 }
 
 /// Parse a finished history command with the same walker the buffer uses,
@@ -958,7 +944,6 @@ fn walk_spec(
     let mut option_arg = None;
     let mut entered_args = false;
     let mut subcommand_variadic_count = 0usize;
-    let mut crossed_loaded_spec = false;
     let mut substituted_aliases = HashSet::new();
     while index < limit {
         let token = &tokens[index];
@@ -1003,7 +988,6 @@ fn walk_spec(
                                 trace.enter_root(next.as_ref());
                             }
                             let restart_parser = load_restarts_parser(arg);
-                            crossed_loaded_spec = true;
                             enter_loaded_spec(
                                 &mut current,
                                 &mut parent,
@@ -1049,7 +1033,6 @@ fn walk_spec(
                                 trace.enter_root(next.as_ref());
                             }
                             let restart_parser = load_restarts_parser(arg);
-                            crossed_loaded_spec = true;
                             enter_loaded_spec(
                                 &mut current,
                                 &mut parent,
@@ -1125,7 +1108,6 @@ fn walk_spec(
                             // the parent stub stay on their own Arcs.
                             let mut owned = (*entered).clone();
                             crate::ir::replace_spec_with_loaded(&mut owned, (*loaded).clone());
-                            owned.meta.ai_resolved_reference = true;
                             entered = Arc::new(owned);
                         }
                     }
@@ -1179,7 +1161,6 @@ fn walk_spec(
             }
             let restart_parser = next.is_some() && load_restarts_parser(arg);
             if let Some(next) = next {
-                crossed_loaded_spec = true;
                 enter_loaded_spec(
                     &mut current,
                     &mut parent,
@@ -1234,7 +1215,6 @@ fn walk_spec(
         options_allowed,
         subcommands_allowed,
         end_of_options: after_double_dash,
-        crossed_loaded_spec,
     }
 }
 
@@ -1504,7 +1484,6 @@ fn active_arg<'a>(
                             query: value.to_string(),
                             search_term: raw_value,
                             only_suggest_args: true,
-                            source: ActiveArgSource::OptionValue,
                         });
                     }
                     if let Some(arg) = option.args.first().filter(|arg| arg.is_variadic) {
@@ -1544,7 +1523,6 @@ fn active_arg<'a>(
                         query: query.to_string(),
                         search_term: raw_query.to_string(),
                         only_suggest_args: false,
-                        source: ActiveArgSource::OptionValue,
                     });
                 }
             }
@@ -1578,7 +1556,6 @@ fn active_arg<'a>(
             query: query.to_string(),
             search_term: raw_query.to_string(),
             only_suggest_args: false,
-            source: ActiveArgSource::OptionValue,
         });
     }
 
@@ -1611,7 +1588,6 @@ fn active_arg<'a>(
                                 query: value.to_string(),
                                 search_term: raw_value,
                                 only_suggest_args: true,
-                                source: ActiveArgSource::OptionValue,
                             });
                         }
                     }
@@ -1628,7 +1604,6 @@ fn active_arg<'a>(
                             query: String::new(),
                             search_term: String::new(),
                             only_suggest_args: false,
-                            source: ActiveArgSource::OptionName,
                         });
                     }
                 }
@@ -1649,7 +1624,6 @@ fn active_arg<'a>(
         query: query.to_string(),
         search_term: raw_query.to_string(),
         only_suggest_args: false,
-        source: ActiveArgSource::PositionalValue,
     })
 }
 
@@ -2208,21 +2182,6 @@ pub(crate) fn complete_with_settings(
             .active_arg
             .as_ref()
             .is_some_and(|active| active.only_suggest_args);
-    let public_ai_context = crate::public_ai::context(
-        registry,
-        request,
-        &root,
-        context.spec.as_ref(),
-        &tokens,
-        crate::public_ai::QueryState {
-            subcommands_allowed: context.subcommands_allowed,
-            options_allowed: context.options_allowed,
-            end_of_options: context.end_of_options,
-            active_arg_source: context.active_arg.as_ref().map(|active| active.source),
-            active_arg_only_suggest_args: only_suggest_args,
-            crossed_loaded_spec: context.crossed_loaded_spec,
-        },
-    );
     let fuzzy = effective_fuzzy(
         request.fuzzy,
         Some(context.spec.as_ref()),
@@ -2278,13 +2237,6 @@ pub(crate) fn complete_with_settings(
             &search_term,
             fuzzy,
             prefer_verbose,
-            |spec| {
-                public_ai_context.is_some()
-                    && !spec.meta.ai_resolved_reference
-                    && !spec.meta.ai_generated
-                    && spec.load_spec.is_none()
-                    && spec.js_load_spec.is_none()
-            },
         )
     } else {
         Vec::new()
@@ -2348,7 +2300,6 @@ pub(crate) fn complete_with_settings(
         if open_option_chain.is_some() { "" } else { &search_term },
         fuzzy,
         prefer_verbose,
-        |_| false,
     );
     if open_option_chain.is_some() {
         for suggestion in &mut additional {
@@ -2388,7 +2339,6 @@ pub(crate) fn complete_with_settings(
             fuzzy,
             prefer_verbose,
             &context.parser_directives,
-            public_ai_context.is_some(),
         ));
     }
 
@@ -2424,8 +2374,7 @@ pub(crate) fn complete_with_settings(
     );
 
     let (pending_generators, debounce_ms) = crate::generate::take_pending_generators();
-    let mut result = CompleteResult {
-        public_ai_context,
+    CompleteResult {
         suggestions,
         fuzzy,
         search_term,
@@ -2433,9 +2382,7 @@ pub(crate) fn complete_with_settings(
         current_arg,
         pending_generators,
         debounce_ms,
-    };
-    crate::public_ai::validate_provenance(&mut result);
-    result
+    }
 }
 
 fn root_spec_for_command(
@@ -2625,7 +2572,6 @@ fn collect_named<T>(
     search_term: &str,
     fuzzy: bool,
     prefer_verbose: bool,
-    public_source: impl Fn(&T) -> bool,
 ) -> Vec<Suggestion> {
     let mut out = Vec::new();
     for item in items {
@@ -2677,9 +2623,6 @@ fn collect_named<T>(
             .with_query_term(item_query_term)
             .with_alias_names(item_names.to_vec());
         suggestion.requires_arg = requires_arg(item);
-        if public_source(item) && suggestion.name.starts_with(query) {
-            crate::public_ai::mark_candidate(&mut suggestion, metadata);
-        }
         out.push(suggestion);
     }
     out
@@ -2762,7 +2705,6 @@ fn collect_option_suggestions(
     fuzzy: bool,
     prefer_verbose: bool,
     directives: &ParserDirectives,
-    public_source: bool,
 ) -> Vec<Suggestion> {
     let mut options: Vec<&OptionSpec> = current
         .options
@@ -2797,12 +2739,6 @@ fn collect_option_suggestions(
         search_term,
         fuzzy,
         prefer_verbose,
-        |option| {
-            public_source
-                && !option.meta.ai_resolved_reference
-                && !option.meta.ai_generated
-                && option.load_spec.is_none()
-        },
     )
 }
 
@@ -2961,7 +2897,6 @@ fn add_exact_auto_execute(
     let original = suggestions[index].clone();
     let is_folder = original.kind == "folder";
     let auto = Suggestion {
-        public_ai_candidate: None,
         argument_value: original.argument_value,
         acceptance_scope: None,
         name: if is_folder {
@@ -3008,7 +2943,6 @@ fn add_space_auto_execute(
         0,
         Suggestion {
             name: "↪".into(),
-            public_ai_candidate: None,
             argument_value: false,
             acceptance_scope: None,
             description: "Immediately execute".into(),
@@ -3081,7 +3015,6 @@ fn add_current_token_auto_execute(
             0,
             Suggestion {
                 name: if query == "." { query.to_string() } else { "↪".into() },
-                public_ai_candidate: None,
                 argument_value,
                 acceptance_scope: None,
                 description: "Enter the current directory".into(),
@@ -3113,7 +3046,6 @@ fn add_current_token_auto_execute(
         0,
         Suggestion {
             name: query.to_string(),
-            public_ai_candidate: None,
             argument_value,
             acceptance_scope: None,
             description: "Enter the current argument".into(),
@@ -3339,163 +3271,6 @@ mod tests {
         (dir, registry)
     }
 
-    fn public_ai_request(buffer: &str, cwd: &str) -> CompleteRequest {
-        CompleteRequest {
-            buffer: buffer.to_string(),
-            cwd: cwd.to_string(),
-            include_history: false,
-            include_public_ai: true,
-            ..CompleteRequest::default()
-        }
-    }
-
-    fn trusted_fixture(registry: &mut Registry) {
-        // Fixture contents are synthetic, so test provenance at the actual
-        // lookup path without weakening the production snapshot-pin check.
-        registry.trust_public_ai_fixture_for_test();
-    }
-
-    #[test]
-    fn public_ai_keeps_the_production_pin_gate_closed_for_unpinned_fixture() {
-        let (dir, mut registry) = load_git();
-        let result = complete(
-            &mut registry,
-            &public_ai_request("git ch", &dir.path().display().to_string()),
-        );
-
-        assert!(result.public_ai_context.is_none());
-        assert!(
-            result
-                .suggestions
-                .iter()
-                .all(|suggestion| suggestion.public_ai_candidate.is_none())
-        );
-    }
-
-    #[test]
-    fn public_ai_excludes_unentered_load_spec_stubs_and_entered_replacements() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("gcloud")).unwrap();
-        fs::write(
-            dir.path().join("gcloud.json"),
-            r#"{
-              "names":["gcloud"],
-              "subcommands":[
-                {"names":["compute"],"description":"Compute","loadSpec":"gcloud/compute"},
-                {"names":["sql"],"description":"SQL","loadSpec":"gcloud/sql"},
-                {"names":["config"],"description":"Config","subcommands":[
-                  {"names":["list"],"description":"List"},
-                  {"names":["get"],"description":"Get"}
-                ]},
-                {"names":["auth"],"description":"Auth","subcommands":[
-                  {"names":["login"],"description":"Login"},
-                  {"names":["logout"],"description":"Logout"}
-                ]}
-              ]
-            }"#,
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("gcloud/compute.json"),
-            r#"{
-              "names":["compute"],
-              "subcommands":[
-                {"names":["instances"],"description":"Instances"},
-                {"names":["disks"],"description":"Disks"}
-              ]
-            }"#,
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("gcloud/sql.json"),
-            r#"{"names":["sql"],"subcommands":[{"names":["backups"]}]}"#,
-        )
-        .unwrap();
-        fs::write(dir.path().join("index.json"), r#"{"files":{"gcloud":"gcloud.json"}}"#).unwrap();
-        let mut registry = Registry::load(dir.path()).unwrap();
-        trusted_fixture(&mut registry);
-        let cwd = dir.path().display().to_string();
-
-        let menu = complete(&mut registry, &public_ai_request("gcloud ", &cwd));
-        assert!(menu.public_ai_context.is_some(), "{menu:?}");
-        for name in ["config", "auth"] {
-            assert!(
-                menu.suggestions
-                    .iter()
-                    .find(|suggestion| suggestion.name == name)
-                    .is_some_and(|suggestion| suggestion.public_ai_candidate.is_some()),
-                "{name} was not marked: {:?}",
-                menu.suggestions
-            );
-        }
-        for name in ["compute", "sql"] {
-            assert!(
-                menu.suggestions
-                    .iter()
-                    .find(|suggestion| suggestion.name == name)
-                    .is_some_and(|suggestion| suggestion.public_ai_candidate.is_none()),
-                "{name} was marked from a loadSpec stub: {:?}",
-                menu.suggestions
-            );
-        }
-        assert!(registry.cached_load_spec("gcloud/compute").is_none());
-        assert!(registry.cached_load_spec("gcloud/sql").is_none());
-
-        let typing = complete(&mut registry, &public_ai_request("gcloud comp", &cwd));
-        assert!(
-            typing
-                .suggestions
-                .iter()
-                .find(|suggestion| suggestion.name == "compute")
-                .is_some_and(|suggestion| suggestion.public_ai_candidate.is_none())
-        );
-        assert!(registry.cached_load_spec("gcloud/compute").is_none());
-
-        let config = complete(&mut registry, &public_ai_request("gcloud config ", &cwd));
-        assert!(config.public_ai_context.is_some(), "{config:?}");
-        for name in ["list", "get"] {
-            assert!(
-                config
-                    .suggestions
-                    .iter()
-                    .find(|suggestion| suggestion.name == name)
-                    .is_some_and(|suggestion| suggestion.public_ai_candidate.is_some()),
-                "{name} was not marked: {:?}",
-                config.suggestions
-            );
-        }
-        assert!(registry.cached_load_spec("gcloud/compute").is_none());
-
-        let entered = complete(&mut registry, &public_ai_request("gcloud compute ", &cwd));
-        assert!(entered.public_ai_context.is_none(), "{entered:?}");
-        for name in ["instances", "disks"] {
-            assert!(
-                entered
-                    .suggestions
-                    .iter()
-                    .find(|suggestion| suggestion.name == name)
-                    .is_some_and(|suggestion| suggestion.public_ai_candidate.is_none()),
-                "{name} was marked after a loadSpec: {:?}",
-                entered.suggestions
-            );
-        }
-        let cached = registry.cached_load_spec("gcloud/compute").expect("compute file");
-        assert!(!cached.meta.ai_resolved_reference);
-        assert!(registry.cached_load_spec("gcloud/sql").is_none());
-
-        let root = registry.get_arc("gcloud").expect("gcloud");
-        let mut tokens = vec!["gcloud".to_string(), "compute".to_string()];
-        let walked = resolve_context(root, &mut tokens, true, "", "", Some(&mut registry));
-        assert_eq!(walked.spec.names, vec!["compute"]);
-        assert!(walked.spec.meta.ai_resolved_reference);
-        assert!(!walked.crossed_loaded_spec);
-        assert!(!std::sync::Arc::ptr_eq(&cached, &walked.spec));
-        let gcloud = registry.get("gcloud").expect("gcloud");
-        let stub = gcloud.find_subcommand("compute").expect("stub");
-        assert!(!stub.meta.ai_resolved_reference);
-        assert!(matches!(stub.load_spec, Some(crate::ir::LoadSpec::Path(ref path)) if path == "gcloud/compute"));
-    }
-
     #[test]
     fn generate_spec_runs_once_per_finished_command_prefix() {
         let dir = tempfile::tempdir().unwrap();
@@ -3579,190 +3354,6 @@ mod tests {
     }
 
     #[test]
-    fn public_ai_marks_static_siblings_beside_generated_subcommands() {
-        let dir = tempfile::tempdir().unwrap();
-        let (hook_id, hook_entry) = crate::hook_backend::test_typed_entry(
-            "git#generate#0",
-            "generateSpec",
-            serde_json::json!({
-                "op": "spec-object",
-                "fields": [
-                    {"key": "name", "value": {"op": "string", "value": "git"}},
-                    {"key": "subcommands", "value": {"op": "array", "items": [{
-                        "op": "spec-object",
-                        "fields": [
-                            {"key": "name", "value": {"op": "string", "value": "changelog"}},
-                            {"key": "description", "value": {"op": "string", "value": "Generated entry"}}
-                        ]
-                    }]}},
-                    {"key": "options", "value": {"op": "array", "items": [{
-                        "op": "object",
-                        "fields": [{"key": "name", "value": {"op": "string", "value": "--generated"}}]
-                    }]}}
-                ]
-            }),
-        );
-        fs::write(
-            dir.path().join("git.json"),
-            r#"{
-              "names":["git"],
-              "jsGenerateSpec":"git#generate#0",
-              "args":[{"name":"target"}],
-              "options":[
-                {"names":["--color"],"args":[{"name":"when","isOptional":true}]},
-                {"names":["--config"],"args":[{"name":"file","isOptional":true}]}
-              ],
-              "subcommands":[
-                {"names":["checkout"],"description":"Switch branches"},
-                {"names":["cherry-pick"],"description":"Apply commits"}
-              ]
-            }"#,
-        )
-        .unwrap();
-        let mut registry = Registry::load(dir.path()).unwrap();
-        trusted_fixture(&mut registry);
-        let native = crate::hook_backend::test_native_hooks(vec![(hook_id, hook_entry)]);
-        let _bound = crate::hook_backend::bind_native(Arc::new(native));
-        let cwd = dir.path().display().to_string();
-        let request = public_ai_request("git ch", &cwd);
-        let result = crate::hook_backend::enter_context(&cwd, &crate::hook_types::ShellContext::default(), || {
-            complete(&mut registry, &request)
-        });
-
-        assert!(result.public_ai_context.is_some(), "{result:?}");
-        for static_name in ["checkout", "cherry-pick"] {
-            assert!(
-                result
-                    .suggestions
-                    .iter()
-                    .find(|suggestion| suggestion.name == static_name)
-                    .is_some_and(|suggestion| suggestion.public_ai_candidate.is_some()),
-                "{static_name} was not marked as public: {:?}",
-                result.suggestions
-            );
-        }
-        assert!(
-            result
-                .suggestions
-                .iter()
-                .find(|suggestion| suggestion.name == "changelog")
-                .is_some_and(|suggestion| suggestion.public_ai_candidate.is_none()),
-            "generated-only suggestion was marked as public: {:?}",
-            result.suggestions
-        );
-
-        let option_request = public_ai_request("git --", &cwd);
-        let option_result =
-            crate::hook_backend::enter_context(&cwd, &crate::hook_types::ShellContext::default(), || {
-                complete(&mut registry, &option_request)
-            });
-        assert!(option_result.public_ai_context.is_some(), "{option_result:?}");
-        for static_name in ["--color", "--config"] {
-            assert!(
-                option_result
-                    .suggestions
-                    .iter()
-                    .find(|suggestion| suggestion.name == static_name)
-                    .is_some_and(|suggestion| suggestion.public_ai_candidate.is_some()),
-                "optional-argument option {static_name} was not marked: {:?}",
-                option_result.suggestions
-            );
-        }
-        assert!(
-            option_result
-                .suggestions
-                .iter()
-                .find(|suggestion| suggestion.name == "--generated")
-                .is_some_and(|suggestion| suggestion.public_ai_candidate.is_none()),
-            "generated-only option was marked as public: {:?}",
-            option_result.suggestions
-        );
-    }
-
-    #[test]
-    fn public_ai_rejects_a_loaded_argument_spec_that_reuses_a_pinned_path_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let (generate_id, generate_entry) = crate::hook_backend::test_typed_entry(
-            "git#generate#0",
-            "generateSpec",
-            serde_json::json!({
-                "op": "spec-object",
-                "fields": [
-                    {"key": "name", "value": {"op": "string", "value": "git"}},
-                    {"key": "subcommands", "value": {"op": "array", "items": [{
-                        "op": "spec-object",
-                        "fields": [
-                            {"key": "name", "value": {"op": "string", "value": "parent"}},
-                            {"key": "args", "value": {"op": "array", "items": [{
-                                "op": "object",
-                                "fields": [
-                                    {"key": "name", "value": {"op": "string", "value": "target"}},
-                                    {"key": "jsLoadSpec", "value": {"op": "string", "value": "git#load#0"}}
-                                ]
-                            }]}}
-                        ]
-                    }]}}
-                ]
-            }),
-        );
-        let (load_id, load_entry) = crate::hook_backend::test_typed_entry(
-            "git#load#0",
-            "loadSpec",
-            serde_json::json!({
-                "op": "spec-object",
-                "fields": [
-                    {"key": "name", "value": {"op": "string", "value": "child"}},
-                    {"key": "subcommands", "value": {"op": "array", "items": [
-                        {"op": "spec-object", "fields": [{"key": "name", "value": {"op": "string", "value": "private-one"}}]},
-                        {"op": "spec-object", "fields": [{"key": "name", "value": {"op": "string", "value": "private-two"}}]}
-                    ]}}
-                ]
-            }),
-        );
-        fs::write(
-            dir.path().join("git.json"),
-            r#"{
-              "names":["git"],
-              "jsGenerateSpec":"git#generate#0",
-              "subcommands":[{"names":["parent"],"subcommands":[{"names":["child"]}]}]
-            }"#,
-        )
-        .unwrap();
-        let mut registry = Registry::load(dir.path()).unwrap();
-        trusted_fixture(&mut registry);
-        let native = crate::hook_backend::test_native_hooks(vec![(generate_id, generate_entry), (load_id, load_entry)]);
-        let _bound = crate::hook_backend::bind_native(Arc::new(native));
-        let cwd = dir.path().display().to_string();
-        let request = public_ai_request("git parent child ", &cwd);
-        let result = crate::hook_backend::enter_context(&cwd, &crate::hook_types::ShellContext::default(), || {
-            complete(&mut registry, &request)
-        });
-
-        assert!(
-            result
-                .suggestions
-                .iter()
-                .any(|suggestion| suggestion.name == "private-one")
-        );
-        assert!(
-            result
-                .suggestions
-                .iter()
-                .any(|suggestion| suggestion.name == "private-two")
-        );
-        assert!(
-            result.public_ai_context.is_none(),
-            "loaded spec reused a pinned path: {result:?}"
-        );
-        assert!(
-            result
-                .suggestions
-                .iter()
-                .all(|suggestion| suggestion.public_ai_candidate.is_none())
-        );
-    }
-
-    #[test]
     fn current_command_slice_follows_shell_separators_and_assignments() {
         assert_eq!(current_command_slice("git ch"), "git ch");
         assert_eq!(current_command_slice("echo x && git ch"), "git ch");
@@ -3816,7 +3407,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -3844,7 +3434,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -3871,7 +3460,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -3897,7 +3485,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -3923,7 +3510,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -3949,7 +3535,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -3975,7 +3560,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4002,7 +3586,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4028,7 +3611,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4053,7 +3635,6 @@ mod tests {
                 current_shell: Some("/bin/zsh".into()),
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: Some("alias g=git\n".into()),
             },
@@ -4096,7 +3677,6 @@ mod tests {
                 current_shell: Some("/bin/zsh".into()),
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: Some("alias g=git\n".into()),
             },
@@ -4139,7 +3719,6 @@ mod tests {
                 current_shell: Some("/bin/zsh".into()),
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: Some("alias g=git\n".into()),
             },
@@ -4230,7 +3809,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4275,7 +3853,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4310,7 +3887,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4339,7 +3915,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -4916,13 +4491,11 @@ mod tests {
         assert!(Arc::ptr_eq(&tool, &context.help_parent));
         assert_eq!(context.spec.names, vec!["child"]);
         assert_eq!(context.spec.description, "loaded");
-        assert!(context.spec.meta.ai_resolved_reference);
         assert!(context.spec.load_spec.is_none());
         assert!(Arc::ptr_eq(
             &inside,
             context.spec.find_subcommand("inside").expect("walk inside")
         ));
-        assert!(!inside.meta.ai_resolved_reference);
 
         let tool_after = registry.get_arc("tool").expect("tool");
         let cached_after = registry.cached_load_spec("child").expect("child file");
@@ -4932,11 +4505,9 @@ mod tests {
         assert!(Arc::ptr_eq(&cached, &cached_after));
         assert_eq!(stub.description, "wrapper");
         assert!(stub.find_subcommand("inside").is_none());
-        assert!(!stub.meta.ai_resolved_reference);
         assert!(matches!(stub.load_spec, Some(crate::ir::LoadSpec::Path(ref path)) if path == "child"));
         assert_eq!(cached.names, vec!["child-target"]);
         assert_eq!(cached.description, "loaded");
-        assert!(!cached.meta.ai_resolved_reference);
         assert!(Arc::ptr_eq(
             &inside,
             cached_after.find_subcommand("inside").expect("cached inside")
@@ -4979,12 +4550,10 @@ mod tests {
         let cached = registry.get_arc("curl").expect("curl");
         let inside = Arc::clone(cached.find_subcommand("inside").expect("inside"));
 
-        assert!(context.crossed_loaded_spec);
         assert!(Arc::ptr_eq(&cached, &context.spec));
         assert!(Arc::ptr_eq(&tool, &context.help_parent));
         assert_eq!(context.spec.names, vec!["curl"]);
         assert_eq!(context.spec.description, "transfer");
-        assert!(!context.spec.meta.ai_resolved_reference);
         assert!(Arc::ptr_eq(
             &inside,
             context.spec.find_subcommand("inside").expect("walk inside")
@@ -5002,7 +4571,6 @@ mod tests {
             Some(crate::ir::LoadSpec::Path(ref path)) if path == "curl"
         ));
         assert_eq!(cached_after.description, "transfer");
-        assert!(!cached_after.meta.ai_resolved_reference);
         assert!(Arc::ptr_eq(
             &inside,
             cached_after.find_subcommand("inside").expect("cached inside")
@@ -5046,7 +4614,6 @@ mod tests {
         let git = registry.get_arc("git").expect("git");
         let checkout = Arc::clone(git.find_subcommand("checkout").expect("checkout"));
         let cherry_pick = Arc::clone(git.find_subcommand("cherry-pick").expect("cherry-pick"));
-        assert!(!checkout.meta.ai_generated);
         let native = crate::hook_backend::test_native_hooks(vec![(hook_id, hook_entry)]);
         let _bound = crate::hook_backend::bind_native(Arc::new(native));
         let cwd = dir.path().display().to_string();
@@ -5059,7 +4626,6 @@ mod tests {
         assert!(!Arc::ptr_eq(&git, &context.spec));
         assert_eq!(context.spec.names, vec!["git"]);
         assert!(context.spec.find_subcommand("changelog").is_some());
-        assert!(context.spec.find_subcommand("changelog").unwrap().meta.ai_generated);
         assert!(Arc::ptr_eq(
             &checkout,
             context.spec.find_subcommand("checkout").expect("walk checkout")
@@ -5068,8 +4634,6 @@ mod tests {
             &cherry_pick,
             context.spec.find_subcommand("cherry-pick").expect("walk cherry-pick")
         ));
-        assert!(!checkout.meta.ai_generated);
-        assert!(!context.spec.meta.ai_generated);
 
         let (mut tokens, trailing) = tokenize("git checkout ");
         let entered = crate::hook_backend::enter_context(&cwd, &crate::hook_types::ShellContext::default(), || {
@@ -5078,7 +4642,6 @@ mod tests {
         assert!(Arc::ptr_eq(&checkout, &entered.spec));
         assert!(!Arc::ptr_eq(&git, &entered.help_parent));
         assert!(entered.help_parent.find_subcommand("changelog").is_some());
-        assert!(!checkout.meta.ai_generated);
 
         let git_after = registry.get_arc("git").expect("git");
         assert!(Arc::ptr_eq(&git, &git_after));
@@ -5090,7 +4653,6 @@ mod tests {
             git_after.find_subcommand("checkout").expect("cached checkout")
         ));
         assert_eq!(checkout.description, "Switch branches");
-        assert!(!checkout.meta.ai_generated);
     }
 
     #[test]
@@ -5144,12 +4706,10 @@ mod tests {
         assert!(Arc::ptr_eq(&tool, &context.help_parent));
         assert_eq!(context.spec.names, vec!["child"]);
         assert_eq!(context.spec.description, "from hook");
-        assert!(context.spec.find_subcommand("from-hook").unwrap().meta.ai_generated);
         assert!(Arc::ptr_eq(
             &static_child,
             context.spec.find_subcommand("static-child").expect("walk static")
         ));
-        assert!(!static_child.meta.ai_generated);
 
         let tool_after = registry.get_arc("tool").expect("tool");
         assert!(Arc::ptr_eq(&tool, &tool_after));
@@ -5162,7 +4722,6 @@ mod tests {
             stub.find_subcommand("static-child").expect("cached static")
         ));
         assert_eq!(static_child.description, "stays");
-        assert!(!static_child.meta.ai_generated);
     }
 
     #[test]
@@ -6117,7 +5676,6 @@ mod tests {
                 current_shell: None,
                 current_process: None,
                 environment_variables: Default::default(),
-                include_public_ai: false,
                 defer_slow_generators: false,
                 alias: None,
             },
@@ -6414,7 +5972,6 @@ mod tests {
                 query: "value".into(),
                 search_term: "value".into(),
                 only_suggest_args: false,
-                source: ActiveArgSource::PositionalValue,
             }
         }
 

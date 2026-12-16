@@ -16,10 +16,6 @@ use crate::icons::{Icon, RowImage, named_bytes};
 use crate::list::{CARD_SHADOW_BLUR, marquee_duration, marquee_offset};
 use crate::scene::{Card, Color, Item, Line, Measure, Rect, Scene, Style};
 
-/// Two slow breaths cover a request's timeout. It ends there, so a lost answer
-/// does not keep the app redrawing.
-pub(crate) const PULSE_SECONDS: f32 = 3.2;
-
 const NS_COMPOSITING_OPERATION_SOURCE_OVER: usize = 2;
 const NS_IMAGE_INTERPOLATION_HIGH: usize = 3;
 const NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN: isize = 1;
@@ -155,7 +151,6 @@ impl Measure for Resources {
 /// When the parts of the scene that move began to.
 pub(crate) struct Clock {
     marquee: Cell<((u64, usize), Instant)>,
-    pulse: Cell<(u64, Instant)>,
 }
 
 impl Default for Clock {
@@ -163,7 +158,6 @@ impl Default for Clock {
         let now = Instant::now();
         Self {
             marquee: Cell::new(((u64::MAX, 0), now)),
-            pulse: Cell::new((u64::MAX, now)),
         }
     }
 }
@@ -178,27 +172,12 @@ impl Clock {
         } else {
             self.marquee.set(((u64::MAX, 0), Instant::now()));
         }
-        if let Some((request, _)) = scene.pulse()
-            && self.pulse.get().0 != request
-        {
-            self.pulse.set((request, Instant::now()));
-        }
     }
 
     pub(crate) fn marquee_offset(&self, extra: f32) -> f32 {
         let cycle = marquee_duration(extra).as_secs_f32();
         let elapsed = self.marquee.get().1.elapsed().as_secs_f32();
         marquee_offset((elapsed % cycle) / cycle, extra)
-    }
-
-    pub(crate) fn is_pulsing(&self) -> bool {
-        self.pulse.get().1.elapsed().as_secs_f32() < PULSE_SECONDS
-    }
-
-    fn pulse_opacity(&self) -> f32 {
-        let progress = (self.pulse.get().1.elapsed().as_secs_f32() / PULSE_SECONDS).min(1.0);
-        let brightness = (1.0 + (progress * std::f32::consts::TAU * 2.0).cos()) * 0.5;
-        0.55 + brightness * 0.45
     }
 }
 
@@ -261,14 +240,9 @@ impl Brush<'_> {
                     });
                 }
             },
-            Item::Icon { rect, icon, pulse } => {
+            Item::Icon { rect, icon } => {
                 if rect.intersects(&self.dirty) {
-                    let opacity = if pulse.is_some() {
-                        self.clock.pulse_opacity()
-                    } else {
-                        1.0
-                    };
-                    self.icon(icon, *rect, opacity);
+                    self.icon(icon, *rect);
                 }
             },
             Item::Paragraph {
@@ -348,16 +322,16 @@ impl Brush<'_> {
         }
     }
 
-    fn icon(&self, icon: &Icon, rect: Rect, opacity: f32) {
+    fn icon(&self, icon: &Icon, rect: Rect) {
         match icon {
             Icon::Bundled(name) => {
                 if let Some(image) = self.resources.bundled(name) {
-                    draw_image(&image, rect, opacity);
+                    draw_image(&image, rect);
                 }
             },
             Icon::Image(image) => {
                 if let Some(image) = self.resources.image(image) {
-                    draw_image(&image, rect, opacity);
+                    draw_image(&image, rect);
                 }
             },
             Icon::Tile { color, badge } => {
@@ -375,7 +349,6 @@ impl Brush<'_> {
                 fill(rect, rect.width * 0.25, Color::rgb(0x6b7280));
                 draw_history(rect);
             },
-            Icon::Ai => draw_sparkles(rect, opacity),
         }
     }
 
@@ -597,7 +570,7 @@ fn clip(rect: Rect) {
 }
 
 /// As large as fits in `rect` without changing its shape.
-fn draw_image(image: &StrongPtr, rect: Rect, opacity: f32) {
+fn draw_image(image: &StrongPtr, rect: Rect) {
     unsafe {
         let size: NSSize = msg_send![**image, size];
         if size.width <= 0.0 || size.height <= 0.0 {
@@ -616,7 +589,7 @@ fn draw_image(image: &StrongPtr, rect: Rect, opacity: f32) {
         let _: () = msg_send![**image, drawInRect: ns_rect(target)
             fromRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0))
             operation: NS_COMPOSITING_OPERATION_SOURCE_OVER
-            fraction: f64::from(opacity)
+            fraction: 1.0f64
             respectFlipped: YES
             hints: nil];
     }
@@ -660,36 +633,6 @@ fn draw_history(rect: Rect) {
         let _: () = msg_send![path, setLineJoinStyle: NS_LINE_CAP_ROUND];
         let _: () = msg_send![ns_color(Color::rgb(0xffffff)), setStroke];
         let _: () = msg_send![path, stroke];
-    }
-}
-
-/// Two gold sparkles on a dark tile, for anything the recommendations did.
-fn draw_sparkles(rect: Rect, opacity: f32) {
-    let tint = |color| Color {
-        alpha: opacity,
-        ..Color::rgb(color)
-    };
-    let radius = rect.width * 0.25;
-    fill(rect, radius, tint(0x655132));
-    let inside = Rect::new(rect.x + 0.5, rect.y + 0.5, rect.width - 1.0, rect.height - 1.0);
-    fill(inside, radius - 0.5, tint(0x342d21));
-    unsafe {
-        let path: id = msg_send![class!(NSBezierPath), bezierPath];
-        for (x, y, rx, ry) in [(9.0, 14.0, 7.0, 8.0), (18.0, 5.5, 3.5, 3.5)] {
-            let at = |dx: f32, dy: f32| drawing_point(rect, 0.92, x + dx * rx, y + dy * ry);
-            let _: () = msg_send![path, moveToPoint: at(0.0, -1.0)];
-            for (end, first, second) in [
-                (at(1.0, 0.0), at(0.18, -0.36), at(0.36, -0.18)),
-                (at(0.0, 1.0), at(0.36, 0.18), at(0.18, 0.36)),
-                (at(-1.0, 0.0), at(-0.18, 0.36), at(-0.36, 0.18)),
-                (at(0.0, -1.0), at(-0.36, -0.18), at(-0.18, -0.36)),
-            ] {
-                let _: () = msg_send![path, curveToPoint: end controlPoint1: first controlPoint2: second];
-            }
-            let _: () = msg_send![path, closePath];
-        }
-        let _: () = msg_send![ns_color(tint(0xffd56a)), setFill];
-        let _: () = msg_send![path, fill];
     }
 }
 
@@ -826,12 +769,6 @@ mod tests {
             render(&overlay);
 
             let mut overlay = sample();
-            overlay.ai_preview = Some(crate::AiPreview::Loading(1));
-            render(&overlay);
-            overlay.ai_preview = Some(crate::AiPreview::Status("Request timed out".into()));
-            render(&overlay);
-            assert!(overlay.promote_ai_suggestion(2));
-            render(&overlay);
             overlay.loading = true;
             render(&overlay);
 

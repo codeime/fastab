@@ -146,12 +146,6 @@ impl DesktopHost {
             } => {
                 self.overlay.request_visible_icons(generation, revision, range, cx);
             },
-            Event::JevCredentialsLoaded { epoch, credentials } => {
-                self.overlay.jev_credentials_loaded(epoch, credentials);
-            },
-            Event::JevDebounced(token) => self.overlay.start_jev_request(token, cx),
-            Event::JevComplete { token, result } => self.overlay.apply_jev(token, result, cx),
-            Event::JevContextChanged => self.overlay.reconcile_jev_context(cx),
             Event::WindowEvent {
                 window_id,
                 window_event,

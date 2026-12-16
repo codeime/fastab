@@ -6,7 +6,7 @@ use serde_json::Value;
 
 // Keep these aligned with CompleteRequest and the engine's runtime settings.
 // Presentation, keybindings and insertion preferences are applied without
-// regenerating rows; credentials have their own JevSettingsChanged event.
+// regenerating rows.
 const COMPLETION_KEYS: &[&str] = &[
     "autocomplete.disable",
     "autocomplete.disableForCommands",

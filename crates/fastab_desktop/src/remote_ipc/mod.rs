@@ -21,10 +21,6 @@ pub struct RemoteHook {
 impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
     type Error = anyhow::Error;
 
-    async fn sessions_changed(&mut self, _figterm_state: &Arc<FigtermState>) {
-        let _ = self.proxy.send_event_async(Event::JevContextChanged).await;
-    }
-
     async fn session_closed(&mut self, session_id: Uuid) {
         let _ = self.proxy.send_event_async(Event::OverlayEndInput { session_id }).await;
     }
@@ -101,8 +97,6 @@ impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
             session.apply_context(hook.context.clone());
         });
 
-        let _ = self.proxy.send_event_async(Event::JevContextChanged).await;
-
         Ok(None)
     }
 
@@ -133,8 +127,6 @@ impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
         figterm_state.with_update(session_id, |session| {
             session.apply_context(hook.context.clone());
         });
-
-        let _ = self.proxy.send_event_async(Event::JevContextChanged).await;
 
         Ok(None)
     }
@@ -175,6 +167,16 @@ mod tests {
             .await
             .expect("desktop event deadline")
             .expect("desktop event")
+    }
+
+    async fn eventually(what: &str, mut holds: impl FnMut() -> bool) {
+        for _ in 0..300 {
+            if holds() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what}");
     }
 
     async fn send_hook(client: &mut UnixStream, request: hostbound::request::Request) {
@@ -226,9 +228,13 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert!(matches!(next_event(&events).await, Event::JevContextChanged));
-            let session_id = state.inner.lock().most_recent.unwrap();
-            assert!(!session_ids.contains(&session_id));
+            let mut session_id = None;
+            eventually("a session of its own", || {
+                session_id = state.inner.lock().most_recent.filter(|id| !session_ids.contains(id));
+                session_id.is_some()
+            })
+            .await;
+            let session_id = session_id.unwrap();
             session_ids.push(session_id);
 
             let large = "x".repeat(128 * 1024);
@@ -270,11 +276,17 @@ mod tests {
                 assert!(matches!(next_event(&events).await, Event::OverlayInput(_)));
                 let is_prompt = matches!(request, hostbound::request::Request::Prompt(_));
                 send_hook(&mut client, request).await;
-                let event = next_event(&events).await;
                 if is_prompt {
-                    assert!(matches!(event, Event::JevContextChanged));
+                    // A prompt only reaches the session, so wait for that.
+                    eventually("the prompt ends the input", || {
+                        state.with(&session_id, |session| session.edit_buffer.text.is_empty()) == Some(true)
+                    })
+                    .await;
                 } else {
-                    assert!(matches!(event, Event::OverlayEndInput { session_id: owner } if owner == session_id));
+                    assert!(matches!(
+                        next_event(&events).await,
+                        Event::OverlayEndInput { session_id: owner } if owner == session_id
+                    ));
                 }
                 state.with(&session_id, |session| {
                     assert!(session.edit_buffer.text.is_empty());
@@ -294,7 +306,6 @@ mod tests {
                 next_event(&events).await,
                 Event::OverlayEndInput { session_id: owner } if owner == session_id
             ));
-            assert!(matches!(next_event(&events).await, Event::JevContextChanged));
             assert!(events.is_empty());
         }
     }
