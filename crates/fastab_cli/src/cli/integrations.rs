@@ -116,17 +116,6 @@ impl IntegrationsSubcommands {
     }
 }
 
-fn integration_name(integration: Integration) -> &'static str {
-    match integration {
-        Integration::Dotfiles { .. } => "dotfiles",
-        Integration::Ssh => "ssh",
-        Integration::InputMethod => "input-method",
-        Integration::AutostartEntry => "autostart-entry",
-        Integration::GnomeShellExtension => "gnome-shell-extension",
-        Integration::All => "all",
-    }
-}
-
 #[allow(unused_mut)]
 async fn install(integration: Integration, silent: bool) -> Result<()> {
     let mut installed = false;
