@@ -73,7 +73,7 @@ struct ChoiceMenu: View {
     let title: String
     let choices: [Choice]
     let selection: Binding<String>
-    /// As wide as its choice needs, unless given.
+    /// Room for the menu, at the end of which it stands.
     var width: CGFloat?
 
     var body: some View {
@@ -87,7 +87,7 @@ struct ChoiceMenu: View {
         .labelsHidden()
         .pickerStyle(.menu)
         .fixedSize(horizontal: width == nil, vertical: true)
-        .frame(width: width)
+        .frame(width: width, alignment: .trailing)
     }
 }
 
@@ -111,7 +111,7 @@ struct ThemeMenu: View {
         .labelsHidden()
         .pickerStyle(.menu)
         .fixedSize(horizontal: width == nil, vertical: true)
-        .frame(width: width)
+        .frame(width: width, alignment: .trailing)
     }
 
     private func items(_ themes: [Theme]) -> some View {
