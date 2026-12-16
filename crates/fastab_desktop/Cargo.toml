@@ -46,7 +46,6 @@ dashmap.workspace = true
 fastab_engine = { path = "../fastab_engine" }
 fastab_overlay = { path = "../fastab_overlay" }
 fastab_desktop_api.workspace = true
-fastab_telemetry.workspace = true
 fastab_install.workspace = true
 fastab_integrations = { workspace = true, features = ["dispatch"] }
 fastab_ipc.workspace = true
@@ -62,10 +61,8 @@ futures.workspace = true
 image = { version = "0.25.6", default-features = false, features = ["png"] }
 muda = { version = "0.19.3", default-features = false }
 notify = "8.0.0"
-parking_lot = { workspace = true, features = ["serde"] }
 paste = "1.0.11"
 rfd = "0.17.2"
-reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -83,7 +80,6 @@ uuid.workspace = true
 fastab_overlay = { path = "../fastab_overlay", features = ["test-support"] }
 fastab_settings = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies.windows]
 version = "0.58.0"
@@ -112,6 +108,7 @@ sysinfo.workspace = true
 
 [target.'cfg(target_os="macos")'.dependencies]
 accessibility-sys = { path = "../macos-utils/accessibility-master/accessibility-sys", version = "0.1.3" }
+block2.workspace = true
 cocoa.workspace = true
 dispatch = "0.2.0"
 core-foundation.workspace = true
@@ -120,15 +117,14 @@ libc.workspace = true
 macos-utils = { path = "../macos-utils" }
 objc.workspace = true
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = [
-    "NSApplication",
-    "NSButton",
-    "NSColor",
-    "NSColorSpace",
-    "NSGraphics",
-    "NSResponder",
-    "NSView",
-    "NSVisualEffectView",
-    "NSWindow",
+objc2-foundation = { workspace = true, features = [
+    "block2",
+    "NSData",
+    "NSDate",
+    "NSError",
+    "NSURL",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSURLSession",
+    "NSUserDefaults",
 ] }
-objc2-foundation = { workspace = true, features = ["NSUserDefaults"] }

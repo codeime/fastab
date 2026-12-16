@@ -135,8 +135,6 @@ pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
             trace!(?id, "Unhandled tray event");
         },
     }
-
-    // fastab_telemetry removed
 }
 
 #[allow(dead_code)]

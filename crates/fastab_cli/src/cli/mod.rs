@@ -184,11 +184,6 @@ impl Cli {
 
         debug!(command =? std::env::args().collect::<Vec<_>>(), "Command ran");
 
-        fastab_telemetry::init(
-            option_env!("POSTHOG_ENDPOINT").unwrap_or(""),
-            option_env!("POSTHOG_API_KEY").unwrap_or(""),
-        );
-
         if self.help_all {
             return self.print_help_all();
         }

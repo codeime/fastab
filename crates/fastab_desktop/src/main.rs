@@ -3,6 +3,7 @@ mod event;
 mod event_loop;
 mod heap_trim;
 mod host;
+mod http;
 #[cfg(target_os = "macos")]
 mod ime_watch;
 mod overlay;
@@ -231,11 +232,6 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
         }
     }
 
-    fastab_telemetry::init(
-        option_env!("POSTHOG_ENDPOINT").unwrap_or(""),
-        option_env!("POSTHOG_API_KEY").unwrap_or(""),
-    );
-
     if let Err(err) = fastab_settings::settings::init_global() {
         error!(%err, "failed to init global settings");
     }
@@ -318,25 +314,7 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     }
 
     let ctx = Context::new();
-    install::run_install(
-        Arc::clone(&ctx),
-        cli.ignore_immediate_update,
-        !cli.no_dashboard,
-        cli.is_startup,
-    )
-    .await;
-
-    // Daily active-device heartbeat; also flushes locally aggregated counters
-    // (autocomplete_shown/accepted etc.) as properties of the heartbeat event.
-    // Unconfigured builds never send, so do not keep an hourly sleeper around.
-    if fastab_telemetry::is_configured() {
-        tokio::spawn(async {
-            loop {
-                fastab_telemetry::maybe_send_daily_heartbeat().await;
-                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
-            }
-        });
-    }
+    install::run_install(Arc::clone(&ctx), cli.ignore_immediate_update, !cli.no_dashboard).await;
 
     #[cfg(target_os = "linux")]
     {

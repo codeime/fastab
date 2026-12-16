@@ -43,12 +43,12 @@ use futures::future::BoxFuture;
 use owo_colors::OwoColorize;
 use regex::Regex;
 use semver::Version;
-use spinners::{Spinner, Spinners};
 use tokio::io::AsyncBufReadExt;
 
 use super::app::restart_fig;
 use super::diagnostics::verify_integration;
 use crate::util::desktop::{LaunchArgs, desktop_app_running, launch_fastab_desktop};
+use crate::util::spinner::Spinner;
 use crate::util::{app_path_from_bundle_id, is_executable_in_path};
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -207,7 +207,7 @@ where
         if let (Some(exe), Some(remaining)) = (args.first(), args.get(1..)) {
             if Command::new(exe).args(remaining).status()?.success() {
                 if let Some(duration) = sleep_duration.into() {
-                    let spinner = Spinner::new(Spinners::Dots, "Waiting for command to finish...".into());
+                    let spinner = Spinner::new("Waiting for command to finish...");
                     std::thread::sleep(duration);
                     stop_spinner(Some(spinner)).ok();
                 }
@@ -1802,8 +1802,8 @@ async fn run_checks(
 }
 
 fn stop_spinner(spinner: Option<Spinner>) -> Result<()> {
-    if let Some(mut sp) = spinner {
-        sp.stop();
+    if let Some(spinner) = spinner {
+        drop(spinner);
         execute!(std::io::stdout(), Clear(ClearType::CurrentLine), cursor::Show)?;
         println!();
     }
@@ -1838,7 +1838,7 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
 
     let mut spinner: Option<Spinner> = None;
     if !config.all {
-        spinner = Some(Spinner::new(Spinners::Dots, "Running checks...".into()));
+        spinner = Some(Spinner::new("Running checks..."));
         execute!(std::io::stdout(), cursor::Hide)?;
 
         ctrlc::set_handler(move || {

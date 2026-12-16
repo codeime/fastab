@@ -20,7 +20,6 @@ clap.workspace = true
 dirs.workspace = true
 fastab_os_shim.workspace = true
 hex.workspace = true
-indoc.workspace = true
 libc.workspace = true
 paste = "1.0.11"
 rand.workspace = true
@@ -33,7 +32,6 @@ thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-whoami.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bstr.workspace = true
@@ -52,5 +50,7 @@ winreg = "0.56.0"
 nix.workspace = true
 
 [dev-dependencies]
+indoc.workspace = true
+whoami.workspace = true
 insta.workspace = true
 uuid.workspace = true

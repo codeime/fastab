@@ -3,18 +3,17 @@ use std::process::ExitCode;
 
 use anstream::println;
 use clap::Args;
-use color_eyre::Result;
 use crossterm::terminal::{Clear, ClearType};
 use crossterm::{cursor, execute};
-use eyre::ContextCompat;
+use eyre::{ContextCompat, Result};
 use fastab_diagnostic::Diagnostics;
 use fastab_ipc::local::send_recv_command_to_socket;
 use fastab_proto::local::command::Command;
 use fastab_proto::local::command_response::Response;
 use fastab_proto::local::{DiagnosticsCommand, DiagnosticsResponse, IntegrationAction, TerminalIntegrationCommand};
-use spinners::{Spinner, Spinners};
 
 use super::OutputFormat;
+use crate::util::spinner::Spinner;
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct DiagnosticArgs {
@@ -42,7 +41,7 @@ impl DiagnosticArgs {
         }
 
         let spinner = if stdout().is_terminal() {
-            Some(Spinner::new(Spinners::Dots, "Generating...".into()))
+            Some(Spinner::new("Generating..."))
         } else {
             None
         };
@@ -58,8 +57,8 @@ impl DiagnosticArgs {
 
         let diagnostics = Diagnostics::new().await;
 
-        if let Some(mut sp) = spinner {
-            sp.stop();
+        if let Some(spinner) = spinner {
+            drop(spinner);
             execute!(std::io::stdout(), Clear(ClearType::CurrentLine), cursor::Show)?;
             println!();
         }

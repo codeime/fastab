@@ -15,7 +15,7 @@ use tracing::metadata::LevelFilter;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// Synchronous zero-Tokio / zero-Clap / zero-`color_eyre` fast path for the
+/// Synchronous zero-Tokio / zero-Clap fast path for the
 /// four shell startup & prompt commands (`init`, `_ pre-cmd`,
 /// `_ should-figterm-launch`, `_ get-shell`). Any unrecognized flag or `--help`
 /// falls back to the full Clap CLI.
@@ -74,8 +74,6 @@ fn main() -> Result<ExitCode> {
     if let Some(code) = try_execute_shell_hot_path() {
         return Ok(code);
     }
-
-    color_eyre::install()?;
 
     let mut args = std::env::args();
     let subcommand = args.nth(1);

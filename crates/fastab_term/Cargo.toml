@@ -28,7 +28,6 @@ bstr.workspace = true
 bytes.workspace = true
 cfg-if.workspace = true
 clap.workspace = true
-dashmap.workspace = true
 fastab_ipc.workspace = true
 fastab_log.workspace = true
 fastab_os_shim.workspace = true

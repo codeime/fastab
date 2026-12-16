@@ -18,10 +18,6 @@ fastab_os_shim.workspace = true
 fastab_proto.workspace = true
 fastab_settings.workspace = true
 fastab_util.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
-tokio.workspace = true
 
 [target.'cfg(target_os="macos")'.dependencies]
 macos-utils = { path = "../macos-utils" }

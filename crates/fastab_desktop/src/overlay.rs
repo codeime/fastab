@@ -2011,7 +2011,6 @@ impl OverlayController {
                 // if its layout acknowledgement has not reached us yet.
                 self.show_intent = None;
                 self.explicit_show_pending = false;
-                fastab_telemetry::count("autocomplete_accepted");
                 true
             },
             error => {
@@ -2304,9 +2303,6 @@ fn apply_complete_result(
                 has_last_position,
             });
             set_intercept_flags(figterm_state, session_id, visible_intercept, global_intercept);
-            if visible && positioned && has_items {
-                fastab_telemetry::count("autocomplete_shown");
-            }
             positioned
         },
         Err(err) => {

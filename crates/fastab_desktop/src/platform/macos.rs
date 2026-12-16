@@ -640,18 +640,6 @@ impl PlatformStateImpl {
                 if enabled {
                     crate::install::record_accessibility_grant();
                 }
-                // if enabled && !was_enabled {
-                //     tokio::runtime::Handle::current().spawn(async move {
-                //         fastab_telemetry::emit_track(fastab_telemetry::TrackEvent::new(
-                //             fastab_telemetry::TrackEventType::GrantedAXPermission,
-                //             fastab_telemetry::TrackSource::Desktop,
-                //             env!("CARGO_PKG_VERSION").into(),
-                //             std::iter::empty::<(&str, &str)>(),
-                //         ))
-                //         .await
-                //         .ok();
-                //     });
-                // }
 
                 self.proxy.send_event(Event::ReloadAccessibility).ok();
 

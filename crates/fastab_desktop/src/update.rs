@@ -346,24 +346,12 @@ fn extract_under_heading(body: &str, heading: &str) -> Vec<String> {
 
 /// Fetches the highest eligible release from GitHub Releases API.
 pub async fn fetch_latest_release() -> Result<ReleaseInfo, String> {
-    let client = reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .user_agent(format!("fastab/{}", current_version()))
-        .build()
-        .map_err(|err| format!("HTTP client error: {err}"))?;
-
-    let resp = client
-        .get(GITHUB_RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|err| err.to_string())?;
-
-    if !resp.status().is_success() {
-        return Err(format!("GitHub API returned HTTP {}", resp.status().as_u16()));
-    }
-
-    let list: Vec<serde_json::Value> = resp.json().await.map_err(|err| err.to_string())?;
+    let body = tokio::task::spawn_blocking(|| {
+        crate::http::get(GITHUB_RELEASES_API, "application/vnd.github+json", REQUEST_TIMEOUT)
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&body).map_err(|err| err.to_string())?;
     let include_pre = current_is_prerelease();
     select_highest_release(&list, include_pre)
         .ok_or_else(|| format!("No downloadable macOS release found for {GITHUB_REPO_NAME}"))
@@ -416,50 +404,24 @@ where
 {
     use std::sync::atomic::Ordering;
 
-    use tokio::io::AsyncWriteExt as _;
-
     let staging_dir = std::env::temp_dir().join(format!("fastab-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&staging_dir).map_err(|err| format!("Failed to create temp directory: {err}"))?;
 
     let archive_path = staging_dir.join(&release.asset_name);
 
-    let download_result: Result<(), String> = async {
-        let client = reqwest::Client::builder()
-            .connect_timeout(REQUEST_TIMEOUT)
-            .user_agent(format!("fastab/{}", current_version()))
-            .build()
-            .map_err(|err| err.to_string())?;
-
-        let mut resp = client
-            .get(&release.download_url)
-            .send()
-            .await
-            .map_err(|err| err.to_string())?;
-
-        if !resp.status().is_success() {
-            return Err(format!("Download failed with HTTP {}", resp.status().as_u16()));
-        }
-
-        let total = resp.content_length().unwrap_or(release.size);
-        let mut received: u64 = 0;
-        let mut file = tokio::fs::File::create(&archive_path)
-            .await
-            .map_err(|err| format!("Failed to create download file: {err}"))?;
-
-        while let Some(chunk) = resp.chunk().await.map_err(|err| err.to_string())? {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("cancelled".to_string());
-            }
-            file.write_all(&chunk)
-                .await
-                .map_err(|err| format!("Failed writing update file: {err}"))?;
-            received = received.saturating_add(chunk.len() as u64);
-            on_progress(received, total);
-        }
-        file.flush().await.map_err(|err| err.to_string())?;
-        Ok(())
+    let (progress, mut updates) = tokio::sync::mpsc::unbounded_channel();
+    let url = release.download_url.clone();
+    let file = archive_path.clone();
+    let transfer = tokio::task::spawn_blocking(move || {
+        crate::http::download(&url, &file, |received, total| {
+            let _ = progress.send((received, total));
+            !cancel.load(Ordering::Relaxed)
+        })
+    });
+    while let Some((received, total)) = updates.recv().await {
+        on_progress(received, total.unwrap_or(release.size));
     }
-    .await;
+    let download_result = transfer.await.map_err(|err| err.to_string()).flatten();
 
     if let Err(err) = download_result {
         let _ = std::fs::remove_dir_all(&staging_dir);

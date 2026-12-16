@@ -192,8 +192,6 @@ jobs:
           SPARKLE_CAPABLE: ${{ steps.caps.outputs.sparkle }}
           RELEASE_TAG: ${{ github.ref_name }}
           SPARKLE_APPCAST_URL: https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml
-          POSTHOG_ENDPOINT: ${{ secrets.POSTHOG_ENDPOINT }}
-          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           FASTAB_REUSE_SPECS_IR: ${{ steps.specs-ir-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
           if [[ "$SPARKLE_CAPABLE" == "true" && "$RELEASE_TAG" != *-* ]]; then

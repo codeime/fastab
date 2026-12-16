@@ -214,14 +214,6 @@ async fn install(integration: Integration, silent: bool) -> Result<()> {
         },
     };
 
-    if installed && result.is_ok() {
-        fastab_telemetry::track_blocking(
-            "integration_installed",
-            json!({ "integration": integration_name(integration) }),
-        )
-        .await;
-    }
-
     if installed && result.is_ok() && !silent {
         println!("Installed!");
     }

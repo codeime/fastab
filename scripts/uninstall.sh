@@ -46,11 +46,6 @@ if [[ "${1:-}" != "--yes" ]]; then
   [[ "${confirm}" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
 fi
 
-# ── 0. Telemetry (best-effort; reporting is off in this product) ─────────────
-if command -v ftab &>/dev/null; then
-  ftab telemetry track app_uninstalled 2>/dev/null || true
-fi
-
 # ── 1. Uninstall integrations via CLI (must run before binary is removed) ─────
 info "Uninstalling input method integration..."
 ime_cli_uninstalled=0

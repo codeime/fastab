@@ -347,7 +347,7 @@ The CI `Binary size` job (main only, not a gate) builds the dist profile with sy
 - The helpers' `.icns` stops at 256 px. Three copies of the full one were 1.6 MB of the DMG.
 - ULMO compresses each 1 MB on its own: the whole bundle is 9.5 MB as one LZMA stream and 13.1 in chunks. Duplicates far apart cost their full size.
 - `image` is built with `png` only. Do not enable a format the app never decodes.
-- The workspace `reqwest` has no `http2`.
+- HTTP goes through `NSURLSession` (`fastab_desktop/src/http.rs`), and only the updater uses it. `reqwest`, `rustls` and `ring` went on 2026-12-16 with the telemetry stub, `color-eyre`, `spinners` and every dependency no source mentioned. The system's loader also follows the proxy set in System Settings, which `reqwest` did not. Its calls block: run them in `spawn_blocking`.
 - `ftab engine complete` exists only with the `engine-cli` feature. CI lints and tests with `--features fastab_cli/engine-cli`; the shipped `ftab` is built without it.
 
 A dependency change that alters the runtime graph also changes `THIRD_PARTY_NOTICES.txt`, which `build-app.sh` checks at release. Regenerate it with the Third-Party Notices workflow. When crates only leave the graph, deleting exactly their sections also works: walk `cargo metadata --offline --locked --filter-platform aarch64-apple-darwin` from the four runtime roots the way the generator does, and drop the `name version` blocks no longer reached. That is how the 2026-10-26 trim was done.

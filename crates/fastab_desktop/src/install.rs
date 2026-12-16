@@ -7,16 +7,7 @@ use fastab_os_shim::Context;
 use fastab_util::directories::fig_data_dir;
 #[cfg(target_os = "macos")]
 use macos_utils::bundle::get_bundle_path_for_executable;
-use semver::Version;
 use tracing::error;
-
-#[allow(unused_imports)]
-use crate::utils::is_cargo_debug_build;
-
-const PREVIOUS_VERSION_KEY: &str = "desktop.versionAtPreviousLaunch";
-
-#[cfg(target_os = "macos")]
-const MIGRATED_KEY: &str = "desktop.migratedFromFig";
 
 /// Tracks whether macOS has ever actually granted us Accessibility, so a grant that silently stops
 /// working can be told apart from one that was never given.
@@ -68,57 +59,15 @@ fn reconcile_accessibility_permission() {
 
 /// Run items at launch
 #[allow(unused_variables)]
-pub async fn run_install(
-    ctx: Arc<Context>,
-    ignore_immediate_update: bool,
-    prompt_for_permissions: bool,
-    is_startup: bool,
-) {
+pub async fn run_install(ctx: Arc<Context>, ignore_immediate_update: bool, prompt_for_permissions: bool) {
     #[cfg(target_os = "macos")]
     {
         initialize_fig_dir(&fastab_os_shim::Env::new()).await.ok();
-
-        if fastab_util::directories::home_dir()
-            .map(|home| home.join("Library/Application Support/fig/credentials.json"))
-            .is_ok_and(|path| path.exists())
-            && !fastab_settings::state::get_bool_or(MIGRATED_KEY, false)
-        {
-            fastab_settings::state::set_value(MIGRATED_KEY, true).ok();
-            // fastab_telemetry removed
-        }
     }
 
-    #[cfg(target_os = "macos")]
-    let should_run_macos_install = should_run_install_script();
-
-    // Runs on every launch, unlike the once-per-version install script below.
+    // Runs on every launch.
     #[cfg(target_os = "macos")]
     reconcile_accessibility_permission();
-
-    #[cfg(target_os = "macos")]
-    if should_run_macos_install {
-        // First run (no previous_version) = fresh install; otherwise = update.
-        if previous_version().is_none() {
-            fastab_telemetry::track("app_installed");
-        } else {
-            fastab_telemetry::track_with_props(
-                "app_updated",
-                serde_json::json!({
-                    "previous_version": previous_version().map_or_default(|v| v.to_string()),
-                }),
-            );
-        }
-    }
-
-    // is_startup distinguishes login-item/LaunchAgent launches from manual opens,
-    // so crash-loop restarts don't inflate "user opened the app" numbers.
-    fastab_telemetry::track_with_props("app_opened", serde_json::json!({ "is_startup": is_startup }));
-
-    if let Err(err) = set_previous_version(current_version()) {
-        error!(%err, "Failed to set previous version");
-    }
-
-    // App updates are handled by Sparkle on macOS release builds.
 
     // update ssh integration
     if let Ok(ssh_integration) = SshIntegration::new() {
@@ -314,44 +263,9 @@ pub async fn initialize_fig_dir(env: &fastab_os_shim::Env) -> anyhow::Result<()>
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn should_run_install_script() -> bool {
-    let current_version = current_version();
-    let previous_version = match previous_version() {
-        Some(previous_version) => previous_version,
-        None => return true,
-    };
-
-    !is_cargo_debug_build() && current_version > previous_version
-}
-
-/// The current version of the desktop app
-fn current_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
-}
-
-/// The previous version of the desktop app stored in local state
-#[cfg(target_os = "macos")]
-fn previous_version() -> Option<Version> {
-    fastab_settings::state::get_string(PREVIOUS_VERSION_KEY)
-        .ok()
-        .flatten()
-        .and_then(|ref v| Version::parse(v).ok())
-}
-
-fn set_previous_version(version: Version) -> anyhow::Result<()> {
-    fastab_settings::state::set_value(PREVIOUS_VERSION_KEY, version.to_string())?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
-
-    #[test]
-    fn test_current_version() {
-        current_version();
-    }
 
     #[test]
     fn launch_does_not_open_the_accessibility_pane() {

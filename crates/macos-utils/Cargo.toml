@@ -40,4 +40,3 @@ accessibility-sys = { path = "./accessibility-master/accessibility-sys" }
 accessibility = { path = "./accessibility-master/accessibility" }
 appkit-nsworkspace-bindings.workspace = true
 tracing.workspace = true
-tokio.workspace = true

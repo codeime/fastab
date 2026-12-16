@@ -19,7 +19,6 @@ workspace = true
 bitflags.workspace = true
 fastab_os_shim.workspace = true
 serde.workspace = true
-serde_yaml = "0.9"
 shell-color.workspace = true
 tracing.workspace = true
 unicode-width.workspace = true

@@ -213,14 +213,6 @@ fi
 CARGO_PROFILE="${CARGO_PROFILE:-dist}"
 
 info "Auditing and building Rust binaries from one locked spec generation (profile: ${CARGO_PROFILE})..."
-# POSTHOG_ENDPOINT and POSTHOG_API_KEY are baked in at compile time via option_env!().
-# Set both before running this script to enable telemetry, e.g.:
-#   POSTHOG_ENDPOINT=https://analytics.example.com/capture/ \
-#   POSTHOG_API_KEY=phc_xxx \
-#   ./scripts/build-app.sh
-# Either being unset disables telemetry silently.
-POSTHOG_ENDPOINT="${POSTHOG_ENDPOINT:-}" \
-POSTHOG_API_KEY="${POSTHOG_API_KEY:-}" \
 node "${REPO_DIR}/scripts/build-spec-inputs.mjs" \
   --profile "$CARGO_PROFILE" \
   --snapshot "$SPECS_IR_BUILD_SNAPSHOT" &

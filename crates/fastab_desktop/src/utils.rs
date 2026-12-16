@@ -3,12 +3,6 @@ use tao::dpi::{Position, Size};
 #[cfg(any(target_os = "linux", test))]
 use tao::window::Icon;
 
-/// Determines if the build is ran in debug mode
-#[allow(dead_code)]
-pub fn is_cargo_debug_build() -> bool {
-    cfg!(debug_assertions) && !fastab_settings::state::get_bool_or("developer.override-cargo-debug", false)
-}
-
 #[cfg(target_os = "linux")]
 pub fn icon() -> Icon {
     load_icon(
