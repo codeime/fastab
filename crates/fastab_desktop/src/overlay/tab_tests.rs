@@ -9,8 +9,9 @@ fn row(name: &str, kind: &str) -> SuggestionItem {
     }
 }
 
-#[gpui::test]
-fn presentation_refresh_preserves_temporary_and_effective_fuzzy_modes(cx: &mut gpui::TestAppContext) {
+#[test]
+fn presentation_refresh_preserves_temporary_and_effective_fuzzy_modes() {
+    let cx = &mut fastab_overlay::TestApp::default();
     for saved_fuzzy in [true, false] {
         let settings = fastab_settings::Settings::new_fake();
         settings.set_value("autocomplete.fuzzySearch", saved_fuzzy).unwrap();
@@ -144,8 +145,9 @@ fn insertions(commands: &mut fastab_remote_ipc::outbox::Outbox) -> Vec<(Option<S
     inserted
 }
 
-#[gpui::test]
-fn hidden_payload_retires_then_show_requests_fresh_caret(cx: &mut gpui::TestAppContext) {
+#[test]
+fn hidden_payload_retires_then_show_requests_fresh_caret() {
+    let cx = &mut fastab_overlay::TestApp::default();
     // The real worker reads process-wide settings on its own thread. Isolate
     // this override so the regression never loads the user's shell history.
     const CHILD: &str = "FASTAB_SHOW_CARET_REGRESSION_CHILD";
@@ -210,7 +212,7 @@ fn hidden_payload_retires_then_show_requests_fresh_caret(cx: &mut gpui::TestAppC
     });
     cx.run_until_parked();
     for elapsed in [6, 3] {
-        cx.executor().advance_clock(Duration::from_secs(elapsed));
+        cx.advance_clock(Duration::from_secs(elapsed));
         cx.run_until_parked();
         cx.update(|cx| {
             // Hidden updates must not extend the original retirement deadline.
@@ -227,7 +229,7 @@ fn hidden_payload_retires_then_show_requests_fresh_caret(cx: &mut gpui::TestAppC
     let waiting = futures::executor::block_on(engine.diagnostics()).unwrap();
     assert_eq!(waiting.requests.submitted, 0);
     assert!(waiting.engine.is_none(), "waiting for a caret must not load specs");
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     cx.update(|cx| {
         let state = controller.state.read(cx);
@@ -259,7 +261,7 @@ fn hidden_payload_retires_then_show_requests_fresh_caret(cx: &mut gpui::TestAppC
     let result = events
         .try_iter()
         .find_map(|event| match event {
-            Event::GpuiOverlayComplete { result, session_id, .. } if session_id == session => Some(result.unwrap()),
+            Event::OverlayComplete { result, session_id, .. } if session_id == session => Some(result.unwrap()),
             _ => None,
         })
         .expect("a valid caret must resume the requested completion");
@@ -267,8 +269,9 @@ fn hidden_payload_retires_then_show_requests_fresh_caret(cx: &mut gpui::TestAppC
     assert!(result.suggestions.iter().any(|item| item.name == "choice-b"));
 }
 
-#[gpui::test]
-fn default_tab_preserves_action_guards_and_normal_completion(cx: &mut gpui::TestAppContext) {
+#[test]
+fn default_tab_preserves_action_guards_and_normal_completion() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let specs = tempfile::tempdir().unwrap();
     let engine = EngineClient::spawn(specs.path().to_path_buf()).unwrap();
@@ -379,8 +382,9 @@ fn default_tab_preserves_action_guards_and_normal_completion(cx: &mut gpui::Test
     });
 }
 
-#[gpui::test]
-fn rejected_insert_clears_prediction_and_does_not_advance_intercept_state(cx: &mut gpui::TestAppContext) {
+#[test]
+fn rejected_insert_clears_prediction_and_does_not_advance_intercept_state() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let specs = tempfile::tempdir().unwrap();
     let engine = EngineClient::spawn(specs.path().to_path_buf()).unwrap();
@@ -418,8 +422,9 @@ fn rejected_insert_clears_prediction_and_does_not_advance_intercept_state(cx: &m
     });
 }
 
-#[gpui::test]
-fn cold_tab_requests_current_rows_and_settles_without_stale_insertions(cx: &mut gpui::TestAppContext) {
+#[test]
+fn cold_tab_requests_current_rows_and_settles_without_stale_insertions() {
+    let cx = &mut fastab_overlay::TestApp::default();
     const CHILD: &str = "FASTAB_COLD_TAB_REGRESSION_CHILD";
     const TEST: &str = "overlay::tab_tests::cold_tab_requests_current_rows_and_settles_without_stale_insertions";
     if std::env::var(CHILD).as_deref() != Ok(TEST) {
@@ -526,7 +531,7 @@ fn cold_tab_requests_current_rows_and_settles_without_stale_insertions(cx: &mut 
     let (generation, result, cwd) = events
         .try_iter()
         .find_map(|event| match event {
-            Event::GpuiOverlayComplete {
+            Event::OverlayComplete {
                 generation,
                 result,
                 cwd,
@@ -612,7 +617,7 @@ fn cold_tab_requests_current_rows_and_settles_without_stale_insertions(cx: &mut 
         assert!(insertions(&mut commands).is_empty());
 
         // Model the visible loading state without opening an NSWindow (the
-        // GPUI test platform has no raw native window handle). Actual showing
+        // a test has no window server). Actual showing
         // cancels icon idle retirement and owns the loading marker this way.
         let token = controller.show_intent.as_ref().unwrap().token;
         let stale = controller.generation.load(Ordering::Relaxed);
@@ -635,15 +640,15 @@ fn cold_tab_requests_current_rows_and_settles_without_stale_insertions(cx: &mut 
         assert_eq!(state.items.len(), 1, "the hide starts the normal grace period");
     });
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.advance_clock(Duration::from_secs(9));
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(controller.state.read(cx).items.len(), 1));
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert!(
         events
             .try_iter()
-            .all(|event| !matches!(event, Event::GpuiOverlayShowExpired { .. })),
+            .all(|event| !matches!(event, Event::OverlayShowExpired { .. })),
         "settled Show intents must cancel their timer instead of enqueueing stale expirations"
     );
     cx.update(|cx| {
@@ -670,7 +675,7 @@ fn cold_tab_requests_current_rows_and_settles_without_stale_insertions(cx: &mut 
 }
 
 fn show_outbox_fixture(
-    cx: &mut gpui::TestAppContext,
+    cx: &mut fastab_overlay::TestApp,
     buffer: &str,
 ) -> (
     OverlayController,
@@ -703,7 +708,6 @@ fn show_outbox_fixture(
         intercept_global: InterceptMode::Unlocked,
     });
     let controller = cx.update(|cx| {
-        cx.set_global(HeadlessOverlayWindows);
         let mut controller = OverlayController::start(cx, engine, proxy, figterm.clone(), platform).unwrap();
         controller.enabled = true;
         // onlyShowOnTab and an absent caret keep the actual input entry point
@@ -739,8 +743,9 @@ fn partial_show_result(search: &str, arg: &str) -> CompleteResult {
     }
 }
 
-#[gpui::test]
-fn hidden_tab_discards_old_rows_before_loading_or_acceptance(cx: &mut gpui::TestAppContext) {
+#[test]
+fn hidden_tab_discards_old_rows_before_loading_or_acceptance() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::from_slice(&[(
         "autocomplete.onlyShowOnTab",
         serde_json::json!(true),
@@ -808,8 +813,9 @@ fn hidden_tab_discards_old_rows_before_loading_or_acceptance(cx: &mut gpui::Test
     });
 }
 
-#[gpui::test]
-fn actionable_partial_and_manual_acceptance_consume_the_original_tab(cx: &mut gpui::TestAppContext) {
+#[test]
+fn actionable_partial_and_manual_acceptance_consume_the_original_tab() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::from_slice(&[(
         "autocomplete.onlyShowOnTab",
         serde_json::json!(true),
@@ -830,7 +836,7 @@ fn actionable_partial_and_manual_acceptance_consume_the_original_tab(cx: &mut gp
             assert!(controller.show_intent.as_ref().unwrap().result_ready);
             assert!(controller.explicit_show_pending);
             if positioned {
-                // The headless GPUI platform cannot position an NSWindow.
+                // A test has no window to position.
                 // Invoke the production acknowledgement with its success.
                 controller.settle_show_layout(true);
                 assert!(controller.show_intent.is_none());
@@ -866,8 +872,9 @@ fn actionable_partial_and_manual_acceptance_consume_the_original_tab(cx: &mut gp
     }
 }
 
-#[gpui::test]
-fn empty_pending_result_keeps_tab_debt_until_expiry(cx: &mut gpui::TestAppContext) {
+#[test]
+fn empty_pending_result_keeps_tab_debt_until_expiry() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::from_slice(&[(
         "autocomplete.onlyShowOnTab",
         serde_json::json!(true),
@@ -906,8 +913,9 @@ fn empty_pending_result_keeps_tab_debt_until_expiry(cx: &mut gpui::TestAppContex
     });
 }
 
-#[gpui::test]
-fn explicit_partial_show_survives_argument_change_and_retires_at_boundaries(cx: &mut gpui::TestAppContext) {
+#[test]
+fn explicit_partial_show_survives_argument_change_and_retires_at_boundaries() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::from_slice(&[(
         "autocomplete.onlyShowOnTab",
         serde_json::json!(true),
@@ -963,8 +971,9 @@ fn explicit_partial_show_survives_argument_change_and_retires_at_boundaries(cx: 
     });
 }
 
-#[gpui::test]
-fn insert_on_rows_for_an_older_input_waits_for_the_current_rows(cx: &mut gpui::TestAppContext) {
+#[test]
+fn insert_on_rows_for_an_older_input_waits_for_the_current_rows() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, mut commands, session) = show_outbox_fixture(cx, "git ch");
     let input = |buffer: &str| LastInput {
@@ -1013,8 +1022,9 @@ fn insert_on_rows_for_an_older_input_waits_for_the_current_rows(cx: &mut gpui::T
     });
 }
 
-#[gpui::test]
-fn a_deferred_insert_does_not_outlive_a_cancelled_list(cx: &mut gpui::TestAppContext) {
+#[test]
+fn a_deferred_insert_does_not_outlive_a_cancelled_list() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, mut commands, session) = show_outbox_fixture(cx, "git ch");
     let input = |buffer: &str| LastInput {
@@ -1062,8 +1072,9 @@ fn a_deferred_insert_does_not_outlive_a_cancelled_list(cx: &mut gpui::TestAppCon
     });
 }
 
-#[gpui::test]
-fn a_deferred_tab_with_nothing_to_insert_reaches_the_shell(cx: &mut gpui::TestAppContext) {
+#[test]
+fn a_deferred_tab_with_nothing_to_insert_reaches_the_shell() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, mut commands, session) = show_outbox_fixture(cx, "ls -l");
     let input = |buffer: &str| LastInput {
@@ -1122,8 +1133,9 @@ fn a_deferred_tab_with_nothing_to_insert_reaches_the_shell(cx: &mut gpui::TestAp
     });
 }
 
-#[gpui::test]
-fn a_background_prompt_does_not_take_over_the_typing_session(cx: &mut gpui::TestAppContext) {
+#[test]
+fn a_background_prompt_does_not_take_over_the_typing_session() {
+    let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, _commands, session) = show_outbox_fixture(cx, "git ch");
     let background = Uuid::new_v4();

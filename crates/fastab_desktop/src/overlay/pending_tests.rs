@@ -1,7 +1,8 @@
 use super::*;
 
-#[gpui::test]
-fn invisible_pending_generator_finishes_in_normal_mode(cx: &mut gpui::TestAppContext) {
+#[test]
+fn invisible_pending_generator_finishes_in_normal_mode() {
+    let cx = &mut fastab_overlay::TestApp::default();
     pending_generator_finishes(
         cx,
         false,
@@ -9,8 +10,9 @@ fn invisible_pending_generator_finishes_in_normal_mode(cx: &mut gpui::TestAppCon
     );
 }
 
-#[gpui::test]
-fn explicit_show_runs_pending_generator_in_tab_only_mode(cx: &mut gpui::TestAppContext) {
+#[test]
+fn explicit_show_runs_pending_generator_in_tab_only_mode() {
+    let cx = &mut fastab_overlay::TestApp::default();
     pending_generator_finishes(
         cx,
         true,
@@ -18,7 +20,7 @@ fn explicit_show_runs_pending_generator_in_tab_only_mode(cx: &mut gpui::TestAppC
     );
 }
 
-fn pending_generator_finishes(cx: &mut gpui::TestAppContext, only_show_on_tab: bool, test_name: &str) {
+fn pending_generator_finishes(cx: &mut fastab_overlay::TestApp, only_show_on_tab: bool, test_name: &str) {
     // EngineClient runs on real threads, outside the thread-local UI settings
     // override. Isolate process-wide history/script settings from the user's
     // configuration and from concurrently running tests.
@@ -83,7 +85,7 @@ fn pending_generator_finishes(cx: &mut gpui::TestAppContext, only_show_on_tab: b
         let mut overlay =
             OverlayController::start(cx, engine.clone(), proxy, figterm_state.clone(), platform_state.clone())
                 .expect("controller");
-        // Headless GPUI coverage does not depend on the test binary's AX grant.
+        // Headless coverage does not depend on the test binary's AX grant.
         overlay.enabled = true;
         overlay
     });
@@ -122,15 +124,15 @@ fn pending_generator_finishes(cx: &mut gpui::TestAppContext, only_show_on_tab: b
         assert!(!state.visible, "the pending result must exercise the invisible branch");
     });
 
-    // Run the actual GPUI timer, then dispatch its real host event. Do not
+    // Run the actual timer, then dispatch its real host event. Do not
     // synthesize a debounce event: its absence is the regression being tested.
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(DEBOUNCE_MS));
+    cx.advance_clock(Duration::from_millis(DEBOUNCE_MS));
     cx.run_until_parked();
     let (debounce_generation, waited_ms) = events
         .try_iter()
         .find_map(|event| match event {
-            Event::GpuiOverlayDebouncedComplete { generation, waited_ms } => Some((generation, waited_ms)),
+            Event::OverlayDebouncedComplete { generation, waited_ms } => Some((generation, waited_ms)),
             _ => None,
         })
         .expect("an invisible pending result must still schedule its debounce event");
@@ -164,18 +166,18 @@ fn pending_generator_finishes(cx: &mut gpui::TestAppContext, only_show_on_tab: b
 }
 
 fn completion_event(
-    cx: &mut gpui::TestAppContext,
+    cx: &mut fastab_overlay::TestApp,
     engine: &EngineClient,
     events: &crate::event_loop::EventLoopReceiver,
 ) -> (u64, CompleteResult, Uuid, String) {
-    // This FIFO barrier waits for the real worker before GPUI polls its
+    // This FIFO barrier waits for the real worker before the UI thread polls its
     // completion future, avoiding wall-clock races with the loading timer.
     futures::executor::block_on(engine.diagnostics()).expect("completion barrier");
     cx.run_until_parked();
     events
         .try_iter()
         .find_map(|event| match event {
-            Event::GpuiOverlayComplete {
+            Event::OverlayComplete {
                 generation,
                 result,
                 session_id,

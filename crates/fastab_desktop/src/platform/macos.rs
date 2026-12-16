@@ -26,14 +26,13 @@ use objc::{msg_send, sel, sel_impl};
 use objc2_foundation::{NSDictionary, NSOperationQueue, ns_string};
 use serde::Serialize;
 use tao::dpi::{LogicalPosition, LogicalSize, Position};
-use tao::platform::macos::ActivationPolicy;
 use tracing::{debug, error, trace, warn};
 
 use super::{PlatformBoundEvent, PlatformWindow};
 use crate::event::{Event, WindowEvent, WindowPosition};
 use crate::utils::Rect;
 use crate::webview::{FigIdMap, WindowId};
-use crate::{AUTOCOMPLETE_ID, AUTOCOMPLETE_WINDOW_TITLE, EventLoopProxy};
+use crate::{AUTOCOMPLETE_ID, EventLoopProxy};
 
 pub const DEFAULT_CARET_WIDTH: f64 = 10.0;
 
@@ -412,35 +411,13 @@ fn x_term_cache_update_for_focused_element(
     }
 }
 
-/// Pins the autocomplete overlay above the focused terminal.
-///
-/// `terminal_level` is the window level of the terminal the overlay is following. Handles iTerm
-/// Quake mode by explicitly setting the window level, see
-/// <https://github.com/gnachman/iTerm2/blob/1a5a09f02c62afcc70a647603245e98862e51911/sources/iTermProfileHotKey.m#L276-L310>
-/// for more on window levels.
-pub fn set_activation_policy(policy: ActivationPolicy) {
-    let ns_policy: i64 = match policy {
-        ActivationPolicy::Regular => 0,
-        ActivationPolicy::Accessory => 1,
-        ActivationPolicy::Prohibited => 2,
-        _ => 1,
-    };
-    unsafe {
-        let Some(application) = Class::get("NSApplication") else {
-            return;
-        };
-        let app: id = msg_send![application, sharedApplication];
-        let _: BOOL = msg_send![app, setActivationPolicy: ns_policy];
-    }
-}
-
 fn apply_autocomplete_window_level(_window_map: &FigIdMap, terminal_level: Option<i64>) {
     let above = match terminal_level {
         None | Some(0) => unsafe { CGWindowLevelForKey(kCGFloatingWindowLevelKey) as i64 },
         Some(level) => level,
     };
     debug!("Setting overlay window level to {terminal_level:?}");
-    fastab_gpui::set_overlay_window_level_for_title(AUTOCOMPLETE_WINDOW_TITLE, above);
+    fastab_overlay::set_overlay_window_level(above);
 }
 
 impl PlatformStateImpl {
@@ -488,7 +465,7 @@ impl PlatformStateImpl {
                 }
 
                 UNMANAGED.event_sender.write().unwrap().replace(self.proxy.clone());
-                // Native AX/NSWorkspace callbacks cannot wait on the GPUI
+                // Native AX/NSWorkspace callbacks cannot wait on the
                 // consumer. This remains a separately diagnosed FIFO until
                 // a source protocol can preserve every focus/input barrier;
                 // bounded send would deadlock and try_send would lose focus.
@@ -559,8 +536,8 @@ impl PlatformStateImpl {
                 Ok(())
             },
             PlatformBoundEvent::InitializePostRun => {
-                // GPUI registers the macOS app delegate and owns reopen
-                // dispatch. The callback is installed in `gpui_host` once
+                // `fastab_overlay` registers the app delegate and owns reopen
+                // dispatch. The callback is installed in `host` once
                 // the desktop event proxy exists.
                 Ok(())
             },

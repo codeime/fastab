@@ -390,7 +390,7 @@ mod tests {
             let palette = named_palette(swatch.id).expect("named palette");
             let path = themes_dir.join(format!("{}.json", swatch.id));
             let text = std::fs::read_to_string(&path).expect("bundled theme file");
-            let source = fastab_gpui::theme_from_json(&text).expect("parse bundled theme");
+            let source = fastab_overlay::theme_from_json(&text).expect("parse bundled theme");
 
             // These fields are copied directly from the popup palette. The
             // settings-only surfaces are derived from them in `to_chrome`.

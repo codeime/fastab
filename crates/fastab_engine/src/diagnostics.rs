@@ -133,7 +133,7 @@ pub struct HostResourceDiagnostics {
     pub ipc_remote_connections: usize,
     #[serde(default)]
     pub ipc_local_connections: usize,
-    pub gpui_windows: usize,
+    pub popup_windows: usize,
     pub overlay_visible: bool,
     pub file_icon_paths: usize,
     pub file_icon_images: usize,

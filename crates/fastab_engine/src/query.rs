@@ -470,7 +470,7 @@ fn strict_indexes(
 }
 
 /// Character indexes in `name` that fuzzysort would use for highlighting.
-/// This is kept under `cfg(test)` because the GPUI renderer has its own copy
+/// This is kept under `cfg(test)` because the popup has its own copy
 /// and the engine only needs the score in production.
 #[cfg(test)]
 pub fn fuzzy_indexes(name: &str, query: &str) -> Option<Vec<usize>> {

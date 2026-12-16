@@ -1,10 +1,12 @@
-//! Own dynamically generated file icons without GPUI's process-wide asset cache.
+//! Own dynamically generated file icons without a process-wide cache.
 //!
 //! Both indexes are bounded. PNG content, rather than its filesystem path, owns
-//! the decoded image so aliases cannot evict one another's atlas entry. The
-//! shared idle task also retires the hidden native window, including its atlas.
+//! the decoded image so aliases share it. The shared idle task also retires the
+//! hidden window, with the fonts and pictures it drew with.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash as _, Hasher as _};
 use std::io::Cursor;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -12,8 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fastab_gpui::{OverlayHandle, OverlayState};
-use gpui::{App, Context, Entity, Image, ImageId, RenderImage, Task, WeakEntity};
+use fastab_overlay::{App, Context, Entity, OverlayHandle, OverlayState, RowImage, Task, WeakEntity};
 
 const CAPACITY: usize = 64;
 const MAX_UNCACHED_PER_RESULT: usize = 8;
@@ -23,21 +24,20 @@ const MAX_SOURCE_SIDE: u32 = 1024;
 const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 
 struct CachedIcon {
-    image: Arc<RenderImage>,
+    image: Arc<RowImage>,
     last_used: u64,
     cached: bool,
 }
 
 struct PreparedIcon {
     content: u64,
-    image: Arc<RenderImage>,
+    image: Arc<RowImage>,
 }
 
 struct IconBatch {
     paths: Vec<PathBuf>,
     cwd: String,
     state: WeakEntity<OverlayState>,
-    slot: Arc<Mutex<Option<OverlayHandle>>>,
     generation: Arc<AtomicU64>,
     expected_generation: u64,
     batch_generation: u64,
@@ -143,13 +143,7 @@ impl FileIconCache {
         self.idle_task.take();
     }
 
-    pub(super) fn lookup(
-        &mut self,
-        cwd: &str,
-        name: &str,
-        kind: &str,
-        uncached: &mut usize,
-    ) -> Option<Arc<RenderImage>> {
+    pub(super) fn lookup(&mut self, cwd: &str, name: &str, kind: &str, uncached: &mut usize) -> Option<Arc<RowImage>> {
         if kind != "file" && kind != "folder" {
             return None;
         }
@@ -170,11 +164,11 @@ impl FileIconCache {
     }
 
     #[cfg(test)]
-    fn insert_png(&mut self, path: PathBuf, bytes: Vec<u8>) -> Option<Arc<RenderImage>> {
+    fn insert_png(&mut self, path: PathBuf, bytes: Vec<u8>) -> Option<Arc<RowImage>> {
         self.insert_prepared(path, prepare_icon(bytes)?)
     }
 
-    fn insert_prepared(&mut self, path: PathBuf, prepared: PreparedIcon) -> Option<Arc<RenderImage>> {
+    fn insert_prepared(&mut self, path: PathBuf, prepared: PreparedIcon) -> Option<Arc<RowImage>> {
         let content = prepared.content;
         if !self.images.get(&content).is_some_and(|entry| entry.cached) {
             self.reserve_content()?;
@@ -199,7 +193,6 @@ impl FileIconCache {
         &mut self,
         cwd: &str,
         state: WeakEntity<OverlayState>,
-        slot: Arc<Mutex<Option<OverlayHandle>>>,
         generation: Arc<AtomicU64>,
         expected_generation: u64,
         cx: &mut Context<'_, Self>,
@@ -217,7 +210,6 @@ impl FileIconCache {
             paths: std::mem::take(&mut self.requested),
             cwd: cwd.to_owned(),
             state,
-            slot,
             generation,
             expected_generation,
             batch_generation: self.batch_generation,
@@ -311,7 +303,7 @@ impl FileIconCache {
                 cx.notify();
             }
         });
-        self.finish_batch(&state, &batch.slot, cx);
+        self.finish_batch(&state, cx);
     }
 
     fn reserve_content(&mut self) -> Option<()> {
@@ -331,7 +323,7 @@ impl FileIconCache {
         Some(())
     }
 
-    fn touch(&mut self, path: PathBuf, content: u64) -> Option<Arc<RenderImage>> {
+    fn touch(&mut self, path: PathBuf, content: u64) -> Option<Arc<RowImage>> {
         self.clock = self.clock.saturating_add(1);
         let entry = self.images.get_mut(&content)?;
         entry.last_used = self.clock;
@@ -351,7 +343,7 @@ impl FileIconCache {
         Some(image)
     }
 
-    fn take_retired(&mut self, used: &HashSet<ImageId>) -> Vec<Arc<RenderImage>> {
+    fn take_retired(&mut self, used: &HashSet<u64>) -> Vec<Arc<RowImage>> {
         let retired = self
             .images
             .iter()
@@ -364,16 +356,10 @@ impl FileIconCache {
             .collect()
     }
 
-    pub(super) fn finish_batch(
-        &mut self,
-        state: &Entity<OverlayState>,
-        slot: &Mutex<Option<OverlayHandle>>,
-        cx: &mut App,
-    ) {
+    pub(super) fn finish_batch(&mut self, state: &Entity<OverlayState>, cx: &App) {
         if self.images.values().any(|entry| !entry.cached) {
             let used = row_images(state, cx);
-            let retired = self.take_retired(&used);
-            release_atlas_images(retired, slot, cx);
+            drop(self.take_retired(&used));
         }
         self.batch.clear();
     }
@@ -393,7 +379,7 @@ impl FileIconCache {
         self.cancel_idle();
         let generation = self.idle_generation;
         self.idle_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(IDLE_TIMEOUT).await;
+            cx.executor().timer(IDLE_TIMEOUT).await;
             let _ = this.update(cx, |cache, cx| {
                 if cache.idle_generation != generation {
                     return;
@@ -409,13 +395,7 @@ impl FileIconCache {
                 }
                 let handle = *slot.lock().unwrap_or_else(|err| err.into_inner());
                 if let Some(handle) = handle {
-                    // Invalidate queued AppKit positioning before dropping the
-                    // native window those requests address. Window destruction
-                    // releases its scenes, renderer and atlas together.
-                    let _ = fastab_gpui::park_overlay_handle(&handle, cx);
-                    let _ = gpui::AnyWindowHandle::from(handle).update(cx, |_, window, _| {
-                        window.remove_window();
-                    });
+                    fastab_overlay::close_overlay_window(&handle, cx);
                     super::clear_overlay_handle_if(&slot, handle);
                 }
                 cache.batch_generation = cache.batch_generation.wrapping_add(1);
@@ -436,12 +416,12 @@ impl FileIconCache {
     }
 }
 
-fn needs_native_icon(item: &fastab_gpui::SuggestionItem) -> bool {
+fn needs_native_icon(item: &fastab_overlay::SuggestionItem) -> bool {
     (item.kind == "file" || item.kind == "folder")
         && !item
             .icon_identifier
             .as_deref()
-            .is_some_and(fastab_gpui::identifier_is_renderable)
+            .is_some_and(fastab_overlay::identifier_is_renderable)
 }
 
 fn icon_path(cwd: &str, name: &str) -> PathBuf {
@@ -484,14 +464,16 @@ fn prepare_icon(bytes: Vec<u8>) -> Option<PreparedIcon> {
     if bytes.len() > MAX_SOURCE_BYTES {
         return None;
     }
-    let source = Image::from_bytes(gpui::ImageFormat::Png, bytes);
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let content = hasher.finish();
     Some(PreparedIcon {
-        content: source.id(),
-        image: decode_icon(&source.bytes)?,
+        content,
+        image: decode_icon(content, &bytes)?,
     })
 }
 
-fn decode_icon(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+fn decode_icon(id: u64, bytes: &[u8]) -> Option<Arc<RowImage>> {
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SOURCE_SIDE);
@@ -504,14 +486,23 @@ fn decode_icon(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     } else {
         source
     };
-    let mut pixels = source.into_rgba8();
+    let (width, height) = (source.width(), source.height());
+    let mut pixels = source.into_rgba8().into_raw();
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = (u16::from(*channel) * alpha / 255) as u8;
+        }
     }
-    Some(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+    Some(Arc::new(RowImage {
+        id,
+        width,
+        height,
+        pixels,
+    }))
 }
 
-fn row_images(state: &Entity<OverlayState>, cx: &App) -> HashSet<ImageId> {
+fn row_images(state: &Entity<OverlayState>, cx: &App) -> HashSet<u64> {
     state
         .read(cx)
         .items
@@ -520,33 +511,9 @@ fn row_images(state: &Entity<OverlayState>, cx: &App) -> HashSet<ImageId> {
         .collect()
 }
 
-fn release_atlas_images(images: Vec<Arc<RenderImage>>, slot: &Mutex<Option<OverlayHandle>>, cx: &mut App) {
-    if images.is_empty() {
-        return;
-    }
-    let handle = *slot.lock().unwrap_or_else(|err| err.into_inner());
-    if let Some(handle) = handle {
-        // A typed WindowHandle::update would lease SuggestionList while draw
-        // needs to update that same root entity. Only borrow the window here.
-        let _ = gpui::AnyWindowHandle::from(handle).update(cx, |_, window, cx| {
-            // This runs from desktop events, after the rows'
-            // entity update has returned, never from a render/paint callback.
-            // Rebuild the CPU scene before removing tiles it previously used.
-            // draw does not present; the hidden root is an empty div. Already
-            // committed Metal commands retain their own texture references.
-            window.refresh();
-            window.draw(cx).clear(cx);
-            for image in &images {
-                let _ = window.drop_image(image.clone());
-            }
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::AppContext as _;
 
     fn png(value: u8) -> Vec<u8> {
         let image = image::RgbaImage::from_pixel(32, 32, image::Rgba([value, 31, 63, 255]));
@@ -555,9 +522,9 @@ mod tests {
         bytes.into_inner()
     }
 
-    #[gpui::test]
-    fn blocked_worker_keeps_one_slot_and_latest_pending_batch(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
+    #[test]
+    fn blocked_worker_keeps_one_slot_and_latest_pending_batch() {
+        let cx = &mut fastab_overlay::TestApp::default();
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let release = Arc::new(Mutex::new(release_rx));
@@ -577,7 +544,7 @@ mod tests {
             cache.update(cx, |icons, cx| {
                 icons.begin_batch();
                 icons.lookup("/tmp", "first", "file", &mut 0);
-                icons.load_requested("/tmp", state.downgrade(), slot.clone(), generation.clone(), 1, cx);
+                icons.load_requested("/tmp", state.downgrade(), generation.clone(), 1, cx);
             });
             (cache, state)
         });
@@ -592,7 +559,7 @@ mod tests {
                 cache.update(cx, |icons, cx| {
                     icons.begin_batch();
                     icons.lookup("/tmp", name, "file", &mut 0);
-                    icons.load_requested("/tmp", state.downgrade(), slot.clone(), generation.clone(), next, cx);
+                    icons.load_requested("/tmp", state.downgrade(), generation.clone(), next, cx);
                 })
             });
         }
@@ -616,7 +583,7 @@ mod tests {
             cache.update(cx, |icons, cx| icons.schedule_idle(state.downgrade(), slot.clone(), cx));
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(IDLE_TIMEOUT);
+        cx.advance_clock(IDLE_TIMEOUT);
         cx.run_until_parked();
         release_tx.send(()).unwrap();
         let until = std::time::Instant::now() + Duration::from_secs(2);
@@ -653,9 +620,9 @@ mod tests {
         assert_eq!(result.len(), 1);
     }
 
-    #[gpui::test]
-    fn only_visible_rows_without_renderable_icons_request_native_work(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
+    #[test]
+    fn only_visible_rows_without_renderable_icons_request_native_work() {
+        let cx = &mut fastab_overlay::TestApp::default();
         cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
             state.update(cx, |state, _| {
@@ -669,7 +636,7 @@ mod tests {
                 ]
                 .into_iter()
                 .enumerate()
-                .map(|(index, icon)| fastab_gpui::SuggestionItem {
+                .map(|(index, icon)| fastab_overlay::SuggestionItem {
                     name: index.to_string(),
                     kind: "file".into(),
                     icon_identifier: Some(icon.into()),
@@ -697,14 +664,14 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn late_icons_do_not_refill_hidden_or_replaced_results(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
+    #[test]
+    fn late_icons_do_not_refill_hidden_or_replaced_results() {
+        let cx = &mut fastab_overlay::TestApp::default();
         cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
             state.update(cx, |state, _| {
                 state.visible = true;
-                state.items.push(fastab_gpui::SuggestionItem {
+                state.items.push(fastab_overlay::SuggestionItem {
                     name: "file".into(),
                     kind: "file".into(),
                     ..Default::default()
@@ -717,7 +684,6 @@ mod tests {
                 paths: Vec::new(),
                 cwd: "/tmp".into(),
                 state: state.downgrade(),
-                slot: Arc::new(Mutex::new(None)),
                 generation: generation.clone(),
                 expected_generation: 1,
                 batch_generation: cache.batch_generation,
@@ -742,8 +708,9 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn idle_grace_restarts_and_releases_hidden_rows_and_images(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn idle_grace_restarts_and_releases_hidden_rows_and_images() {
+        let cx = &mut fastab_overlay::TestApp::default();
         let slot = Arc::new(Mutex::new(None));
         let (cache, state, unused, kept) = cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
@@ -755,7 +722,7 @@ mod tests {
                     // A large hidden result survives the grace, then releases
                     // rows and backing storage before a cold Show/Tab request.
                     state.items.reserve(10_000);
-                    state.items.push(fastab_gpui::SuggestionItem {
+                    state.items.push(fastab_overlay::SuggestionItem {
                         name: "kept".into(),
                         icon_png: Some(kept.clone()),
                         ..Default::default()
@@ -770,10 +737,10 @@ mod tests {
             (cache, state, unused, kept)
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.advance_clock(Duration::from_secs(6));
         // Showing cancels the old idle period. Hiding again starts a new one.
         cx.update(|cx| cache.update(cx, |cache, _| cache.cancel_idle()));
-        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.advance_clock(Duration::from_secs(6));
         cx.run_until_parked();
         assert!(unused.upgrade().is_some());
         cx.update(|cx| {
@@ -782,10 +749,10 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(9));
+        cx.advance_clock(Duration::from_secs(9));
         cx.run_until_parked();
         assert!(unused.upgrade().is_some(), "a new hide gets the full ten seconds");
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert!(unused.upgrade().is_none());
         assert!(kept.upgrade().is_none(), "hidden rows no longer pin decoded images");
@@ -801,7 +768,7 @@ mod tests {
                 assert!(state.current_arg_description.is_empty());
                 state.dismiss();
             });
-            cache.update(cx, |cache, cx| cache.finish_batch(&state, &slot, cx));
+            cache.update(cx, |cache, cx| cache.finish_batch(&state, cx));
         });
         assert!(kept.upgrade().is_none());
 
@@ -814,7 +781,7 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(9));
+        cx.advance_clock(Duration::from_secs(9));
         cx.run_until_parked();
         assert!(next.upgrade().is_some());
         cx.update(|cx| {
@@ -826,7 +793,7 @@ mod tests {
             assert_eq!(state.current_arg_name.capacity(), 0);
             assert_eq!(state.current_arg_description.capacity(), 0);
         });
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert!(next.upgrade().is_none());
         cx.update(|cx| {
@@ -839,8 +806,9 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn repeated_hides_keep_the_original_idle_deadline(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn repeated_hides_keep_the_original_idle_deadline() {
+        let cx = &mut fastab_overlay::TestApp::default();
         let slot = Arc::new(Mutex::new(None));
         let (cache, state, image) = cx.update(|cx| {
             let state = cx.new(|_| OverlayState::new());
@@ -854,7 +822,7 @@ mod tests {
         });
         cx.run_until_parked();
         for elapsed in [6, 3] {
-            cx.executor().advance_clock(Duration::from_secs(elapsed));
+            cx.advance_clock(Duration::from_secs(elapsed));
             cx.run_until_parked();
             assert!(image.upgrade().is_some());
             cx.update(|cx| {
@@ -864,7 +832,7 @@ mod tests {
             });
             cx.run_until_parked();
         }
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         assert!(
             image.upgrade().is_none(),
@@ -872,8 +840,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn an_idle_task_that_skips_retirement_can_be_scheduled_again(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn an_idle_task_that_skips_retirement_can_be_scheduled_again() {
+        let cx = &mut fastab_overlay::TestApp::default();
         for keep_visible_state in [false, true] {
             let slot = Arc::new(Mutex::new(None));
             let (cache, state, image) = cx.update(|cx| {
@@ -888,7 +857,7 @@ mod tests {
                 (cache, keep_visible_state.then_some(state), image)
             });
             cx.run_until_parked();
-            cx.executor().advance_clock(IDLE_TIMEOUT);
+            cx.advance_clock(IDLE_TIMEOUT);
             cx.run_until_parked();
             assert!(image.upgrade().is_some(), "missing or visible state skips retirement");
             let state = cx.update(|cx| {
@@ -901,7 +870,7 @@ mod tests {
                 state
             });
             cx.run_until_parked();
-            cx.executor().advance_clock(IDLE_TIMEOUT);
+            cx.advance_clock(IDLE_TIMEOUT);
             cx.run_until_parked();
             assert!(image.upgrade().is_none());
             drop(state);
@@ -948,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_pin_retired_images_until_their_scene_can_be_replaced() {
+    fn rows_pin_retired_images_until_they_are_replaced() {
         let mut cache = FileIconCache::default();
         let image = cache.insert_png(PathBuf::from("visible"), png(0)).unwrap();
         let weak = Arc::downgrade(&image);
@@ -959,10 +928,7 @@ mod tests {
         assert!(cache.take_retired(&used).is_empty());
         assert!(weak.upgrade().is_some());
         let retiring = cache.take_retired(&HashSet::new());
-        assert!(
-            weak.upgrade().is_some(),
-            "the retirement batch owns the image until atlas cleanup"
-        );
+        assert!(weak.upgrade().is_some(), "the retirement batch still owns the image");
         drop(retiring);
         assert!(weak.upgrade().is_none());
     }
@@ -975,11 +941,10 @@ mod tests {
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
         let image = cache.insert_png(PathBuf::from("large"), bytes.into_inner()).unwrap();
-        let size = image.size(0);
-        assert_eq!(size.width.0, ICON_PIXELS as i32);
-        assert!(size.height.0 > 0 && size.height.0 <= ICON_PIXELS as i32);
-        assert_eq!(&image.as_bytes(0).unwrap()[..4], &[63, 31, 7, 255]);
-        assert!(image.as_bytes(0).unwrap().len() <= (ICON_PIXELS * ICON_PIXELS * 4) as usize);
+        assert_eq!(image.width, ICON_PIXELS);
+        assert!(image.height > 0 && image.height <= ICON_PIXELS);
+        assert_eq!(image.pixels.len(), (image.width * image.height * 4) as usize);
+        assert_eq!(&image.pixels[..4], &[7, 31, 63, 255]);
 
         let mut oversized = Cursor::new(Vec::new());
         image::RgbaImage::new(MAX_SOURCE_SIDE + 1, 1)

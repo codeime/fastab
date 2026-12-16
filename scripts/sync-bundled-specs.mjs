@@ -87,7 +87,7 @@ const sourceMode = process.env.BUNDLED_SPECS_SOURCE || "dependency";
 const defaultOutDir = join(repoDir, "bundle", "specs");
 const requestedOutDir = process.env.BUNDLED_SPECS_DIR || defaultOutDir;
 const requestedIrOutDir = process.env.EC_SPECS_IR || canonicalIrOutDir;
-// Named spec icons to keep. `crates/fastab_gpui/src/icons.rs` embeds each of these
+// Named spec icons to keep. `crates/fastab_overlay/src/icons.rs` embeds each of these
 // with include_bytes!, so the two lists have to move together. An empty list
 // keeps every icon the archive ships.
 const iconNames = Array.isArray(config.icons) ? config.icons : [];

@@ -44,7 +44,7 @@ cfg-if.workspace = true
 clap.workspace = true
 dashmap.workspace = true
 fastab_engine = { path = "../fastab_engine" }
-fastab_gpui = { path = "../fastab_gpui" }
+fastab_overlay = { path = "../fastab_overlay" }
 fastab_desktop_api.workspace = true
 fastab_telemetry.workspace = true
 fastab_install.workspace = true
@@ -59,8 +59,6 @@ fastab_util.workspace = true
 flume.workspace = true
 fnv = "1.0.7"
 futures.workspace = true
-gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 image = { version = "0.25.6", default-features = false, features = ["png"] }
 muda = { version = "0.19.3", default-features = false }
 notify = "8.0.0"
@@ -82,9 +80,8 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+fastab_overlay = { path = "../fastab_overlay", features = ["test-support"] }
 fastab_settings = { workspace = true, features = ["test-support"] }
-gpui = { version = "0.3.0", features = ["test-support"] }
-gpui_platform = { version = "0.3.0", features = ["test-support"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 

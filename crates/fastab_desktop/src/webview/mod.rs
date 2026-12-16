@@ -6,7 +6,6 @@ use std::sync::{Arc, OnceLock};
 use fastab_os_shim::Context;
 use fastab_remote_ipc::figterm::FigtermState;
 use fnv::FnvBuildHasher;
-use gpui::AppContext as _;
 use tao::dpi::LogicalSize;
 use tao::window::Theme as TaoTheme;
 use tracing::{debug, error, warn};
@@ -20,8 +19,6 @@ pub use crate::webview::window_id::{AUTOCOMPLETE_ID, DASHBOARD_ID, WindowId};
 use crate::{EventLoopProxy, file_watcher, local_ipc};
 
 pub const DASHBOARD_SIZE: LogicalSize<f64> = LogicalSize::new(820.0, 640.0);
-
-pub const AUTOCOMPLETE_WINDOW_TITLE: &str = "Fastab Autocomplete";
 
 fn map_theme(theme: &str) -> Option<TaoTheme> {
     match theme {
@@ -69,10 +66,10 @@ impl WebviewManager {
     }
 
     /// Start the IPC servers, tray and engine, and return the closure that
-    /// builds the GPUI host. Starting GPUI is left to `main`: the async prelude
+    /// builds the UI host. Starting the UI loop is left to `main`: the async prelude
     /// runs inside `block_on`, and the UI loop must not (see `main.rs`).
     #[allow(unused_mut)]
-    pub async fn prepare(mut self) -> anyhow::Result<crate::gpui_host::Setup> {
+    pub async fn prepare(mut self) -> anyhow::Result<crate::host::Setup> {
         self.platform_state
             .handle(PlatformBoundEvent::Initialize, &self.fig_id_map)
             .expect("Failed to initialize platform state");
@@ -137,7 +134,7 @@ impl WebviewManager {
             .send_event(Event::PlatformBoundEvent(PlatformBoundEvent::InitializePostRun))
             .expect("Failed to send post init event");
 
-        let engine = crate::gpui_host::spawn_engine().expect("completion engine");
+        let engine = crate::host::spawn_engine().expect("completion engine");
         let event_rx = self.event_rx;
         let proxy = self.proxy.clone();
         let fig_id_map = self.fig_id_map;
@@ -154,7 +151,7 @@ impl WebviewManager {
                 figterm_state.clone(),
                 platform_state.clone(),
             )?;
-            let host = cx.new(|_| crate::gpui_host::DesktopHost {
+            let host = cx.new(|_| crate::host::DesktopHost {
                 fig_id_map,
                 figterm_state,
                 platform_state,

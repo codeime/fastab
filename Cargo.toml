@@ -10,11 +10,6 @@ members = [
 ]
 default-members = ["crates/fastab_cli"]
 
-[patch.crates-io]
-gpui = { path = "vendor/gpui" }
-gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
-gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
-
 [workspace.package]
 authors = ["Fastab Contributors"]
 edition = "2024"
@@ -118,9 +113,8 @@ shellexpand = "3.0.0"
 shell-color = "1.0.0"
 semver = { version = "1.0.26", features = ["serde"] }
 serde = { version = "1.0.219", features = ["derive", "rc"] }
-# `preserve_order` is not optional here. gpui turns it on, so `fastab`
-# already iterates `serde_json::Map` in insertion order — the order the Fig
-# hooks' `Object.keys` saw. Without it, `cargo test -p fastab_engine` and a
+# `preserve_order` is not optional here. It keeps `serde_json::Map` in insertion
+# order, the order the Fig hooks' `Object.keys` saw. Without it, `cargo test -p fastab_engine` and a
 # standalone `cargo build -p fastab_cli` get a `BTreeMap` and sort the same keys,
 # so the native adapters would rank `npm view` versions and package.json
 # scripts differently from the app the tests are meant to stand in for.

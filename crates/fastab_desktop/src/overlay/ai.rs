@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fastab_engine::{CompleteRequest, CompleteResult, Suggestion};
-use fastab_gpui::{AiPreview, ClickInsert, SuggestionItem};
-use gpui::App;
+use fastab_overlay::{AiPreview, App, ClickInsert, SuggestionItem};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -99,7 +98,7 @@ pub(super) struct JevRuntime {
     request_context: Option<ContextStamp>,
     snapshot: Option<Snapshot>,
     exposure: Option<Exposure>,
-    debounce: Option<gpui::Task<()>>,
+    debounce: Option<fastab_overlay::Task<()>>,
     flight: Option<tokio::task::JoinHandle<()>>,
     admitted: Arc<Mutex<VecDeque<Instant>>>,
     cache: Arc<Mutex<RecommendationCache>>,
@@ -426,7 +425,7 @@ impl OverlayController {
             prepared,
             pending: true,
         });
-        let executor = cx.background_executor().clone();
+        let executor = cx.executor().clone();
         let proxy = self.proxy.clone();
         self.jev.debounce = Some(cx.spawn(async move |_cx| {
             executor.timer(INPUT_PAUSE).await;

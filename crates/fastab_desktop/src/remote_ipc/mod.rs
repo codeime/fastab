@@ -26,10 +26,7 @@ impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
     }
 
     async fn session_closed(&mut self, session_id: Uuid) {
-        let _ = self
-            .proxy
-            .send_event_async(Event::GpuiOverlayEndInput { session_id })
-            .await;
+        let _ = self.proxy.send_event_async(Event::OverlayEndInput { session_id }).await;
     }
 
     async fn edit_buffer(
@@ -121,7 +118,7 @@ impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
         });
 
         self.proxy
-            .send_event_async(Event::GpuiOverlayEndInput { session_id })
+            .send_event_async(Event::OverlayEndInput { session_id })
             .await?;
 
         Ok(None)
@@ -237,7 +234,7 @@ mod tests {
             let large = "x".repeat(128 * 1024);
             for text in [large.as_str(), "tool ", empty_buffer] {
                 send_hook(&mut client, edit_request(text)).await;
-                let Event::GpuiOverlayInput(queued) = next_event(&events).await else {
+                let Event::OverlayInput(queued) = next_event(&events).await else {
                     panic!("expected queued input");
                 };
                 let input = queued.take().unwrap();
@@ -257,7 +254,7 @@ mod tests {
             // Reporting the same line and cursor again is the shell redrawing it.
             for redraw in [false, true] {
                 send_hook(&mut client, edit_request("tool ")).await;
-                let Event::GpuiOverlayInput(queued) = next_event(&events).await else {
+                let Event::OverlayInput(queued) = next_event(&events).await else {
                     panic!("expected queued input");
                 };
                 assert_eq!(queued.take().unwrap().redraw, redraw);
@@ -270,14 +267,14 @@ mod tests {
                 hostbound::request::Request::PreExec(PreExecHook::default()),
             ] {
                 send_hook(&mut client, edit_request(&large)).await;
-                assert!(matches!(next_event(&events).await, Event::GpuiOverlayInput(_)));
+                assert!(matches!(next_event(&events).await, Event::OverlayInput(_)));
                 let is_prompt = matches!(request, hostbound::request::Request::Prompt(_));
                 send_hook(&mut client, request).await;
                 let event = next_event(&events).await;
                 if is_prompt {
                     assert!(matches!(event, Event::JevContextChanged));
                 } else {
-                    assert!(matches!(event, Event::GpuiOverlayEndInput { session_id: owner } if owner == session_id));
+                    assert!(matches!(event, Event::OverlayEndInput { session_id: owner } if owner == session_id));
                 }
                 state.with(&session_id, |session| {
                     assert!(session.edit_buffer.text.is_empty());
@@ -295,7 +292,7 @@ mod tests {
             // next queued event is the connection's authenticated end-input.
             assert!(matches!(
                 next_event(&events).await,
-                Event::GpuiOverlayEndInput { session_id: owner } if owner == session_id
+                Event::OverlayEndInput { session_id: owner } if owner == session_id
             ));
             assert!(matches!(next_event(&events).await, Event::JevContextChanged));
             assert!(events.is_empty());

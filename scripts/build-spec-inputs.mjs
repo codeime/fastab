@@ -2,7 +2,7 @@
 /**
  * Build the native binaries while the bundled source/IR generation is locked.
  *
- * `fastab_gpui` embeds icons from bundle/specs with `include_bytes!`, while the
+ * `fastab_overlay` embeds icons from bundle/specs with `include_bytes!`, while the
  * application ships bundle/specs-ir as a lazy runtime resource.  Holding the
  * publication lock across rustc and the IR snapshot prevents a concurrent
  * spec sync from making those two inputs come from different generations.

@@ -1,8 +1,8 @@
 mod cli;
 mod event;
 mod event_loop;
-mod gpui_host;
 mod heap_trim;
+mod host;
 #[cfg(target_os = "macos")]
 mod ime_watch;
 mod jev;
@@ -47,13 +47,13 @@ use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 use tracing::{error, warn};
 use url::Url;
 use webview::WebviewManager;
-pub use webview::{AUTOCOMPLETE_ID, AUTOCOMPLETE_WINDOW_TITLE, DASHBOARD_ID};
+pub use webview::{AUTOCOMPLETE_ID, DASHBOARD_ID};
 
 pub use event_loop::{EventLoopClosed, EventLoopProxy};
 
-/// What the async prelude hands back so GPUI can be started from plain `main`.
+/// What the async prelude hands back so the UI loop can be started from plain `main`.
 struct Launch {
-    setup: gpui_host::Setup,
+    setup: host::Setup,
     /// Flushes the log file on drop, so it has to outlive `NSApplication::run`.
     _log_guard: fastab_log::LogGuard,
 }
@@ -117,7 +117,7 @@ fn main() -> ExitCode {
     fastab_util::build_identity::initialize();
     let cli = cli::Cli::parse();
     record_panics();
-    // The desktop process is I/O bound: GPUI owns the UI thread, and the
+    // The desktop process is I/O bound: AppKit owns the UI thread, and the
     // completion engine has its own worker.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -147,18 +147,13 @@ fn main() -> ExitCode {
     // budget — 128 units — that is only refilled when that poll returns, and
     // `NSApplication::run` never returned from it. Every tokio channel that
     // resolved on this thread spent a unit; once they were gone each further
-    // poll reported Pending, woke itself, and GPUI's executor re-queued it
+    // poll reported Pending, woke itself, and the executor re-queued it
     // onto the main queue it was already draining. That livelock pinned the
     // desktop process at 100% CPU with the overlay frozen on `···`.
     let _runtime = runtime.enter();
     heap_trim::start();
-    match gpui_host::start_application(setup) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            error!(%err, "GPUI host failed");
-            ExitCode::FAILURE
-        },
-    }
+    host::start_application(setup);
+    ExitCode::SUCCESS
 }
 
 /// launchd starts the app with a 256-descriptor soft limit. One remote IPC
@@ -196,9 +191,6 @@ fn raise_open_file_limit() {
 /// Everything that has to happen before the UI loop starts. `Err` carries the
 /// exit code for the paths that stop short of launching.
 async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
-    #[cfg(target_os = "macos")]
-    gpui_host::ensure_gpui_ns_application();
-
     #[cfg(target_os = "macos")]
     if cli.unregister_login_item {
         return Err(match fastab_integrations::login_item::set_enabled(false) {

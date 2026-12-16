@@ -25,7 +25,7 @@ pub enum Event {
     SetTrayVisible(bool),
 
     ReloadCredentials,
-    GpuiOverlayVisibleRows {
+    OverlayVisibleRows {
         generation: u64,
         revision: (u64, u64),
         range: std::ops::Range<usize>,
@@ -58,30 +58,30 @@ pub enum Event {
         reply: futures::channel::oneshot::Sender<anyhow::Result<fastab_engine::EngineClientDiagnostics>>,
     },
 
-    /// Headless engine input for the GPUI overlay.
-    GpuiOverlayInput(std::sync::Arc<crate::event_loop::QueuedOverlayInput>),
+    /// Headless engine input for the popup.
+    OverlayInput(std::sync::Arc<crate::event_loop::QueuedOverlayInput>),
     /// The shell executed its input. Background sessions must not end the
     /// active terminal's request or hide its overlay.
-    GpuiOverlayEndInput {
+    OverlayEndInput {
         session_id: uuid::Uuid,
     },
     /// The current completion request exceeded the loading threshold. This is
-    /// routed through the host event queue so GPUI state is only touched from
+    /// routed through the host event queue so UI state is only touched from
     /// the top-level dispatcher.
-    GpuiOverlayLoading {
+    OverlayLoading {
         generation: u64,
     },
     /// The request outlived the user's script budget. Only the `···` marker is
     /// retired; the request itself keeps running under the engine watchdog.
-    GpuiOverlayLoadingExpired {
+    OverlayLoadingExpired {
         generation: u64,
     },
     /// An explicit Show/Tab could not resolve before its bounded deadline.
-    GpuiOverlayShowExpired {
+    OverlayShowExpired {
         token: u64,
     },
     /// A completion request finished on the engine thread.
-    GpuiOverlayComplete {
+    OverlayComplete {
         generation: u64,
         result: anyhow::Result<fastab_engine::CompleteResult>,
         session_id: uuid::Uuid,
@@ -89,7 +89,7 @@ pub enum Event {
     },
     /// Generators were delayed by Fig `debounce`. Re-run the same buffer once
     /// the delay elapses, unless a newer generation has already replaced it.
-    GpuiOverlayDebouncedComplete {
+    OverlayDebouncedComplete {
         generation: u64,
         /// The debounce that just elapsed, already spent from the `···`
         /// threshold.
@@ -97,7 +97,7 @@ pub enum Event {
     },
     /// A visible overlay failed to reach its native window. Retry on a later
     /// event-loop turn without waiting for another terminal input event.
-    GpuiOverlayRelayoutRetry {
+    OverlayRelayoutRetry {
         generation: u64,
         token: u64,
         attempt: u8,
@@ -113,7 +113,7 @@ pub enum Event {
     /// the event avoids a shared pending slot being overwritten by a second
     /// click before the host event loop handles the first one.
     AutocompleteClick {
-        click: fastab_gpui::ClickInsert,
+        click: fastab_overlay::ClickInsert,
         session_id: uuid::Uuid,
         generation: u64,
     },
@@ -127,7 +127,7 @@ impl Event {
     /// memory measurements and are deliberately not inferred from this count.
     pub(crate) fn ingress_payload_bytes(&self) -> usize {
         let heap = match self {
-            Self::GpuiOverlayInput(input) => return input.payload_bytes(),
+            Self::OverlayInput(input) => return input.payload_bytes(),
             Self::WindowEvent {
                 window_id,
                 window_event,
@@ -137,7 +137,7 @@ impl Event {
                 .capacity()
                 .saturating_add(key.as_ref().map_or(0, String::capacity)),
             Self::MenuClicked(action) => action.capacity(),
-            Self::GpuiOverlayComplete {
+            Self::OverlayComplete {
                 result: Ok(result),
                 cwd,
                 ..
@@ -200,7 +200,7 @@ impl Event {
                     .saturating_add(result.search_term.capacity())
                     .saturating_add(result.match_term.capacity())
             },
-            Self::GpuiOverlayComplete { cwd, .. } => cwd.capacity(),
+            Self::OverlayComplete { cwd, .. } => cwd.capacity(),
             Self::AutocompleteClick { click, .. } => [
                 &click.name,
                 &click.description,

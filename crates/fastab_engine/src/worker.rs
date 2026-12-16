@@ -9,13 +9,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
-// Not `tokio::sync::oneshot`. The desktop awaits the reply on GPUI's foreground
+// Not `tokio::sync::oneshot`. The desktop awaits the reply on the UI
 // executor, which used to run nested inside one `tokio::Runtime::block_on` poll
 // that hosted `NSApplication::run` and never returned. `block_on` fixes tokio's
 // cooperative budget (128 units) for the life of that poll, and every tokio
 // channel that resolves on that thread spends one. Once they were gone the
 // 129th reply never resolved: `poll_proceed` reported Pending and woke the task
-// at once, GPUI re-queued it onto the same main-queue drain, and the desktop sat
+// at once, the executor re-queued it onto the same main-queue drain, and the desktop sat
 // at 100% CPU with the overlay frozen. `fastab_desktop` now starts the UI loop
 // outside `block_on`; this channel has no budget accounting at all, so the reply
 // path stays correct even if a caller polls it from inside one again.
@@ -73,7 +73,7 @@ struct Submission {
 }
 
 /// Already submitted completion. Dropping an unpolled task cancels that request.
-/// Its reply uses no Tokio cooperative budget and can be polled by GPUI.
+/// Its reply uses no Tokio cooperative budget and can be polled by the UI thread.
 pub struct CompletionTask {
     receiver: oneshot::Receiver<anyhow::Result<CompleteResult>>,
     token: CancellationToken,
@@ -851,7 +851,7 @@ impl EngineClient {
         CompletionTask { receiver, token }
     }
 
-    /// Use from CLI/tests only; the desktop polls CompletionTask on GPUI.
+    /// Use from CLI/tests only; the desktop polls CompletionTask on the UI thread.
     pub fn complete_blocking(&self, request: CompleteRequest) -> anyhow::Result<CompleteResult> {
         futures::executor::block_on(self.complete(request))
     }
@@ -915,7 +915,7 @@ impl EngineClient {
     }
 
     /// Update in-memory scoped ranking immediately; persistence is replayed
-    /// only by the worker so the GPUI insertion path never waits on SQLite.
+    /// only by the worker so the insertion path never waits on SQLite.
     pub fn record_scoped_acceptance(
         &self,
         scope: impl Into<String>,

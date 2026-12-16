@@ -313,7 +313,7 @@ ln -s fterm "${MACOS_DIR}/fastabterm"
 
 cp themes/*.json                       "${RESOURCES_DIR}/themes/"
 # Only specs-ir ships. bundle/specs is build-time input: it feeds the IR compiler
-# above, and fastab_gpui embeds its icons with include_bytes!. The .app never reads it.
+# above, and fastab_overlay embeds its icons with include_bytes!. The .app never reads it.
 node "${REPO_DIR}/scripts/build-spec-inputs.mjs" \
   --verify-snapshot "$SPECS_IR_BUILD_SNAPSHOT"
 if [ -d "$SPECS_IR_BUILD_SNAPSHOT" ]; then

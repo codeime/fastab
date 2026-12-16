@@ -1,4 +1,4 @@
-//! GPUI overlay controller: suggestion list, caret placement, key actions, engine.
+//! Popup controller: suggestion list, caret placement, key actions, engine.
 
 pub(crate) mod ai;
 mod file_icons;
@@ -21,16 +21,15 @@ use std::time::Duration;
 use fastab_engine::{
     CompleteRequest, CompleteResult, EngineClient, SessionId, ranking_root_command, tokenize, ui_completion_deadline,
 };
-use fastab_gpui::{
-    ClickInsert, DEFAULT_FONT_SIZE, DEFAULT_MAX_LIST_HEIGHT, DEFAULT_WIDTH, OverlayHandle, OverlayState, OverlayTheme,
-    SuggestionItem, TabPrefix, open_overlay_window, overlay_content_size_with_context, park_overlay_handle,
-    position_overlay, screens_quartz, tab_prefix_insertion, theme_from_json, unquote_shell_token,
+use fastab_overlay::{
+    App, ClickInsert, DEFAULT_FONT_SIZE, DEFAULT_MAX_LIST_HEIGHT, DEFAULT_WIDTH, Entity, OverlayHandle, OverlayState,
+    OverlayTheme, SuggestionItem, TabPrefix, open_overlay_window, overlay_content_size_with_context,
+    park_overlay_handle, position_overlay, screens_quartz, tab_prefix_insertion, theme_from_json, unquote_shell_token,
 };
 use fastab_proto::figterm::Action;
 use fastab_proto::local::caret_position_hook::Origin;
 use fastab_remote_ipc::figterm::{FigtermCommand, FigtermState, InterceptMode};
 use fastab_settings::keybindings::{KeyBinding, KeyBindings};
-use gpui::{App, AppContext as _, Entity, Pixels, Point, Size, px, size};
 use tao::dpi::{LogicalPosition, LogicalSize, Position};
 use tracing::{debug, error, warn};
 use unicode_width::UnicodeWidthChar;
@@ -42,9 +41,9 @@ use crate::platform::PlatformState;
 
 const LAYOUT_RETRY_DELAYS_MS: [u64; 4] = [16, 32, 64, 128];
 
-/// Overlay is always on. `EC_GPUI_OVERLAY=0` remains an emergency kill switch.
-pub fn gpui_overlay_enabled() -> bool {
-    if let Ok(val) = std::env::var("EC_GPUI_OVERLAY") {
+/// Overlay is always on. `EC_OVERLAY=0` remains an emergency kill switch.
+pub fn overlay_enabled() -> bool {
+    if let Ok(val) = std::env::var("EC_OVERLAY") {
         let val = val.to_ascii_lowercase();
         return val != "0" && val != "false" && val != "off";
     }
@@ -103,7 +102,7 @@ struct ShowIntent {
     result_ready: bool,
     // Dropping an intent cancels its timer as well. A long script budget must
     // not keep one detached timeout alive for every completed/cancelled Show.
-    _expiry: gpui::Task<()>,
+    _expiry: fastab_overlay::Task<()>,
 }
 
 /// How long a request may run before `···` replaces the list. Fig's
@@ -169,8 +168,8 @@ pub struct OverlayController {
     completion_display: CompletionDisplayState,
     show_intent: Option<ShowIntent>,
     /// Own the outer debounce future so obsolete input releases its payload
-    /// immediately. GPUI's already-enqueued native timer may still wake later.
-    debounce_task: Option<gpui::Task<()>>,
+    /// immediately. The already-enqueued timer may still wake later.
+    debounce_task: Option<fastab_overlay::Task<()>>,
     /// Keep explicit Show's argument visibility through same-input debounce
     /// follow-ups after the first displayed rows have consumed its Tab.
     explicit_show_pending: bool,
@@ -193,7 +192,7 @@ pub struct OverlayController {
     proxy: EventLoopProxy,
     jev: ai::JevRuntime,
     file_icons: Entity<file_icons::FileIconCache>,
-    _ai_observer: gpui::Subscription,
+    _ai_observer: fastab_overlay::Subscription,
 }
 
 impl OverlayController {
@@ -212,11 +211,10 @@ impl OverlayController {
         };
         self.file_icons.update(cx, |icons, cx| {
             if icons.prepare_visible(&input.cwd, &self.state, revision, range, cx) {
-                icons.finish_batch(&self.state, &self.handle, cx);
+                icons.finish_batch(&self.state, cx);
                 icons.load_requested(
                     &input.cwd,
                     self.state.downgrade(),
-                    self.handle.clone(),
                     self.generation.clone(),
                     generation,
                     cx,
@@ -248,7 +246,7 @@ impl OverlayController {
         let icon_generation = generation.clone();
         state.update(cx, |overlay, _cx| {
             overlay.on_visible_range = Some(Arc::new(move |range, revision| {
-                let _ = icon_proxy.send_event(Event::GpuiOverlayVisibleRows {
+                let _ = icon_proxy.send_event(Event::OverlayVisibleRows {
                     generation: icon_generation.load(Ordering::Relaxed),
                     revision,
                     range,
@@ -296,7 +294,7 @@ impl OverlayController {
             generation,
             layout_retry_token: AtomicU64::new(0),
             loading_owner: Arc::new(AtomicU64::new(NO_LOADING_OWNER)),
-            enabled: gpui_overlay_enabled()
+            enabled: overlay_enabled()
                 && !fastab_settings::settings::get_bool_or("autocomplete.disable", false)
                 && accessibility_enabled,
             disabled_by_accessibility: !accessibility_enabled,
@@ -515,7 +513,7 @@ impl OverlayController {
 
     fn set_enabled_sampled(&mut self, enabled: bool, accessibility_missing: Option<bool>, cx: &mut App) {
         let was_enabled = self.enabled;
-        self.enabled = enabled && gpui_overlay_enabled();
+        self.enabled = enabled && overlay_enabled();
         self.disabled_by_accessibility =
             !self.enabled && accessibility_missing.unwrap_or_else(accessibility_grant_missing);
         #[cfg(target_os = "macos")]
@@ -717,10 +715,10 @@ impl OverlayController {
             return;
         };
         let proxy = self.proxy.clone();
-        let executor = cx.background_executor().clone();
+        let executor = cx.executor().clone();
         cx.spawn(async move |_cx| {
             executor.timer(delay).await;
-            let _ = proxy.send_event(Event::GpuiOverlayRelayoutRetry {
+            let _ = proxy.send_event(Event::OverlayRelayoutRetry {
                 generation,
                 token,
                 attempt,
@@ -739,7 +737,7 @@ impl OverlayController {
             return;
         }
         // Hides and parks invalidate the token, but also check the live state
-        // before touching the GPUI window. This keeps a delayed event from
+        // before touching the window. This keeps a delayed event from
         // reopening or recreating a window that no longer needs placement.
         if !self.layout_retry_needed(false, cx) {
             self.cancel_layout_retry();
@@ -890,11 +888,11 @@ impl OverlayController {
         self.show_token = self.show_token.wrapping_add(1);
         let token = self.show_token;
         let proxy = self.proxy.clone();
-        let executor = cx.background_executor().clone();
+        let executor = cx.executor().clone();
         let deadline = ui_completion_deadline().saturating_add(LOADING_THRESHOLD);
         let expiry = cx.spawn(async move |_cx| {
             executor.timer(deadline).await;
-            let _ = proxy.send_event(Event::GpuiOverlayShowExpired { token });
+            let _ = proxy.send_event(Event::OverlayShowExpired { token });
         });
         self.show_intent = Some(ShowIntent {
             input,
@@ -1134,7 +1132,7 @@ impl OverlayController {
             {
                 // AX grant can land while the cached `enabled` flag is still false (notification
                 // lag). Re-read the live TCC flag so the first keystroke after granting works.
-                if gpui_overlay_enabled()
+                if overlay_enabled()
                     && !fastab_settings::settings::get_bool_or("autocomplete.disable", false)
                     && macos_utils::accessibility::accessibility_is_enabled()
                 {
@@ -1280,13 +1278,13 @@ impl OverlayController {
         };
         self.capture_jev_request_context(&request, session_id);
         // Submit before spawning: queue order is the input-event order, not
-        // whichever GPUI future happens to be polled first.
+        // whichever future happens to be polled first.
         let complete = self
             .engine
             .complete_for_session(SessionId::new(session_id.as_u128()), request);
         crate::heap_trim::note_activity();
         let proxy = self.proxy.clone();
-        let executor = cx.background_executor().clone();
+        let executor = cx.executor().clone();
 
         cx.spawn(async move |_cx| {
             futures::pin_mut!(complete);
@@ -1295,7 +1293,7 @@ impl OverlayController {
             let result = match futures::future::select(complete, timed).await {
                 futures::future::Either::Left((result, _)) => result,
                 futures::future::Either::Right((_, complete)) => {
-                    let _ = proxy.send_event(Event::GpuiOverlayLoading { generation });
+                    let _ = proxy.send_event(Event::OverlayLoading { generation });
                     // The user's own script budget bounds how long `···` is
                     // worth showing, but not the request: the engine already
                     // has a supervisor watchdog, and a result that lands after
@@ -1306,13 +1304,13 @@ impl OverlayController {
                     match futures::future::select(complete, deadline).await {
                         futures::future::Either::Left((result, _)) => result,
                         futures::future::Either::Right((_, complete)) => {
-                            let _ = proxy.send_event(Event::GpuiOverlayLoadingExpired { generation });
+                            let _ = proxy.send_event(Event::OverlayLoadingExpired { generation });
                             complete.await
                         },
                     }
                 },
             };
-            let _ = proxy.send_event(Event::GpuiOverlayComplete {
+            let _ = proxy.send_event(Event::OverlayComplete {
                 generation,
                 result,
                 session_id,
@@ -1438,7 +1436,7 @@ impl OverlayController {
                 !explicit_show,
                 cx,
             );
-            icons.finish_batch(&self.state, &self.handle, cx);
+            icons.finish_batch(&self.state, cx);
             if !self.state.read(cx).visible {
                 icons.schedule_idle(self.state.downgrade(), self.handle.clone(), cx);
             }
@@ -1496,10 +1494,10 @@ impl OverlayController {
     fn schedule_debounce(&mut self, delay_ms: u64, cx: &mut App) {
         let generation = self.generation.load(Ordering::Relaxed);
         let proxy = self.proxy.clone();
-        let executor = cx.background_executor().clone();
+        let executor = cx.executor().clone();
         self.debounce_task = Some(cx.spawn(async move |_cx| {
             executor.timer(Duration::from_millis(delay_ms)).await;
-            let _ = proxy.send_event(Event::GpuiOverlayDebouncedComplete {
+            let _ = proxy.send_event(Event::OverlayDebouncedComplete {
                 generation,
                 waited_ms: delay_ms,
             });
@@ -2119,7 +2117,7 @@ fn apply_settings(overlay: &mut OverlayState, previous_fuzzy_search: Option<bool
     );
     overlay.insert_space_automatically =
         fastab_settings::settings::get_bool_or("autocomplete.insertSpaceAutomatically", true);
-    overlay.title_overflow = fastab_gpui::TitleOverflow::parse(&fastab_settings::settings::get_string_or(
+    overlay.title_overflow = fastab_overlay::TitleOverflow::parse(&fastab_settings::settings::get_string_or(
         "autocomplete.overflow",
         "scroll".into(),
     ));
@@ -2237,7 +2235,7 @@ pub(crate) fn overlay_theme_by_name(name: &str) -> OverlayTheme {
         "light" => OverlayTheme::light(),
         "dark" => OverlayTheme::dark(),
         "system" => {
-            if fastab_gpui::system_appearance_is_dark() {
+            if fastab_overlay::system_appearance_is_dark() {
                 OverlayTheme::dark()
             } else {
                 OverlayTheme::light()
@@ -2403,23 +2401,11 @@ fn layout_retry_is_current(generation: u64, current_generation: u64, token: u64,
     generation == current_generation && token == current_token
 }
 
-/// Controller/outbox tests exercise native-unavailable handling. GPUI's test
-/// windows have no raw AppKit handle, so do not invoke the title-based fallback.
-#[cfg(test)]
-struct HeadlessOverlayWindows;
-
-#[cfg(test)]
-impl gpui::Global for HeadlessOverlayWindows {}
-
 fn ensure_overlay_window(
     slot: &Mutex<Option<OverlayHandle>>,
     state: &Entity<OverlayState>,
     cx: &mut App,
 ) -> Option<OverlayHandle> {
-    #[cfg(test)]
-    if cx.has_global::<HeadlessOverlayWindows>() {
-        return None;
-    }
     if let Some(handle) = *slot.lock().unwrap_or_else(|err| err.into_inner()) {
         return Some(handle);
     }
@@ -2489,7 +2475,7 @@ fn layout_overlay(
                 cx.notify();
             }
         });
-        match position_overlay(origin, size, &handle, cx) {
+        match position_overlay((origin.x, origin.y), (size.width, size.height), &handle, cx) {
             Ok(positioned) => positioned,
             Err(err) => {
                 warn!(%err, "overlay window update failed while positioning; clearing stale handle");
@@ -3435,26 +3421,16 @@ fn overlay_bounds(
     platform_state: &PlatformState,
     popout: bool,
     flip_height: f64,
-) -> (Point<Pixels>, Size<Pixels>, bool, bool) {
+) -> (LogicalPosition<f64>, LogicalSize<f64>, bool, bool) {
     match position {
         WindowPosition::Absolute(pos) => {
             let logical: LogicalPosition<f64> = match pos {
                 Position::Logical(p) => LogicalPosition::new(p.x, p.y),
                 Position::Physical(p) => p.to_logical(1.0),
             };
-            (
-                gpui::point(px(logical.x as f32), px(logical.y as f32)),
-                size(px(overlay_size.width as f32), px(overlay_size.height as f32)),
-                false,
-                false,
-            )
+            (logical, overlay_size, false, false)
         },
-        WindowPosition::Centered => (
-            gpui::point(px(120.), px(120.)),
-            size(px(overlay_size.width as f32), px(overlay_size.height as f32)),
-            false,
-            false,
-        ),
+        WindowPosition::Centered => (LogicalPosition::new(120.0, 120.0), overlay_size, false, false),
         WindowPosition::RelativeToCaret {
             caret_position,
             caret_size,
@@ -3497,12 +3473,7 @@ fn overlay_bounds(
                 flip_bottom,
                 popout,
             );
-            (
-                gpui::point(px(x as f32), px(y as f32)),
-                size(px(overlay_size.width as f32), px(overlay_size.height as f32)),
-                on_left,
-                is_above,
-            )
+            (LogicalPosition::new(x, y), overlay_size, on_left, is_above)
         },
     }
 }
@@ -3531,7 +3502,7 @@ fn place_overlay_at_caret(
     let constrained_to_screen = edges.is_some();
     if let Some((left, top, right, bottom)) = edges {
         if popout && x + overlay_width > right {
-            let shift = fastab_gpui::POPOUT_WIDTH as f64;
+            let shift = fastab_overlay::POPOUT_WIDTH as f64;
             x = (caret_x - shift).max(left);
             on_left = true;
         }
@@ -3603,8 +3574,9 @@ fn screen_edges_containing(screens: &[(f64, f64, f64, f64)], x: f64, y: f64) -> 
 mod tests {
     use super::*;
 
-    #[gpui::test]
-    fn insertion_prediction_retires_with_input_but_survives_hidden_echo(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn insertion_prediction_retires_with_input_but_survives_hidden_echo() {
+        let cx = &mut fastab_overlay::TestApp::default();
         use fastab_remote_ipc::figterm::{EditBuffer, FigtermSession};
 
         let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
@@ -3673,7 +3645,7 @@ mod tests {
             overlay.end_input(Uuid::new_v4(), cx);
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.advance_clock(Duration::from_secs(11));
         cx.run_until_parked();
         cx.update(|cx| {
             // A hidden window's grace does not end the terminal's input. Its
@@ -3713,10 +3685,11 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn delayed_input_cannot_restore_the_old_owner_after_host_accepts_focus(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn delayed_input_cannot_restore_the_old_owner_after_host_accepts_focus() {
+        let cx = &mut fastab_overlay::TestApp::default();
         use crate::event_loop::OverlayInput;
-        use crate::gpui_host::{dispatch_overlay_input, invalidate_overlay_input_focus};
+        use crate::host::{dispatch_overlay_input, invalidate_overlay_input_focus};
 
         let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
         let specs = tempfile::tempdir().unwrap();
@@ -3785,7 +3758,7 @@ mod tests {
         futures::executor::block_on(events.recv_queued())
             .unwrap()
             .dispatch(|event, _| {
-                let Event::GpuiOverlayInput(input) = event else {
+                let Event::OverlayInput(input) = event else {
                     panic!("old input")
                 };
                 cx.update(|cx| {
@@ -3799,7 +3772,7 @@ mod tests {
         futures::executor::block_on(events.recv_queued())
             .unwrap()
             .dispatch(|event, _| {
-                let Event::GpuiOverlayInput(input) = event else {
+                let Event::OverlayInput(input) = event else {
                     panic!("fresh input")
                 };
                 cx.update(|cx| {
@@ -3811,7 +3784,7 @@ mod tests {
         futures::executor::block_on(events.recv_queued())
             .unwrap()
             .dispatch(|event, _| {
-                let Event::GpuiOverlayInput(input) = event else {
+                let Event::OverlayInput(input) = event else {
                     panic!("old empty input")
                 };
                 cx.update(|cx| {
@@ -3826,10 +3799,11 @@ mod tests {
             });
     }
 
-    #[gpui::test]
-    fn a_background_redraw_of_an_unchanged_line_does_not_take_over(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn a_background_redraw_of_an_unchanged_line_does_not_take_over() {
+        let cx = &mut fastab_overlay::TestApp::default();
         use crate::event_loop::OverlayInput;
-        use crate::gpui_host::dispatch_overlay_input;
+        use crate::host::dispatch_overlay_input;
 
         let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
         let specs = tempfile::tempdir().unwrap();
@@ -3866,7 +3840,7 @@ mod tests {
                 futures::executor::block_on(events.recv_queued())
                     .unwrap()
                     .dispatch(|event, _| {
-                        if let Event::GpuiOverlayInput(input) = event {
+                        if let Event::OverlayInput(input) = event {
                             needs_caret =
                                 Some(cx.update(|cx| dispatch_overlay_input(&proxy, overlay, &input, &sessions, cx)));
                         }
@@ -3903,8 +3877,9 @@ mod tests {
         assert_eq!(overlay.last_input.lock().unwrap().as_ref().unwrap().buffer, "git s");
     }
 
-    #[gpui::test]
-    fn replaced_and_hidden_debounce_tasks_do_not_post_stale_events(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn replaced_and_hidden_debounce_tasks_do_not_post_stale_events() {
+        let cx = &mut fastab_overlay::TestApp::default();
         let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
         let specs = tempfile::tempdir().unwrap();
         let engine = EngineClient::spawn(specs.path().to_path_buf()).unwrap();
@@ -3919,12 +3894,12 @@ mod tests {
             overlay.schedule_debounce(100, cx);
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
         let generations: Vec<_> = events
             .try_iter()
             .filter_map(|event| match event {
-                Event::GpuiOverlayDebouncedComplete { generation, .. } => Some(generation),
+                Event::OverlayDebouncedComplete { generation, .. } => Some(generation),
                 _ => None,
             })
             .collect();
@@ -3934,18 +3909,19 @@ mod tests {
             overlay.hide(cx);
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(61));
+        cx.advance_clock(Duration::from_secs(61));
         cx.run_until_parked();
         assert!(
             events
                 .try_iter()
-                .all(|event| !matches!(event, Event::GpuiOverlayDebouncedComplete { .. }))
+                .all(|event| !matches!(event, Event::OverlayDebouncedComplete { .. }))
         );
         assert!(overlay.debounce_task.is_none());
     }
 
-    #[gpui::test]
-    fn hidden_argument_hints_do_not_recreate_an_idle_overlay(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn hidden_argument_hints_do_not_recreate_an_idle_overlay() {
+        let cx = &mut fastab_overlay::TestApp::default();
         let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
         let specs = tempfile::tempdir().unwrap();
         let engine = EngineClient::spawn(specs.path().to_path_buf()).unwrap();
@@ -3961,7 +3937,7 @@ mod tests {
             overlay
         });
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.advance_clock(Duration::from_secs(11));
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(overlay.handle.lock().unwrap().is_none());
@@ -3979,8 +3955,9 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn caret_and_input_lifecycle_release_engine_resources(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn caret_and_input_lifecycle_release_engine_resources() {
+        let cx = &mut fastab_overlay::TestApp::default();
         // Settings overrides are thread-local, but EngineClient has real
         // worker threads. Isolate their process-wide settings from both the
         // user's custom history commands and concurrently running UI tests.
@@ -4052,7 +4029,7 @@ mod tests {
             overlay.complete_buffer("tool ".into(), String::new(), 5, session, figterm_state.clone(), cx);
         };
         let refresh_settings = |overlay: &mut OverlayController, cx: &mut App| {
-            // The enabled branch of GpuiHost's ReloadCredentials handler.
+            // The enabled branch of the host's ReloadCredentials handler.
             overlay.apply_theme(cx);
             overlay.set_enabled(true, cx);
             overlay.recomplete(cx);
@@ -4491,7 +4468,7 @@ mod tests {
     #[test]
     fn common_prefix_of_nested_paths() {
         assert_eq!(
-            fastab_gpui::longest_common_prefix(&["src/main.rs", "src/mod.rs"]),
+            fastab_overlay::longest_common_prefix(&["src/main.rs", "src/mod.rs"]),
             "src/m"
         );
     }
@@ -5069,7 +5046,7 @@ mod tests {
 
     #[test]
     fn popout_flips_to_the_left_when_the_combined_width_overflows() {
-        let popout_shift = fastab_gpui::POPOUT_WIDTH as f64;
+        let popout_shift = fastab_overlay::POPOUT_WIDTH as f64;
         let width = 328.0 + popout_shift;
         let (x, _, on_left, _) = place_overlay_at_caret(
             400.0,

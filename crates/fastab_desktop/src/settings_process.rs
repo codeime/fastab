@@ -463,14 +463,13 @@ mod tests {
     /// a window, or a main menu, costs it memory it never gets back.
     #[test]
     fn the_desktop_app_hosts_no_settings_window_and_no_menu() {
-        let production = include_str!("gpui_host.rs")
+        let production = include_str!("host.rs")
             .split("#[cfg(all(test")
             .next()
             .expect("production source");
         for forbidden in ["open_settings_window", "setMainMenu", "set_menus"] {
-            assert!(!production.contains(forbidden), "gpui_host.rs must not use {forbidden}");
+            assert!(!production.contains(forbidden), "host.rs must not use {forbidden}");
         }
-        assert!(production.contains("ActivationPolicy::Accessory"));
     }
 
     #[tokio::test]

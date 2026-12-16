@@ -1,6 +1,6 @@
-//! Event-loop types used by `fastab_desktop` after the process host moved from tao to GPUI.
+//! Event-loop types used by `fastab_desktop` after the process host moved from tao to its own loop.
 //!
-//! Background tasks (IPC, accessibility, tray) still post [`crate::event::Event`]s. The GPUI
+//! Background tasks (IPC, accessibility, tray) still post [`crate::event::Event`]s. The
 //! application drains them on the AppKit main thread. This replaces `tao::event_loop::EventLoopProxy`
 //! so the rest of the crate can keep calling `send_event`.
 
@@ -12,7 +12,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::event::Event;
 
-/// Error returned when the GPUI host has shut down and can no longer accept events.
+/// Error returned when the UI host has shut down and can no longer accept events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EventLoopClosed;
 
@@ -341,7 +341,7 @@ impl EventLoopProxy {
             budget: &self.budget,
             bytes,
         };
-        // Some callers run on GPUI's foreground executor. Never consume a
+        // Some callers run on the UI thread. Never consume a
         // Tokio cooperative budget there, even if the native loop is entered
         // by a future caller from inside Runtime::block_on.
         let (slot, payload) = tokio::task::unconstrained(async {
@@ -413,7 +413,7 @@ impl EventLoopProxy {
             .map_err(|_err| EventAdmissionError::Closed)
     }
 
-    /// Post an event to the GPUI host.
+    /// Post an event to the UI host.
     pub fn send_event(&self, event: Event) -> Result<(), EventLoopClosed> {
         // Every control, focus, caret, result and settings event is a barrier.
         // Serialize the barrier and enqueue with the input admission below.
@@ -467,7 +467,7 @@ impl EventLoopProxy {
         *pending = Arc::downgrade(&queued);
         self.tx
             .send(QueuedEvent {
-                event: Event::GpuiOverlayInput(queued),
+                event: Event::OverlayInput(queued),
                 admission,
                 sequence,
             })
@@ -528,7 +528,7 @@ mod tests {
     #[tokio::test]
     async fn ingress_holds_admission_through_dispatch_without_blocking_sync_controls() {
         let (proxy, rx) = channel();
-        let end = || Event::GpuiOverlayEndInput {
+        let end = || Event::OverlayEndInput {
             session_id: uuid::Uuid::nil(),
         };
         for _ in 0..ASYNC_EVENT_LIMIT {
@@ -551,10 +551,10 @@ mod tests {
         assert_eq!(proxy.diagnostics().async_events, ASYNC_EVENT_LIMIT);
         assert_eq!(proxy.diagnostics().async_waiters, 0);
         for _ in 1..ASYNC_EVENT_LIMIT {
-            assert!(matches!(rx.recv().unwrap(), Event::GpuiOverlayEndInput { .. }));
+            assert!(matches!(rx.recv().unwrap(), Event::OverlayEndInput { .. }));
         }
         assert!(matches!(rx.recv().unwrap(), Event::ReloadAccessibility));
-        assert!(matches!(rx.recv().unwrap(), Event::GpuiOverlayEndInput { .. }));
+        assert!(matches!(rx.recv().unwrap(), Event::OverlayEndInput { .. }));
         assert_eq!(proxy.diagnostics().async_events, 0);
         assert_eq!(proxy.diagnostics().sync_events, 0);
     }
@@ -588,7 +588,7 @@ mod tests {
         proxy.send_overlay_input_async(input("git ")).await.unwrap();
         proxy.send_overlay_input_async(input("git c")).await.unwrap();
         proxy
-            .send_event_async(Event::GpuiOverlayEndInput {
+            .send_event_async(Event::OverlayEndInput {
                 session_id: uuid::Uuid::nil(),
             })
             .await
@@ -600,8 +600,8 @@ mod tests {
         assert_eq!(proxy.diagnostics().async_events, 6);
         for expected in [Some("git "), Some("git c"), None, Some("git c"), Some(" "), Some(" ")] {
             match (expected, rx.recv().unwrap()) {
-                (Some(expected), Event::GpuiOverlayInput(queued)) => assert_eq!(queued.take(), Some(input(expected))),
-                (None, Event::GpuiOverlayEndInput { .. }) => {},
+                (Some(expected), Event::OverlayInput(queued)) => assert_eq!(queued.take(), Some(input(expected))),
+                (None, Event::OverlayEndInput { .. }) => {},
                 _ => panic!("input/control order changed"),
             }
         }
@@ -656,7 +656,7 @@ mod tests {
             });
             for expected in [None, Some("git "), Some("git c")] {
                 rx.recv_queued().await.unwrap().dispatch(|event, _| {
-                    let Event::GpuiOverlayInput(queued) = event else {
+                    let Event::OverlayInput(queued) = event else {
                         panic!("expected input");
                     };
                     let expected = expected.map(|text| OverlayInputDispatch::Complete(input(text)));
@@ -694,7 +694,7 @@ mod tests {
         // ordinary caret path calls accept_input_focus.
         assert!(matches!(rx.recv().unwrap(), Event::PlatformBoundEvent(_)));
         assert!(matches!(rx.recv().unwrap(), Event::WindowEvent { .. }));
-        let Event::GpuiOverlayInput(queued) = rx.recv().unwrap() else {
+        let Event::OverlayInput(queued) = rx.recv().unwrap() else {
             panic!("expected input");
         };
         assert_eq!(
@@ -716,7 +716,7 @@ mod tests {
             .await
             .unwrap();
         proxy
-            .send_event_async(Event::GpuiOverlayEndInput {
+            .send_event_async(Event::OverlayEndInput {
                 session_id: uuid::Uuid::nil(),
             })
             .await
@@ -725,21 +725,21 @@ mod tests {
             .await
             .unwrap()
             .dispatch(|_, sequence| proxy.accept_input_focus(sequence));
-        let Event::GpuiOverlayInput(fresh) = rx.recv().unwrap() else {
+        let Event::OverlayInput(fresh) = rx.recv().unwrap() else {
             panic!("fresh input")
         };
         assert!(matches!(
             proxy.take_overlay_input(&fresh),
             Some(OverlayInputDispatch::Complete(_))
         ));
-        let Event::GpuiOverlayInput(empty) = rx.recv().unwrap() else {
+        let Event::OverlayInput(empty) = rx.recv().unwrap() else {
             panic!("empty input")
         };
         assert_eq!(
             proxy.take_overlay_input(&empty),
             Some(OverlayInputDispatch::EndInput(uuid::Uuid::nil()))
         );
-        assert!(matches!(rx.recv().unwrap(), Event::GpuiOverlayEndInput { .. }));
+        assert!(matches!(rx.recv().unwrap(), Event::OverlayEndInput { .. }));
         assert_eq!(proxy.diagnostics().async_events, 0);
     }
 
@@ -776,7 +776,7 @@ mod tests {
             proxy.send_overlay_input(input("git ")).unwrap();
         }
         assert_eq!(rx.len(), 1);
-        let Event::GpuiOverlayInput(queued) = rx.recv().unwrap() else {
+        let Event::OverlayInput(queued) = rx.recv().unwrap() else {
             panic!("input")
         };
         assert_eq!(queued.take(), Some(input("git ")));
@@ -793,7 +793,7 @@ mod tests {
         let (proxy, rx) = channel();
         proxy.send_overlay_input(input("git ")).unwrap();
         proxy
-            .send_event(Event::GpuiOverlayEndInput {
+            .send_event(Event::OverlayEndInput {
                 session_id: uuid::Uuid::nil(),
             })
             .unwrap();
@@ -805,8 +805,8 @@ mod tests {
         other.session_id = uuid::Uuid::new_v4();
         proxy.send_overlay_input(other).unwrap();
         assert_eq!(rx.len(), 7);
-        assert!(matches!(rx.recv().unwrap(), Event::GpuiOverlayInput(_)));
-        assert!(matches!(rx.recv().unwrap(), Event::GpuiOverlayEndInput { .. }));
+        assert!(matches!(rx.recv().unwrap(), Event::OverlayInput(_)));
+        assert!(matches!(rx.recv().unwrap(), Event::OverlayEndInput { .. }));
         drop(rx);
         assert_eq!(proxy.send_overlay_input(input("other")), Err(EventLoopClosed));
     }

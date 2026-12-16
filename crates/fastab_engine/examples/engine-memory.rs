@@ -2,7 +2,7 @@
 //!
 //!     cargo run --profile dist -p fastab_engine --example engine-memory -- bundle/specs-ir
 //!
-//! Engine only: no window, no GPUI, no AppKit, so a difference between two
+//! Engine only: no window, no AppKit, so a difference between two
 //! builds is the engine's. Requests come from zsh with HOME on a scratch
 //! directory holding a 10,000-command `.zsh_history` (empty with
 //! `--no-history`), one keystroke at a time, with the engine retiring its caches
