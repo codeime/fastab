@@ -274,7 +274,7 @@ impl OverlayController {
         let handle = Arc::new(Mutex::new(None));
         let configured_fuzzy_search = state.read(cx).fuzzy_search;
         let accessibility_enabled = PlatformState::accessibility_is_enabled().unwrap_or(true);
-        let mut controller = Self {
+        Ok(Self {
             state,
             handle,
             engine,
@@ -304,8 +304,7 @@ impl OverlayController {
             self_insertion: Arc::new(Mutex::new(None)),
             proxy,
             file_icons: cx.new(|_| file_icons::FileIconCache::default()),
-        };
-        Ok(controller)
+        })
     }
 
     fn ensure_window(&mut self, cx: &mut App) -> Option<OverlayHandle> {

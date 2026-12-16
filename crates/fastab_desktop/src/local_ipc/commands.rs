@@ -13,7 +13,7 @@ use fastab_remote_ipc::figterm::FigtermState;
 use fastab_settings::StateProvider;
 use fastab_settings::settings::SettingsProvider;
 use tao::event_loop::ControlFlow;
-use tracing::{debug, error};
+use tracing::error;
 
 use super::{LocalResponse, LocalResult};
 use crate::event::{Event, WindowEvent};
