@@ -21,7 +21,7 @@ use macos_utils::accessibility::accessibility_is_enabled;
 use macos_utils::caret_position::{CaretPosition, CaretQueryError, get_caret_position, get_terminal_caret_position};
 use macos_utils::window_server::{AX_MESSAGING_TIMEOUT_SECONDS, ApplicationSpecifier, CGWindowLevelForKey, UIElement};
 use macos_utils::{NotificationCenter, WindowServer, WindowServerEvent};
-use objc::runtime::{BOOL, Class};
+use objc::runtime::Class;
 use objc::{msg_send, sel, sel_impl};
 use objc2_foundation::{NSDictionary, NSOperationQueue, ns_string};
 use serde::Serialize;

@@ -327,6 +327,8 @@ jobs:
           set -euo pipefail
           test_log="$(mktemp)"
           trap 'rm -f "$test_log"' EXIT
+          export POPUP_SNAPSHOT_DIR="$RUNNER_TEMP/popup"
+          mkdir -p "$POPUP_SNAPSHOT_DIR"
           status=0
           cargo test --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 2>&1 | tee "$test_log" || status=$?
           if [ "$status" -ne 0 ]; then
@@ -334,6 +336,15 @@ jobs:
             python3 scripts/annotate-ci-failure.py cargo-test "$test_log" || true
             exit "$status"
           fi
+
+      # What the popup's drawing tests drew. An annotation is readable without the
+      # login that logs and artifacts need: decode its base64 to look at it.
+      - name: Show the popup
+        continue-on-error: true
+        run: |
+          for picture in "$RUNNER_TEMP"/popup/*.png; do
+            echo "::notice title=popup $(basename "$picture")::$(base64 -i "$picture" | tr -d '\n')"
+          done
 
       - name: Replay completion resource lifecycle in one process
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check
