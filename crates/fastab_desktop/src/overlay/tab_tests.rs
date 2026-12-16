@@ -411,7 +411,11 @@ fn rejected_insert_clears_prediction_and_does_not_advance_intercept_state() {
     cx.update(|cx| {
         let mut controller = OverlayController::start(cx, engine, proxy, figterm.clone(), platform).unwrap();
         controller.set_session(session);
-        *controller.self_insertion.lock().unwrap() = Some("old prediction".into());
+        *controller.self_insertion.lock().unwrap() = Some(SelfInsertion {
+            before: String::new(),
+            expected: "old prediction".into(),
+            at: std::time::Instant::now(),
+        });
         assert!(!controller.insert_text("x", 0, false, &figterm, cx));
         assert!(controller.self_insertion.lock().unwrap().is_none());
         set_intercept_flags(&figterm, session, true, true);

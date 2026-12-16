@@ -92,6 +92,45 @@ enum CompletionDisplayState {
     WaitingForCaret,
 }
 
+/// How long the shell may take to type what we inserted.
+const INSERTION_ARRIVAL: Duration = Duration::from_secs(1);
+
+/// Text we sent to the shell. A long one is reported in pieces, because fterm
+/// waits only 16 ms for the whole. Taken as typing, a piece would open the list on
+/// half a word, or pass for a paste and close it.
+struct SelfInsertion {
+    before: String,
+    expected: String,
+    at: std::time::Instant,
+}
+
+/// What a reported line is to the insertion before it.
+#[derive(Debug, PartialEq, Eq)]
+enum Reported {
+    Piece,
+    /// All of it, and perhaps what the user typed since.
+    Whole,
+    SomethingElse,
+}
+
+impl SelfInsertion {
+    /// What was typed is first deleted, then the new text appears from the left.
+    fn reported(&self, line: &str) -> Reported {
+        if line.starts_with(&self.expected) {
+            return Reported::Whole;
+        }
+        let on_the_way = !line.trim().is_empty()
+            && self.before != self.expected
+            && self.at.elapsed() < INSERTION_ARRIVAL
+            && (self.before.starts_with(line) || self.expected.starts_with(line));
+        if on_the_way {
+            Reported::Piece
+        } else {
+            Reported::SomethingElse
+        }
+    }
+}
+
 /// Explicit visibility requests are independent of retained rows and caret state.
 /// A Tab intent belongs to one exact input; it must never accept a newer result.
 struct ShowIntent {
@@ -184,10 +223,8 @@ pub struct OverlayController {
     /// The raw key fterm handed over may go back to the shell when those rows
     /// turn out to have nothing to act on.
     pending_insert_action: Option<(String, LastInput, Option<String>)>,
-    /// Buffer we expect the shell to report back after our own insertion.
-    /// Stands in for the legacy `justInserted` flag, which kept the paste
-    /// heuristic from mistaking an accepted completion for a paste.
-    self_insertion: Arc<Mutex<Option<String>>>,
+    /// Our own insertion, until the shell has reported all of it.
+    self_insertion: Arc<Mutex<Option<SelfInsertion>>>,
     proxy: EventLoopProxy,
     file_icons: Entity<file_icons::FileIconCache>,
 }
@@ -381,7 +418,7 @@ impl OverlayController {
         *self.last_input.lock().unwrap_or_else(|err| err.into_inner()) = None;
     }
 
-    fn take_self_insertion(&self) -> Option<String> {
+    fn take_self_insertion(&self) -> Option<SelfInsertion> {
         self.self_insertion.lock().unwrap_or_else(|err| err.into_inner()).take()
     }
 
@@ -1050,6 +1087,7 @@ impl OverlayController {
         }
         let switched_session = self.set_session(session_id);
         if switched_session {
+            self.take_self_insertion();
             // Do not expose rows, one-shot insertion state, or a caret from
             // the previously focused terminal while the new request runs.
             self.state.update(cx, |overlay, cx| {
@@ -1060,6 +1098,22 @@ impl OverlayController {
             self.park_window(cx);
             set_intercept(&figterm_state, session_id, false, false);
         }
+        // A recomputation asks about the line as it was last reported, which says
+        // nothing about an insertion on its way.
+        let inserted = if force {
+            None
+        } else {
+            let mut insertion = self.self_insertion.lock().unwrap_or_else(|err| err.into_inner());
+            match insertion.as_ref().map(|insertion| insertion.reported(&buffer)) {
+                Some(Reported::Piece) => return,
+                Some(Reported::Whole) => insertion.take().map(|insertion| insertion.expected),
+                Some(Reported::SomethingElse) => {
+                    *insertion = None;
+                    None
+                },
+                None => None,
+            }
+        };
         let next_input = LastInput {
             buffer: buffer.clone(),
             cwd: cwd.clone(),
@@ -1094,7 +1148,8 @@ impl OverlayController {
         let previous_buffer = previous_input
             .filter(|input| input.session_id == session_id)
             .map(|input| input.buffer);
-        let self_inserted = self.take_self_insertion().is_some_and(|predicted| predicted == buffer);
+        // What we inserted is neither typing nor a paste.
+        let typed_from = inserted.or_else(|| previous_buffer.clone());
         #[cfg(target_os = "macos")]
         let terminal_disabled = self.platform_state.inner().terminal_completion_disabled();
         #[cfg(not(target_os = "macos"))]
@@ -1163,9 +1218,8 @@ impl OverlayController {
         // suggestions. Either way the next real keystroke shows the list again.
         // These also downgrade Esc's `HIDDEN_UNTIL_SHOWN` so a later keystroke
         // can show; leaving `suppress_until_shown` set would latch forever.
-        if let Some(previous) = previous_buffer.as_deref()
-            && (backspaced_to_new_token(previous, &buffer)
-                || (!self_inserted && large_buffer_change(previous, &buffer)))
+        if let Some(previous) = typed_from.as_deref()
+            && (backspaced_to_new_token(previous, &buffer) || large_buffer_change(previous, &buffer))
         {
             self.hide_until_keypress(cx);
             self.sync_intercept(&figterm_state, cx);
@@ -1920,13 +1974,11 @@ impl OverlayController {
         if inserted && changed_buffer && should_suppress {
             let predicted = input_before_accept.as_ref().and_then(|(buffer, cursor)| {
                 let offset = offset.unwrap_or_default();
-                let (expected, _) =
-                    predicted_buffer_after_insert_with_offset(buffer, *cursor, &insertion, deletion, offset)?;
-                Some((buffer.clone(), expected))
+                predicted_buffer_after_insert_with_offset(buffer, *cursor, &insertion, deletion, offset)
             });
-            if let Some((before, expected)) = predicted {
+            if let Some((line, _)) = predicted {
                 self.state.update(cx, |overlay, cx| {
-                    overlay.mark_accepted(before, expected);
+                    overlay.mark_accepted(line);
                     cx.notify();
                 });
             } else {
@@ -1940,7 +1992,7 @@ impl OverlayController {
         } else if inserted && !changed_buffer {
             if let Some((buffer, _)) = input_before_accept {
                 self.state.update(cx, |overlay, cx| {
-                    overlay.mark_accepted(buffer.clone(), buffer);
+                    overlay.mark_accepted(buffer);
                     cx.notify();
                 });
             }
@@ -1973,18 +2025,17 @@ impl OverlayController {
             return false;
         };
         let snapshot = self.current_input_snapshot();
-        *self.self_insertion.lock().unwrap_or_else(|err| err.into_inner()) = snapshot
-            .as_ref()
-            .and_then(|(buffer, cursor)| {
-                predicted_buffer_after_insert_with_offset(
-                    buffer,
-                    *cursor,
-                    insertion,
-                    deletion,
-                    offset.unwrap_or_default(),
-                )
-            })
-            .map(|(predicted, _)| predicted);
+        *self.self_insertion.lock().unwrap_or_else(|err| err.into_inner()) =
+            snapshot.as_ref().and_then(|(buffer, cursor)| {
+                let offset = offset.unwrap_or_default();
+                let (expected, _) =
+                    predicted_buffer_after_insert_with_offset(buffer, *cursor, insertion, deletion, offset)?;
+                Some(SelfInsertion {
+                    before: buffer.clone(),
+                    expected,
+                    at: std::time::Instant::now(),
+                })
+            });
         let insertion_buffer = snapshot.map(|(buffer, _)| buffer);
         let sent = figterm_state.with(&session_id, |session| {
             session.send(FigtermCommand::InsertText {
@@ -3573,7 +3624,12 @@ mod tests {
             assert_eq!(inserts[0].insertion.as_deref(), Some("_accepted"));
             assert_eq!(inserts[0].insertion_buffer.as_deref(), Some(buffer.as_str()));
             assert_eq!(
-                overlay.self_insertion.lock().unwrap().as_deref(),
+                overlay
+                    .self_insertion
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|insertion| insertion.expected.as_str()),
                 Some(predicted.as_str())
             );
         };
@@ -3590,7 +3646,12 @@ mod tests {
             // A hidden window's grace does not end the terminal's input. Its
             // delayed echo still needs the paste-heuristic exemption.
             assert_eq!(
-                overlay.self_insertion.lock().unwrap().as_deref(),
+                overlay
+                    .self_insertion
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|insertion| insertion.expected.as_str()),
                 Some(predicted.as_str())
             );
             overlay.complete_buffer(
@@ -4325,12 +4386,44 @@ mod tests {
     }
 
     #[test]
+    fn an_insertion_is_told_from_typing_whatever_pieces_it_comes_in() {
+        let insertion = SelfInsertion {
+            before: "git c".into(),
+            expected: "git checkout ".into(),
+            at: std::time::Instant::now(),
+        };
+        for piece in ["git c", "git ", "git che", "git checkout"] {
+            assert_eq!(insertion.reported(piece), Reported::Piece, "{piece}");
+        }
+        assert_eq!(insertion.reported("git checkout "), Reported::Whole);
+        // The user may be faster than the report.
+        assert_eq!(insertion.reported("git checkout m"), Reported::Whole);
+        // A new prompt, or another command.
+        assert_eq!(insertion.reported(""), Reported::SomethingElse);
+        assert_eq!(insertion.reported("git commit"), Reported::SomethingElse);
+
+        let late = SelfInsertion {
+            at: std::time::Instant::now().checked_sub(INSERTION_ARRIVAL).unwrap(),
+            ..insertion
+        };
+        assert_eq!(late.reported("git che"), Reported::SomethingElse);
+        assert_eq!(late.reported("git checkout "), Reported::Whole);
+
+        let nothing_new = SelfInsertion {
+            before: "git add .".into(),
+            expected: "git add .".into(),
+            at: std::time::Instant::now(),
+        };
+        assert_eq!(nothing_new.reported("git add "), Reported::SomethingElse);
+    }
+
+    #[test]
     fn predicted_suppression_does_not_swallow_a_later_input_without_ack() {
         let Some((expected, _)) = predicted_buffer_after_insert("git co", 6, "mmit", 0) else {
             panic!("expected a predictable insertion");
         };
         let mut overlay = OverlayState::new();
-        overlay.mark_accepted("git co".into(), expected);
+        overlay.mark_accepted(expected);
         assert!(!overlay.take_suppress_completion_for("git commitx"));
         assert!(!overlay.take_suppress_completion_for("git commit"));
     }
