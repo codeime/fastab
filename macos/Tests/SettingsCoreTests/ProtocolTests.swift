@@ -37,9 +37,7 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(hello.accessibilityHint, Localized(en: "hint", zh: "提示"))
         XCTAssertEqual(hello.links.issues, "https://example.com/issues")
         XCTAssertEqual(hello.themes.map(\.id), ["system", "nord"])
-        XCTAssertNil(hello.themes[0].chrome)
         XCTAssertEqual(hello.themes[1].appearance, .dark)
-        XCTAssertEqual(hello.themes[1].chrome?.accent, 8)
         XCTAssertEqual(hello.themes[1].popup?.selectedText, 6)
     }
 

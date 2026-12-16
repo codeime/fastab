@@ -124,6 +124,6 @@ CI 没有辅助功能授权和真实终端，以下由人在安装版上完成�
 | **IME 被替换，已打开终端丢光标** | `MACOSX_DEPLOYMENT_TARGET`、workspace `[profile]`、编译器版本和锁定依赖都计入 IME 的 `FastabCodeDigest`。Rust 的部署目标保持 12.0，只把 app 的 `LSMinimumSystemVersion` 提到 13.0。改 profile 或升级工具链前先确认 digest 影响。 |
 | **旧主进程启动新设置应用** | 安装中途两端可能版本不一致。协议带版本号，不匹配时窗口提示重新启动 Fastab。 |
 | **设置应用卡死或主进程退出** | 连接即生命周期：EOF 后退出，主线程卡住时 2 秒后强制退出。 |
-| **界面主题的原生化差异** | SwiftUI 卡片由系统绘制，具名主题只设置深浅色、强调色和窗口背景，不再逐像素复刻 GPUI 配色。这是有意的差异。 |
+| **界面主题的原生化差异** | 设置窗口只有跟随系统、浅色、深色三种，不再提供具名主题（2026-12-16，按用户要求）。以前选过具名主题的，按它的深浅显示。补全列表的主题不受影响。 |
 | **弹窗抢焦点、跨 Space 闪烁**（Phase 2） | 沿用 已验证的 `NSPanel` 样式、`collectionBehavior`、`orderFrontRegardless` 与窗口层级。 |
 | **本地禁止编译** | Rust 与 Swift 都由 `macos-26` CI 编译；本地只做源码、格式和 `git diff --check` 检查。 |

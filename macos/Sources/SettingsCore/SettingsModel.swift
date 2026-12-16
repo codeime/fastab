@@ -218,8 +218,9 @@ public final class SettingsModel: ObservableObject {
         isChinese ? zh : en
     }
 
-    public var theme: Theme? {
-        theme(named: string("dashboard.theme"))
+    /// This window's own, which the completion list's themes do not change.
+    public var appearance: Theme.Appearance {
+        Theme.Appearance(rawValue: string("dashboard.theme")) ?? .system
     }
 
     public func theme(named id: String) -> Theme? {

@@ -33,7 +33,12 @@ struct GeneralPage: View {
                 (.theme, .purple), model.text("Window Theme", "窗口主题"),
                 model.text("For this window; the list has its own", "只影响设置窗口，补全列表另有主题")
             ) {
-                ThemeMenu(title: model.text("Window Theme", "窗口主题"), key: "dashboard.theme")
+                Segments(
+                    title: model.text("Window Theme", "窗口主题"),
+                    choices: [
+                        ("system", model.text("System", "跟随系统")), ("light", model.text("Light", "浅色")),
+                        ("dark", model.text("Dark", "深色")),
+                    ], selection: model.choice("dashboard.theme"))
             }
         }
     }

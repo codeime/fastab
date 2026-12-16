@@ -78,12 +78,6 @@ public struct Theme: Decodable, Equatable, Sendable, Identifiable {
         case system, light, dark
     }
 
-    /// The surfaces this app paints itself; the rest of `chrome` is the system's.
-    public struct Chrome: Decodable, Equatable, Sendable {
-        public let bg: UInt32
-        public let accent: UInt32
-    }
-
     public struct Popup: Decodable, Equatable, Sendable {
         public let background: UInt32
         public let border: UInt32
@@ -96,7 +90,6 @@ public struct Theme: Decodable, Equatable, Sendable, Identifiable {
     public let id: String
     public let name: Localized
     public let appearance: Appearance
-    public let chrome: Chrome?
     public let popup: Popup?
 }
 

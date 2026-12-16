@@ -17,9 +17,6 @@ extension Image {
 }
 
 extension SettingsModel {
-    /// A named theme's accent; the system's otherwise.
-    var accent: Color? { theme?.chrome.map { Color(rgb: $0.accent) } }
-
     func toggle(_ key: String, inverted: Bool = false) -> Binding<Bool> {
         Binding(
             get: { self.bool(key) != inverted },

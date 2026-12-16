@@ -56,7 +56,7 @@ struct UpdatesPage: View {
         switch phase {
         case .idle, .checking: .secondary
         case .upToDate: .green
-        case .available, .downloading, .installing: model.accent ?? .accentColor
+        case .available, .downloading, .installing: .accentColor
         case .failed: .red
         }
     }

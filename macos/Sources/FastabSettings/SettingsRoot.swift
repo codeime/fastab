@@ -17,7 +17,6 @@ struct SettingsRoot: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .tint(model.accent)
     }
 }
 

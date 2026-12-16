@@ -48,7 +48,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
     /// Follows the language, the theme and the page on show.
     func refresh() {
-        window.apply(model.theme)
+        window.apply(model.appearance)
         switch model.screen {
         case .checking:
             // Guess the page that follows, so that it usually need not resize.
@@ -172,15 +172,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 }
 
 extension NSWindow {
-    /// The interface theme: light or dark, and a named one's background.
-    func apply(_ theme: Theme?) {
+    func apply(_ chosen: Theme.Appearance) {
         appearance =
-            switch theme?.appearance {
+            switch chosen {
             case .light: NSAppearance(named: .aqua)
             case .dark: NSAppearance(named: .darkAqua)
-            case .system, nil: nil
+            case .system: nil
             }
-        backgroundColor = theme?.chrome.map { NSColor(Color(rgb: $0.bg)) } ?? .windowBackgroundColor
     }
 
     /// How tall `view` is at `width`, whatever the window's own size is now.

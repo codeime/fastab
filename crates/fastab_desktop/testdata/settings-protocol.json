@@ -15,31 +15,12 @@
           "id": "system",
           "name": { "en": "System", "zh": "跟随系统" },
           "appearance": "system",
-          "chrome": null,
           "popup": null
         },
         {
           "id": "nord",
           "name": { "en": "Nord", "zh": "Nord" },
           "appearance": "dark",
-          "chrome": {
-            "bg": 1,
-            "sidebar": 2,
-            "sidebarBorder": 3,
-            "text": 4,
-            "muted": 5,
-            "card": 6,
-            "separator": 7,
-            "accent": 8,
-            "accentText": 9,
-            "trackOff": 10,
-            "selection": 11,
-            "success": 12,
-            "successBg": 13,
-            "warning": 14,
-            "warningBg": 15,
-            "danger": 16
-          },
           "popup": { "background": 1, "border": 2, "text": 3, "muted": 4, "selected": 5, "selectedText": 6 }
         }
       ]

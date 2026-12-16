@@ -27,7 +27,7 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
         let window = self.window ?? makeWindow()
         self.window = window
         window.title = model.text("Software Update", "软件更新")
-        window.apply(model.theme)
+        window.apply(model.appearance)
         window.standardWindowButton(.closeButton)?.isEnabled = model.mayCloseUpdate
 
         let height = window.fittingHeight(UpdatePrompt().environmentObject(model), width: Self.width)

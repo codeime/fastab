@@ -30,7 +30,6 @@ struct UpdatePrompt: View {
         .padding(.horizontal, 24)
         .padding(.bottom, 22)
         .frame(width: 480)
-        .tint(model.accent)
     }
 
     private var phase: UpdateStatus.Phase { model.state?.update.phase ?? .checking }

@@ -26,7 +26,7 @@ use crate::event::Event;
 use crate::permissions::{
     self, PermId, PermReady, PermissionMergeState, PermissionSnapshot, merge_permission_snapshot,
 };
-use crate::settings_theme::{Chrome, THEMES, ThemeAppearance, named_chrome};
+use crate::settings_theme::{THEMES, ThemeAppearance};
 use crate::update::{self, ReleaseInfo, StagedApp, UpdateState};
 
 /// Raised when a message changes in a way an older window could not read. Both
@@ -44,13 +44,15 @@ enum Kind {
     Choice(&'static str, &'static [&'static str]),
     /// One of [`THEMES`].
     Theme(&'static str),
+    /// This window's own look: the system's, light or dark.
+    Appearance,
     /// Free text; empty removes the preference.
     Text,
 }
 
 /// Everything the window shows. A key that is not here cannot be written by it.
 const SETTINGS: &[(&str, Kind)] = &[
-    ("dashboard.theme", Kind::Theme("system")),
+    ("dashboard.theme", Kind::Appearance),
     ("dashboard.language", Kind::Choice("system", &["system", "en", "zh-CN"])),
     ("autocomplete.theme", Kind::Theme("github-dark")),
     ("autocomplete.fontFamily", Kind::Text),
@@ -113,6 +115,9 @@ impl Kind {
             Self::Choice(default, _) | Self::Theme(default) => {
                 settings::get_string_or(key, (*default).to_owned()).into()
             },
+            Self::Appearance => appearance_of(&settings::get_string_or(key, String::new()))
+                .name()
+                .into(),
             Self::Text => settings::get_string_or(key, String::new()).into(),
         }
     }
@@ -127,11 +132,21 @@ impl Kind {
                 let id = value.as_str()?;
                 THEMES.iter().any(|theme| theme.id == id).then(|| value.clone())
             },
+            Self::Appearance => (appearance_of(value.as_str()?).name() == value.as_str()?).then(|| value.clone()),
             Self::Text => value
                 .as_str()
                 .map(|text| if text.is_empty() { Value::Null } else { value.clone() }),
         }
     }
+}
+
+/// The window offered the named themes too until 2.0.0-beta.4; one of those that
+/// is still stored leaves its light or dark look.
+fn appearance_of(theme: &str) -> ThemeAppearance {
+    THEMES
+        .iter()
+        .find(|known| known.id.eq_ignore_ascii_case(theme))
+        .map_or(ThemeAppearance::System, |known| known.appearance)
 }
 
 fn read_settings() -> Map<String, Value> {
@@ -210,8 +225,6 @@ struct Theme {
     id: String,
     name: Localized,
     appearance: &'static str,
-    /// The window's surfaces; the system's own for a built-in theme.
-    chrome: Option<Chrome>,
     /// The completion list's colors; the window picks light or dark for `system`.
     popup: Option<Popup>,
 }
@@ -346,12 +359,7 @@ fn hello() -> Hello {
                     en: theme.label_en.to_owned(),
                     zh: theme.label_zh.to_owned(),
                 },
-                appearance: match theme.appearance {
-                    ThemeAppearance::System => "system",
-                    ThemeAppearance::Light => "light",
-                    ThemeAppearance::Dark => "dark",
-                },
-                chrome: named_chrome(theme.id),
+                appearance: theme.appearance.name(),
                 // Resolving `system` reads AppKit's appearance, which belongs to
                 // the main thread. The window knows its own.
                 popup: (theme.appearance != ThemeAppearance::System).then(|| popup(theme.id)),
@@ -924,7 +932,6 @@ mod tests {
                         zh: "跟随系统".into(),
                     },
                     appearance: "system",
-                    chrome: None,
                     popup: None,
                 },
                 Theme {
@@ -934,7 +941,6 @@ mod tests {
                         zh: "Nord".into(),
                     },
                     appearance: "dark",
-                    chrome: named_chrome("nord"),
                     popup: Some(Popup {
                         background: 1,
                         border: 2,
@@ -946,14 +952,10 @@ mod tests {
                 },
             ],
         };
-        let mut written = serde_json::to_value(Message::Hello(&hello)).unwrap();
-        // The palette has its own tests. Pin its names here, not its colors.
-        let chrome = written["Hello"]["themes"][1]["chrome"].as_object_mut().unwrap();
-        for (index, (_, color)) in chrome.iter_mut().enumerate() {
-            assert!(color.is_u64());
-            *color = (index as u64 + 1).into();
-        }
-        assert_eq!(written, fixture()["hello"]);
+        assert_eq!(
+            serde_json::to_value(Message::Hello(&hello)).unwrap(),
+            fixture()["hello"]
+        );
     }
 
     #[test]
@@ -1024,6 +1026,18 @@ mod tests {
     }
 
     #[test]
+    fn this_window_is_light_dark_or_as_the_system() {
+        for look in ["system", "light", "dark"] {
+            assert_eq!(accepted_setting("dashboard.theme", &json!(look)), Some(json!(look)));
+        }
+        assert_eq!(accepted_setting("dashboard.theme", &json!("nord")), None);
+        assert_eq!(appearance_of("nord"), ThemeAppearance::Dark);
+        assert_eq!(appearance_of("claude-light"), ThemeAppearance::Light);
+        assert_eq!(appearance_of(""), ThemeAppearance::System);
+        assert_eq!(appearance_of("gone"), ThemeAppearance::System);
+    }
+
+    #[test]
     fn only_listed_settings_with_the_right_type_can_be_written() {
         assert_eq!(
             accepted_setting("autocomplete.fuzzySearch", &json!(false)),
@@ -1059,6 +1073,7 @@ mod tests {
                     json!(default)
                 },
                 Kind::Choice(value, _) | Kind::Theme(value) => json!(value),
+                Kind::Appearance => json!("light"),
                 Kind::Text => json!("Menlo"),
             };
             assert_eq!(kind.accept(&default), Some(default), "{key}");
