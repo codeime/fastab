@@ -69,7 +69,7 @@ spec hook（`postProcess`、`script`、`custom`、`generateSpec`）同样在构�
 
 Native 构建是本仓库的 Apple Silicon DMG：
 
-[下载最新版 DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.3/Fastab-arm64.dmg) ·
+[下载最新版 DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.4/Fastab-arm64.dmg) ·
 [所有 Releases](https://github.com/codeime/fastab/releases)
 
 然后：

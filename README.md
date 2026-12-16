@@ -72,7 +72,7 @@ a named Rust adapter at build time too.
 
 Native builds are the Apple Silicon DMGs from this repository:
 
-[Download latest DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.3/Fastab-arm64.dmg) ·
+[Download latest DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.4/Fastab-arm64.dmg) ·
 [All releases](https://github.com/codeime/fastab/releases)
 
 Then:

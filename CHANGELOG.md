@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0-beta.4
+
+- perf: a much smaller download. The three programs are about 40% smaller than in beta.3 (27 to 16 MB), from building for size where speed does not show and from removing libraries. Completions are as fast as before.
+- feat: on the Appearance tab, the preview floats beside the theme, font and font size it shows, in the real font and size. The font size is a menu now.
+- feat: updates are fetched with the system's own networking, which follows the proxy set in System Settings.
+- change: the Settings window follows the system or is light or dark. A named theme chosen for it earlier keeps its light or dark look. The completion list still has all its themes.
+- change: the last remains of telemetry, which was already off, are gone, and so is the hidden `ftab _ ipc` command.
+- note: this update restarts the input method once. Windows already open in Ghostty, Kitty, Otty and similar terminals stop showing completions until you open a new one.
+
 ## v2.0.0-beta.3
 
 - fix: the links to the project page, the release notes and the issue tracker name the right repository, `codeime/fastab`.
