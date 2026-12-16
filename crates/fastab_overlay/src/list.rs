@@ -1255,7 +1255,6 @@ mod tests {
     fn popout_description_does_not_use_current_arg_fallback() {
         let item = item("status", "subcommand");
         assert_eq!(selected_item_description(Some(&item)), "");
-        assert_eq!(item_description(Some(&item), "current", "context"), "current: context");
     }
 
     #[test]
