@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0-beta.2
+
+- perf: the completion popup, the run loop and the menu bar item no longer use GPUI. The popup is drawn with AppKit and Core Text, and the main program is about a third smaller (19 to 13 MB).
+- feat: every Settings tab is laid out the same way, as rows on cards. Switching tabs no longer animates the window's height.
+- feat: the app icon is better balanced, and its small sizes are drawn for their size.
+- fix: a long description beside the list uses the height the list has, instead of showing two lines.
+- change: the AI recommendations are removed. What you type is no longer sent to any AI service. A key saved by an earlier version stays in the local database, unused.
+- change: the previous Settings window and `app.legacySettingsWindow` are gone.
+
 ## v2.0.0-beta.1
 
 - feat: Settings are a native macOS app now, with a toolbar of tabs and a window as tall as the page on show. It runs only while the window is open. Set `app.legacySettingsWindow` to `true` to go back to the previous window.
