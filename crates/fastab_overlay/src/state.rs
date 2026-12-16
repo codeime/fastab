@@ -1,11 +1,29 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::list::{DEFAULT_FONT_SIZE, DEFAULT_MAX_LIST_HEIGHT, DEFAULT_ROW_HEIGHT, DEFAULT_WIDTH};
 use crate::runtime::Context;
 
 /// Notification from the laid out suggestion viewport.
 pub type VisibleRowsCallback = Arc<dyn Fn(std::ops::Range<usize>, (u64, u64)) + Send + Sync>;
+
+/// How long an accepted row may take to be typed.
+const ARRIVAL: Duration = Duration::from_secs(1);
+
+struct Accepted {
+    before: String,
+    expected: String,
+    at: Instant,
+    /// The whole row was on the line.
+    arrived: bool,
+}
+
+impl Accepted {
+    /// What was typed is first deleted, then the row appears from the left.
+    fn is_on_the_way(&self, buffer: &str) -> bool {
+        self.before.starts_with(buffer) || self.expected.starts_with(buffer)
+    }
+}
 
 /// Shared overlay entity: visibility, selection, and the suggestion rows.
 pub struct OverlayState {
@@ -69,11 +87,8 @@ pub struct OverlayState {
     /// The shell emits one buffer update for that insertion; hide that update
     /// so the panel does not immediately pop back over the accepted text.
     pub suppress_next_completion: bool,
-    /// A no-op acceptance (the selected value already exactly matches the
-    /// current token) can also produce an unchanged shell-buffer update. Tie
-    /// that suppression to the exact input so it cannot hide the user's next
-    /// real keystroke if the terminal emits no acknowledgement.
-    suppress_unchanged_completion: Option<(String, u32)>,
+    /// The row that was just accepted, until the line says something else.
+    accepted: Option<Accepted>,
     pub has_changed_index: bool,
     /// Only the selected row's identity survives hidden payload retirement.
     retained_selection: Option<crate::list::SelectionIdentity>,
@@ -122,7 +137,7 @@ impl OverlayState {
             suppress_until_shown: false,
             suggestions_revision: 0,
             suppress_next_completion: false,
-            suppress_unchanged_completion: None,
+            accepted: None,
             has_changed_index: false,
             retained_selection: None,
             on_click_insert: None,
@@ -275,26 +290,47 @@ impl OverlayState {
         suppress
     }
 
-    pub fn mark_suppress_unchanged_completion(&mut self, buffer: String, cursor: u32) {
-        self.suppress_unchanged_completion = Some((buffer, cursor));
+    /// A row was accepted that leaves nothing to suggest: typing it turns
+    /// `before` into `expected`.
+    pub fn mark_accepted(&mut self, before: String, expected: String) {
+        self.accepted = Some(Accepted {
+            // Nothing is on its way when the line already says it.
+            arrived: before == expected,
+            before,
+            expected,
+            at: Instant::now(),
+        });
     }
 
-    /// Consume a post-insertion suppression marker.
+    /// The user asked for the list, whatever was accepted.
+    pub fn forget_accepted(&mut self) {
+        self.suppress_next_completion = false;
+        self.accepted = None;
+    }
+
+    /// Whether `buffer` is only the accepted row arriving, which must not open
+    /// the list again. Fig kept it hidden until a key was pressed.
     ///
-    /// Match the acknowledged **buffer**, not the caret. WebView used
-    /// `HIDDEN_UNTIL_KEYPRESS` after a full insert with no new argument and
-    /// never compared cursors; figterm/IME often report a different caret on
-    /// the same text, which would otherwise re-run complete and show the row
-    /// that was just accepted. A different buffer still discards the marker
-    /// without suppressing, so a dropped ack cannot hide the next keystroke.
-    pub fn take_suppress_completion_for(&mut self, buffer: &str, _cursor: u32) -> bool {
+    /// The shell may report the same text more than once, with another caret, and
+    /// a long row in pieces. Any other text ends this, so that a report that never
+    /// came cannot hide what the user types next.
+    pub fn take_suppress_completion_for(&mut self, buffer: &str) -> bool {
         if self.take_suppress_next_completion() {
-            self.suppress_unchanged_completion = None;
+            self.accepted = None;
             return true;
         }
-        self.suppress_unchanged_completion
-            .take()
-            .is_some_and(|(expected_buffer, _expected_cursor)| expected_buffer == buffer)
+        let Some(accepted) = &mut self.accepted else {
+            return false;
+        };
+        if buffer == accepted.expected {
+            accepted.arrived = true;
+            return true;
+        }
+        if !accepted.arrived && accepted.at.elapsed() < ARRIVAL && accepted.is_on_the_way(buffer) {
+            return true;
+        }
+        self.accepted = None;
+        false
     }
 
     pub fn clear_suggestions(&mut self) {
@@ -767,30 +803,57 @@ mod tests {
     fn insertion_suppression_is_one_shot_and_separate_from_hide_until_shown() {
         let mut overlay = OverlayState::new();
         overlay.mark_suppress_next_completion();
-        assert!(overlay.take_suppress_completion_for("git status", 10));
-        assert!(!overlay.take_suppress_completion_for("git status", 10));
+        assert!(overlay.take_suppress_completion_for("git status"));
+        assert!(!overlay.take_suppress_completion_for("git status"));
         overlay.hide_until_shown();
         assert!(overlay.suppress_until_shown);
     }
 
     #[test]
-    fn unchanged_insertion_suppression_matches_only_the_acknowledged_buffer() {
+    fn an_accepted_row_stays_hidden_until_the_line_changes() {
         let mut overlay = OverlayState::new();
-        overlay.mark_suppress_unchanged_completion("git add .".into(), 9);
-        assert!(overlay.take_suppress_completion_for("git add .", 9));
-        assert!(!overlay.take_suppress_completion_for("git add .", 9));
-
-        overlay.mark_suppress_unchanged_completion("git add .".into(), 9);
-        assert!(!overlay.take_suppress_completion_for("git add ./", 10));
-        assert!(!overlay.take_suppress_completion_for("git add .", 9));
+        overlay.mark_accepted("git c".into(), "git checkout main".into());
+        // The same text may come again with another caret.
+        assert!(overlay.take_suppress_completion_for("git checkout main"));
+        assert!(overlay.take_suppress_completion_for("git checkout main"));
+        // Even a backspace is a key press, once the row was there.
+        assert!(!overlay.take_suppress_completion_for("git checkout mai"));
+        assert!(!overlay.take_suppress_completion_for("git checkout main"));
     }
 
     #[test]
-    fn unchanged_insertion_suppression_ignores_caret_drift_on_the_same_buffer() {
+    fn an_accepted_row_may_arrive_in_pieces() {
         let mut overlay = OverlayState::new();
-        overlay.mark_suppress_unchanged_completion("git checkout".into(), 12);
-        assert!(overlay.take_suppress_completion_for("git checkout", 8));
-        assert!(!overlay.take_suppress_completion_for("git checkout", 12));
+        overlay.mark_accepted("git c".into(), "git checkout main".into());
+        for piece in ["git c", "git ", "git che", "git checkout m", "git checkout main"] {
+            assert!(overlay.take_suppress_completion_for(piece), "{piece}");
+        }
+        assert!(!overlay.take_suppress_completion_for("git checkout main "));
+
+        // Accepting what is there already types nothing, so this is the user.
+        overlay.mark_accepted("git add .".into(), "git add .".into());
+        assert!(!overlay.take_suppress_completion_for("git add "));
+    }
+
+    #[test]
+    fn a_row_that_never_arrives_hides_nothing_for_long() {
+        let mut overlay = OverlayState::new();
+        overlay.mark_accepted("git c".into(), "git checkout".into());
+        assert!(!overlay.take_suppress_completion_for("git commit"));
+        assert!(!overlay.take_suppress_completion_for("git checkout"));
+
+        overlay.mark_accepted("git c".into(), "git checkout".into());
+        overlay.accepted.as_mut().unwrap().at = Instant::now().checked_sub(ARRIVAL).unwrap();
+        assert!(!overlay.take_suppress_completion_for("git che"));
+    }
+
+    #[test]
+    fn asking_for_the_list_brings_it_back_after_an_accepted_row() {
+        let mut overlay = OverlayState::new();
+        overlay.mark_accepted("git c".into(), "git checkout".into());
+        assert!(overlay.take_suppress_completion_for("git checkout"));
+        overlay.forget_accepted();
+        assert!(!overlay.take_suppress_completion_for("git checkout"));
     }
 
     #[test]

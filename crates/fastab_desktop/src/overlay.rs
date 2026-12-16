@@ -1128,13 +1128,14 @@ impl OverlayController {
             return;
         }
 
-        // Accepting a completion produces one shell buffer notification. The
-        // legacy WebView kept itself in HIDDEN_BY_INSERTION for that update so
-        // the just-accepted row did not immediately reappear. Consume this
-        // one-shot marker before starting another engine request; the next
-        // real keypress is then free to show fresh suggestions.
+        // Accepting a row makes the shell report the line again, once or more.
+        // The list stays away until the line says something else.
+        let asked = force || self.show_intent.is_some() || self.explicit_show_pending;
         let suppress_insert_update = self.state.update(cx, |overlay, cx| {
-            let suppress = overlay.take_suppress_completion_for(&buffer, cursor);
+            if asked {
+                overlay.forget_accepted();
+            }
+            let suppress = overlay.take_suppress_completion_for(&buffer);
             if suppress {
                 overlay.hide();
                 cx.notify();
@@ -1917,23 +1918,15 @@ impl OverlayController {
         }
         let changed_buffer = insertion_changes_buffer(&insertion, deletion, execute);
         if inserted && changed_buffer && should_suppress {
-            if let Some((expected_buffer, expected_cursor)) =
-                input_before_accept.as_ref().and_then(|(buffer, cursor)| {
-                    predicted_buffer_after_insert_with_offset(
-                        buffer,
-                        *cursor,
-                        &insertion,
-                        deletion,
-                        offset.unwrap_or_default(),
-                    )
-                })
-            {
+            let predicted = input_before_accept.as_ref().and_then(|(buffer, cursor)| {
+                let offset = offset.unwrap_or_default();
+                let (expected, _) =
+                    predicted_buffer_after_insert_with_offset(buffer, *cursor, &insertion, deletion, offset)?;
+                Some((buffer.clone(), expected))
+            });
+            if let Some((before, expected)) = predicted {
                 self.state.update(cx, |overlay, cx| {
-                    // Bind suppression to the post-accept buffer. Cursor is
-                    // recorded but not required to match: figterm/IME often
-                    // ack the same text with a different caret, and treating
-                    // that as a fresh complete would show the accepted row.
-                    overlay.mark_suppress_unchanged_completion(expected_buffer, expected_cursor);
+                    overlay.mark_accepted(before, expected);
                     cx.notify();
                 });
             } else {
@@ -1945,9 +1938,9 @@ impl OverlayController {
                 });
             }
         } else if inserted && !changed_buffer {
-            if let Some((buffer, cursor)) = input_before_accept {
+            if let Some((buffer, _)) = input_before_accept {
                 self.state.update(cx, |overlay, cx| {
-                    overlay.mark_suppress_unchanged_completion(buffer, cursor);
+                    overlay.mark_accepted(buffer.clone(), buffer);
                     cx.notify();
                 });
             }
@@ -4333,25 +4326,13 @@ mod tests {
 
     #[test]
     fn predicted_suppression_does_not_swallow_a_later_input_without_ack() {
-        let Some((expected_buffer, expected_cursor)) = predicted_buffer_after_insert("git co", 6, "mmit", 0) else {
+        let Some((expected, _)) = predicted_buffer_after_insert("git co", 6, "mmit", 0) else {
             panic!("expected a predictable insertion");
         };
         let mut overlay = OverlayState::new();
-        overlay.mark_suppress_unchanged_completion(expected_buffer, expected_cursor);
-        assert!(!overlay.take_suppress_completion_for("git commitx", 11));
-        assert!(!overlay.take_suppress_completion_for("git commit", 10));
-    }
-
-    #[test]
-    fn predicted_suppression_still_hides_when_the_caret_drifts() {
-        let Some((expected_buffer, expected_cursor)) = predicted_buffer_after_insert("git ch", 6, "eckout", 0) else {
-            panic!("expected a predictable insertion");
-        };
-        assert_eq!(expected_buffer, "git checkout");
-        let mut overlay = OverlayState::new();
-        overlay.mark_suppress_unchanged_completion(expected_buffer.clone(), expected_cursor);
-        assert_ne!(expected_cursor, 8);
-        assert!(overlay.take_suppress_completion_for("git checkout", 8));
+        overlay.mark_accepted("git co".into(), expected);
+        assert!(!overlay.take_suppress_completion_for("git commitx"));
+        assert!(!overlay.take_suppress_completion_for("git commit"));
     }
 
     #[test]
