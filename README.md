@@ -1,7 +1,7 @@
 > [!IMPORTANT]
 > **Fastab is forked from [chen86860/easy-complete](https://github.com/chen86860/easy-complete)**, which is based on the [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) and [Fig](https://github.com/withfig/autocomplete). Many thanks to their authors: Fastab builds on their work.
 >
-> This repository is maintained separately and explores a native macOS direction: the interface uses GPUI, completions run in a local Rust engine, and we aim to keep it light and responsive. Download it from [Releases](https://github.com/codeime/fastab/releases).
+> This repository is maintained separately and explores a native macOS direction: the interface is AppKit and SwiftUI, completions run in a local Rust engine, and we aim to keep it light and responsive. Download it from [Releases](https://github.com/codeime/fastab/releases).
 
 <p align="center">
   <img src="./assets/logo.png" alt="Fastab" width="140px">
@@ -10,7 +10,7 @@
 <h1 align="center">Fastab (Native)</h1>
 
 <p align="center">
-  <b>IDE-style inline autocomplete for your macOS terminal — native GPUI, not a WebView.</b><br/>
+  <b>IDE-style inline autocomplete for your macOS terminal — native AppKit, not a WebView.</b><br/>
   An open-source, Fig-style completion engine for <code>zsh</code>, <code>bash</code> & <code>fish</code>.
 </p>
 
@@ -18,7 +18,7 @@
   <a href="https://github.com/codeime/easy-complete/releases"><img alt="Release" src="https://img.shields.io/github/v/release/codeime/easy-complete?color=brightgreen"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS-lightgrey">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-orange">
-  <img alt="Native GPUI" src="https://img.shields.io/badge/UI-native%20GPUI-8A2BE2">
+  <img alt="Native AppKit" src="https://img.shields.io/badge/UI-native%20AppKit-8A2BE2">
   <a href="#-license"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/codeime/easy-complete/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/codeime/easy-complete?style=social"></a>
 </p>
@@ -28,7 +28,7 @@
 </p>
 
 **Fastab (Native)** is a macOS terminal autocomplete app — IDE-style inline
-completions for your shell, rendered in a native GPUI overlay that follows your
+completions for your shell, rendered in a native AppKit popup that follows your
 cursor. The popup and the settings window are real native views, not WKWebView.
 Completions run in a local Rust engine. It is a local-first completion engine
 focused purely on autocomplete — a lightweight, fully local alternative to Fig.
@@ -47,7 +47,7 @@ nothing.** See the [Privacy page](https://fastab.app/privacy-policy).
 
 ## Native
 
-The completion popup and the settings window are GPUI views (Zed's UI toolkit).
+The completion popup is an AppKit panel and the settings window is SwiftUI.
 Completions never enter a web view, and the app ships no JavaScript runtime:
 `fastab_engine` looks up JSON IR compiled at build time, and every spec hook
 (`postProcess`, `script`, `custom`, `generateSpec`) is compiled to typed IR or
@@ -223,7 +223,7 @@ sockets (Protobuf messages):
 
 | Binary          | Crate         | Role                                                                                                                             |
 | --------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `fastab` | `fastab_desktop` | Native app host — GPUI overlay and settings (not WKWebView), completion engine worker, system tray, and window management |
+| `fastab` | `fastab_desktop` | Native app host — AppKit popup (not WKWebView), completion engine worker, system tray, and window management |
 | `fterm`        | `fastab_term`     | Pseudoterminal between your shell and terminal emulator; intercepts the shell edit buffer to drive completions                   |
 | `ftab`            | `fastab_cli`      | CLI entry point — `setup`, `integrations`, `diagnostic`, `settings`, and more                                                    |
 
@@ -278,8 +278,8 @@ Process memory: `./scripts/memory-usage.sh` (`--watch 5`, `--peak`, `--csv mem.c
 
 | Crate                   | Role                                                             |
 | ----------------------- | ---------------------------------------------------------------- |
-| `fastab_desktop`           | Native app host: GPUI overlay + settings, tray, engine client    |
-| `fastab_gpui`               | Overlay list, theme, macOS window placement                      |
+| `fastab_desktop`           | Native app host: popup controller, tray, engine client    |
+| `fastab_overlay`           | The popup: layout, theme, AppKit drawing and window              |
 | `fastab_engine`             | Headless completion: IR lookup, generators, typed hook IR        |
 | `fastab_term`               | PTY interceptor, shell edit-buffer tracking                      |
 | `fastab_cli`                | CLI crate, providing the `ftab` binary and all its subcommands     |

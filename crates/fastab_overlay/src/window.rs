@@ -37,8 +37,10 @@ pub(crate) struct Canvas {
     scene: RefCell<Rc<Scene>>,
     pub(crate) resources: Resources,
     pub(crate) clock: Clock,
-    on_mouse: RefCell<Option<Rc<dyn Fn(Mouse)>>>,
+    on_mouse: RefCell<Option<MouseHandler>>,
 }
+
+type MouseHandler = Rc<dyn Fn(Mouse)>;
 
 /// Points from the top left of the window.
 #[derive(Clone, Copy, Debug)]

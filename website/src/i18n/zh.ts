@@ -22,7 +22,7 @@ const featureDataZh: Array<Omit<Feature, "glyph">> = [
   },
   {
     title: "原生浮层",
-    desc: "紧贴光标的 GPUI 窗口——不是 WKWebView，也不是往提示符里塞转义序列",
+    desc: "紧贴光标的 AppKit 窗口——不是 WKWebView，也不是往提示符里塞转义序列",
   },
   {
     title: "快且轻",
@@ -64,7 +64,7 @@ const reasonsZh: Reason[] = [
   {
     num: "02",
     title: "原生浮层",
-    desc: "紧贴光标的 GPUI 窗口——不是 WebView，也不是往提示符里画转义序列。",
+    desc: "紧贴光标的 AppKit 窗口——不是 WebView，也不是往提示符里画转义序列。",
   },
   {
     num: "03",
@@ -115,7 +115,7 @@ const processesZh: Process[] = [
   {
     bin: "fastab",
     crate: "fastab_desktop",
-    role: "原生应用宿主——GPUI 补全浮层与设置窗口（不是 WKWebView）、补全引擎工作线程、系统托盘和窗口管理",
+    role: "原生应用宿主——AppKit 补全浮层（不是 WKWebView）、补全引擎工作线程、系统托盘和窗口管理",
   },
   {
     bin: "fterm",
@@ -222,7 +222,7 @@ export const homeCopyZh: HomeCopy = {
   badge: "macOS · 本地 · 开源",
   heroHeading: "终端自动补全",
   heroSubheading:
-    "边输入边给出 IDE 风格建议——git、docker、npm、cargo。支持 Ghostty、iTerm2、Apple Terminal、VS Code、Cursor、Kitty、WezTerm、Alacritty、Zed、Otty、ChatGPT (Codex)、JetBrains。原生 GPUI 浮层，完全本地。本 fork 关闭全部遥测。",
+    "边输入边给出 IDE 风格建议——git、docker、npm、cargo。支持 Ghostty、iTerm2、Apple Terminal、VS Code、Cursor、Kitty、WezTerm、Alacritty、Zed、Otty、ChatGPT (Codex)、JetBrains。原生 AppKit 浮层，完全本地。本 fork 关闭全部遥测。",
   downloadCta: "下载 macOS 版",
   githubCta: "GitHub",
 
@@ -246,7 +246,7 @@ export const homeCopyZh: HomeCopy = {
   howLabel: "工作原理",
   howHeading: "三个进程,通过套接字通信",
   howSubheading:
-    "用 Rust 编写,原生 GPUI、轻量。每个进程只负责一件事,彼此通过 Unix 域套接字上的 Protobuf 消息协作",
+    "用 Rust 编写,原生 AppKit、轻量。每个进程只负责一件事,彼此通过 Unix 域套接字上的 Protobuf 消息协作",
   crateLabel: "crate",
   flowShellHooks: "Shell 钩子 → 当前目录 · 命令文本 · 光标",
   flowInputMethod: "输入法助手 → 光标位置(macOS)",

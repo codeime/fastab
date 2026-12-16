@@ -20,7 +20,7 @@ use crate::state::OverlayState;
 use crate::{AiPreview, overlay_content_size_with_context};
 
 /// What a line takes up for each point of its font, as the popup always had it.
-const LINE_HEIGHT: f32 = 1.618_034;
+const LINE_HEIGHT: f32 = std::f32::consts::GOLDEN_RATIO;
 /// "No description", on any theme.
 const EMPTY_TEXT: u32 = 0x8c8c8c;
 const TITLE_GAP: f32 = 5.0;

@@ -198,7 +198,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          python3 scripts/settings-process-smoke.py --native \
+          python3 scripts/settings-process-smoke.py \
             "$(swift build --package-path macos -c release --arch arm64 --show-bin-path)/FastabSettings" \
             2>&1 | tee "$RUNNER_TEMP/settings.txt" || status=$?
           table="$(awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }' "$RUNNER_TEMP/settings.txt")"

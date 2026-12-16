@@ -1,7 +1,7 @@
 > [!IMPORTANT]
 > **Fastab fork 自 [chen86860/easy-complete](https://github.com/chen86860/easy-complete)**，后者基于 [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli) 与 [Fig](https://github.com/withfig/autocomplete)。感谢原作者们的工作，Fastab 正是在此基础上发展而来。
 >
-> 本仓库单独维护，尝试走 macOS 原生路线：界面改用 GPUI，补全由本地 Rust 引擎完成，希望用起来更轻量、更流畅。请从 [Releases](https://github.com/codeime/fastab/releases) 下载。
+> 本仓库单独维护，尝试走 macOS 原生路线：界面用 AppKit 和 SwiftUI，补全由本地 Rust 引擎完成，希望用起来更轻量、更流畅。请从 [Releases](https://github.com/codeime/fastab/releases) 下载。
 
 <p align="center">
   <img src="./assets/logo.png" alt="Fastab" width="140px">
@@ -10,7 +10,7 @@
 <h1 align="center">Fastab (Native)</h1>
 
 <p align="center">
-  <b>为 macOS 终端打造的 IDE 风格行内自动补全——原生 GPUI，不是 WebView。</b><br/>
+  <b>为 macOS 终端打造的 IDE 风格行内自动补全——原生 AppKit，不是 WebView。</b><br/>
   一款开源、纯本地、Fig 风格的命令行补全引擎，支持 <code>zsh</code>、<code>bash</code> 与 <code>fish</code>。
 </p>
 
@@ -18,7 +18,7 @@
   <a href="https://github.com/codeime/easy-complete/releases"><img alt="Release" src="https://img.shields.io/github/v/release/codeime/easy-complete?color=brightgreen"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS-lightgrey">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-orange">
-  <img alt="Native GPUI" src="https://img.shields.io/badge/UI-native%20GPUI-8A2BE2">
+  <img alt="Native AppKit" src="https://img.shields.io/badge/UI-native%20AppKit-8A2BE2">
   <a href="#-许可证"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/codeime/easy-complete/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/codeime/easy-complete?style=social"></a>
 </p>
@@ -27,7 +27,7 @@
   <a href="./README.md">English</a> · <b>简体中文</b>
 </p>
 
-**Fastab (Native)** 是一款 macOS 终端自动补全应用——以原生 GPUI 浮层跟随光标，
+**Fastab (Native)** 是一款 macOS 终端自动补全应用——以原生 AppKit 浮层跟随光标，
 为你的 shell 提供 IDE 风格的行内补全。补全列表和设置窗口都是真正的原生视图，不是
 WKWebView。补全引擎在本地 Rust 里运行。它只专注于终端自动补全这一件事——是一款轻量、
 完全本地、开源的 Fig 替代品。
@@ -45,7 +45,7 @@ Mac。**本 fork 已关闭全部遥测，不采集任何数据。** 详见[隐�
 
 ## Native
 
-补全浮层和设置窗口是 GPUI 视图（Zed 的 UI 工具包）。补全本身从不进 WebView，
+补全浮层是 AppKit 面板，设置窗口是 SwiftUI。补全本身从不进 WebView，
 应用里也没有 JavaScript 运行时：`fastab_engine` 查的是构建期编好的 JSON IR，
 spec hook（`postProcess`、`script`、`custom`、`generateSpec`）同样在构建期
 编译成 typed IR 或具名 Rust 适配器。
@@ -207,7 +207,7 @@ Fastab 由三个相互协作的原生进程组成，通过 Unix 域套接字（P
 
 | 二进制          | Crate         | 职责                                                                                           |
 | --------------- | ------------- | ---------------------------------------------------------------------------------------------- |
-| `fastab` | `fastab_desktop` | 原生应用宿主——GPUI 补全浮层与设置窗口（不是 WKWebView）、补全引擎工作线程、系统托盘、窗口管理 |
+| `fastab` | `fastab_desktop` | 原生应用宿主——AppKit 补全浮层（不是 WKWebView）、补全引擎工作线程、系统托盘、窗口管理 |
 | `fterm`        | `fastab_term`     | 介于 shell 与终端模拟器之间的伪终端；拦截 shell 编辑缓冲区以驱动补全                           |
 | `ftab`            | `fastab_cli`      | CLI 入口——`setup`、`integrations`、`diagnostic`、`settings` 等                                 |
 
@@ -262,8 +262,8 @@ pnpm test                                   # 运行 Vitest
 
 | Crate                   | 职责                                                    |
 | ----------------------- | ------------------------------------------------------- |
-| `fastab_desktop`           | 原生应用宿主：GPUI 浮层与设置、托盘、引擎客户端         |
-| `fastab_gpui`               | 补全列表、主题、macOS 窗口定位                          |
+| `fastab_desktop`           | 原生应用宿主：补全浮层控制、托盘、引擎客户端         |
+| `fastab_overlay`           | 补全浮层：排版、主题、AppKit 绘制与窗口                  |
 | `fastab_engine`             | 无界面补全：IR 查找、生成器、typed hook IR              |
 | `fastab_term`               | PTY 拦截、shell 编辑缓冲区追踪                          |
 | `fastab_cli`                | CLI crate，提供 `ftab` 二进制及其所有子命令               |

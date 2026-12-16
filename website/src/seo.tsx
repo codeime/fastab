@@ -11,7 +11,7 @@ const HREFLANG: Record<Locale, string> = {
 export const SITE_NAME = "Fastab";
 export const HOME_TITLE = "Fastab — macOS terminal autocomplete";
 export const HOME_DESCRIPTION =
-  "IDE-style suggestions as you type — git, docker, npm, cargo — in Ghostty, iTerm2, VS Code, Kitty, and more. Native GPUI overlay, fully on-device. This fork has all telemetry off.";
+  "IDE-style suggestions as you type — git, docker, npm, cargo — in Ghostty, iTerm2, VS Code, Kitty, and more. Native AppKit popup, fully on-device. This fork has all telemetry off.";
 
 export function siteOrigin(): string {
   if (typeof window !== "undefined") {

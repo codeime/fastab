@@ -87,7 +87,7 @@ function FigAlternativePage() {
             <tbody className="text-(--muted)">
               {[
                 ["Autocomplete engine", "Local, native macOS app"],
-                ["Overlay & settings", "Native GPUI — not WKWebView"],
+                ["Overlay & settings", "Native AppKit and SwiftUI — not WKWebView"],
                 ["Cloud account", "Not required"],
                 ["AI or cloud completions", "None"],
                 ["Source code", "Open source"],

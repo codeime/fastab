@@ -13,7 +13,7 @@ export const homeCopyEn: HomeCopy = {
   badge: "macOS · local · open source",
   heroHeading: "Autocomplete for your terminal",
   heroSubheading:
-    "IDE-style suggestions as you type — git, docker, npm, cargo — in Ghostty, iTerm2, Apple Terminal, VS Code, Cursor, Kitty, WezTerm, Alacritty, Zed, Otty, ChatGPT (Codex), and JetBrains. Native GPUI overlay, fully on-device. This fork has all telemetry off.",
+    "IDE-style suggestions as you type — git, docker, npm, cargo — in Ghostty, iTerm2, Apple Terminal, VS Code, Cursor, Kitty, WezTerm, Alacritty, Zed, Otty, ChatGPT (Codex), and JetBrains. Native AppKit popup, fully on-device. This fork has all telemetry off.",
   downloadCta: "Download for Mac",
   githubCta: "GitHub",
 
@@ -39,7 +39,7 @@ export const homeCopyEn: HomeCopy = {
   howLabel: "How it works",
   howHeading: "Three processes, talking over sockets.",
   howSubheading:
-    "Native GPUI (not a WebView), built in Rust. Each process owns one job and they coordinate over Unix domain sockets with Protobuf messages.",
+    "Native AppKit (not a WebView), built in Rust. Each process owns one job and they coordinate over Unix domain sockets with Protobuf messages.",
   crateLabel: "crate",
   flowShellHooks: "shell hooks → CWD · command text · cursor",
   flowInputMethod: "input-method helper → caret position (macOS)",

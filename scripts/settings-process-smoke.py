@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """Drive the Settings process the way the desktop app does, with no desktop app.
 
-    scripts/settings-process-smoke.py target/dist/fastab
-    scripts/settings-process-smoke.py --native macos/.build/release/FastabSettings
-
-`--native` is the SwiftUI app, which is greeted and given the state first.
+    scripts/settings-process-smoke.py macos/.build/release/FastabSettings
 
 Unit tests cover the protocol from both ends. This covers what they cannot: that
 the real binary reaches its socket, opens a real window, answers, and leaves when
-it should, both when told to close and when the desktop app disappears. A build
-that passes everything else could still fail any of that at launch. Needs a GUI
-session and a Metal device; a runner without one fails at the first `Show`.
+it should, both when told to close and when the desktop app disappears. Needs a
+GUI session.
 
 The messages are pinned in `settings_process.rs` and `settings-protocol.json`. Exits non-zero on any failure.
 """
@@ -111,16 +107,13 @@ class Helper:
 
 
 def main():
-    arguments = sys.argv[1:]
-    native = arguments[:1] == ["--native"]
-    if len(arguments) != 1 + native:
+    if len(sys.argv) != 2:
         raise SystemExit(__doc__)
-    binary = os.path.abspath(arguments[-1])
+    binary = os.path.abspath(sys.argv[1])
     # A socket path has a low length limit, and $TMPDIR on a runner can be long.
     with tempfile.TemporaryDirectory(prefix="fs", dir="/tmp") as directory:
         helper = Helper(binary, directory)
-        if native:
-            helper.greet()
+        helper.greet()
         helper.send({"Show": {"path": "/about"}})
         opened = helper.wait_for("Shown")
         print(f"window opened, answered   {opened:7.0f} ms")
@@ -129,37 +122,32 @@ def main():
         kib = footprint_kib(helper.process.pid)
         if kib is not None:
             print(f"footprint with the window {kib:7d} KiB")
-        if native:
-            for page in ("/appearance", "/general", "/behavior", "/permissions", "/updates", "/about"):
-                helper.send({"Show": {"path": page}})
-                helper.wait_for("Shown")
-                time.sleep(1)
-            kib = footprint_kib(helper.process.pid)
-            if kib is not None:
-                print(f"footprint, all pages seen {kib:7d} KiB")
+        for page in ("/appearance", "/general", "/behavior", "/permissions", "/updates", "/about"):
+            helper.send({"Show": {"path": page}})
+            helper.wait_for("Shown")
+            time.sleep(1)
+        kib = footprint_kib(helper.process.pid)
+        if kib is not None:
+            print(f"footprint, all pages seen {kib:7d} KiB")
         helper.send({"Show": {"path": None}})
         helper.wait_for("Shown")
-        if not native:
-            helper.send("RefreshPermissions")
         helper.send("Close")
         print(f"close to exit             {helper.wait_for_exit():7.0f} ms")
 
         helper = Helper(binary, directory)
-        if native:
-            helper.greet()
+        helper.greet()
         helper.send({"Show": {"path": None}})
         helper.wait_for("Shown")
         helper.connection.close()
         print(f"desktop app gone to exit  {helper.wait_for_exit():7.0f} ms")
 
-        if native:
-            # A check from the menu bar shows the update window alone.
-            helper = Helper(binary, directory)
-            helper.greet()
-            helper.send({"Show": {"path": "/updates?check=1"}})
-            print(f"update window, answered   {helper.wait_for('Shown'):7.0f} ms")
-            helper.send("Close")
-            helper.wait_for_exit()
+        # A check from the menu bar shows the update window alone.
+        helper = Helper(binary, directory)
+        helper.greet()
+        helper.send({"Show": {"path": "/updates?check=1"}})
+        print(f"update window, answered   {helper.wait_for('Shown'):7.0f} ms")
+        helper.send("Close")
+        helper.wait_for_exit()
     print("PASS")
 
 

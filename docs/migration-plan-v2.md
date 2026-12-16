@@ -36,8 +36,7 @@ macos/                              # SwiftPM 包，无 Xcode 工程
 crates/fastab_desktop/src/
 ├── settings_process.rs             # 启动设置应用、连接生命周期
 ├── settings_session.rs             # [Phase 1] 代设置应用执行权限、登录项、更新、设置写入
-├── settings_theme.rs               # [Phase 1] 主题目录（GPUI 与原生共用）
-└── settings_ui/                    # GPUI 设置页，Phase 1 验证后删除
+├── settings_theme.rs               # [Phase 1] 主题目录
 
 crates/fastab_core_ffi/             # [Phase 2b] Rust ↔ Swift 的唯一 C 边界
 ```
@@ -52,7 +51,7 @@ flowchart LR
     IME["FastabInputMethod.app"] -->|"光标坐标"| CORE
     subgraph App["Fastab.app（app.fastab，常驻）"]
         CORE["Rust Core：引擎、IPC、AX、更新、权限"]
-        UI["补全弹窗与托盘<br/>Phase 2 前为 GPUI，之后为 AppKit"]
+        UI["补全弹窗与托盘<br/>AppKit"]
         CORE <--> UI
     end
     subgraph Settings["FastabSettings.app（app.fastab.settings，短命）"]
@@ -83,38 +82,19 @@ flowchart LR
 - [x] 界面按确认过的设计稿（2026-12-15）：顶部图标标签栏，窗口 640 宽、高度随页面变化。外观、通用、补全是左标签右控件的表单；权限、更新、关于和首次设置是 SnipLite 的条目卡片。
 - [x] 更新用独立弹窗：检查一有结果（有新版、已是最新、失败）就弹出，下载进度、跳过、稍后、重试都在弹窗里；从托盘检查时只出弹窗，不打开设置窗口。
 - [x] `Contents/Helpers/FastabSettings.app` 的组装、签名、安装、卸载。
-- [x] 回退开关 `app.legacySettingsWindow`：`ftab settings app.legacySettingsWindow true` 后重新打开设置，即用 GPUI 窗口。
 - [ ] 安装版验证（见第五节），设置打开时 `phys_footprint < 22 MB`。 CI 实测（1x 显示）单页 21–25 MB，切完所有页 27 MB；空白 SwiftUI 窗口 11 MB，带五个控件 17 MB。补全页目前超出目标约 3 MB，能关的只剩工具栏（约 1.8 MB）。
-- [ ] 验证后的下一个 beta：删除 `settings_ui/` 与 GPUI 设置进程。隐藏的 AI 页（`AI_SETTINGS_VISIBLE = false`）此时必须决定移植还是放弃，因为它的配置与凭据写入路径会随之变成死代码。
+- [x] 删除 GPUI 设置页与它的进程、`app.legacySettingsWindow` 和隐藏的 AI 页（2026-12-15）。已保存的 AI 配置仍会读取，只是不再有界面可改。
 
-### Phase 2a：补全控制器与 GPUI 解耦（无可见变化）
+### Phase 2：AppKit 弹窗、主循环与移除 GPUI（2026-12-16 合并完成）
 
-- `overlay.rs` 的 `OverlayController` 到处传 `&mut App`。先把它依赖的 UI 能力收成一个 trait（显示快照、隐藏、定位、主线程定时器与派发），GPUI 作为第一个实现。
-- 快照是扁平值类型：行、选中项、光标矩形、主题、描述、AI 预览。
-- **验收**：现有 overlay 测试全部通过；弹窗行为与内存没有变化。
+用户决定不等 beta 验证，直接删除 GPUI。原计划的 Swift 弹窗、FFI 和 Swift 主入口都没有做：弹窗用 Rust 直接调 AppKit，少一层跨语言边界，也不用改可执行文件的入口。
 
-### Phase 2b：AppKit 弹窗
-
-- 新增 `fastab_core_ffi`（cbindgen 生成头文件，CI 校验同步）与 `FastabOverlay`。
-- Swift 在启动时向 Rust 注册一张回调函数表，Rust 不直接引用 Swift 符号，`cargo test` 和 `clippy` 因此不需要 Swift 工具链。
-- `ProcessInfo`、字体、图标、`NSPanel` 只在主线程访问；跨边界传递的内存由分配方释放，回调不得在 Rust 锁内发生。release 是 `panic = "abort"`，panic 不会穿过边界展开。
-- bundled spec 图标目前由 `fastab_gpui` 用 `include_bytes!` 内嵌，需要在这里迁到新位置。
-- 保留行为：隐藏即 `orderOut`、10 秒后释放窗口；描述浮窗、跑马灯、鼠标点击插入、多显示器坐标（`NSScreen.screens[0]`）。
-- 开关 `app.legacyOverlay` 回退到 GPUI。
-- **验收**：第五节的终端矩阵；p50 上屏 `< 1 ms`；空闲内存不高于 v1.0.1。
-
-### Phase 2c：Swift 主入口与托盘
-
-- Swift `main` 链接 Rust staticlib，替代 `tao`、`muda`、`gpui_host.rs`。可执行文件仍叫 `fastab`，bundle ID 不变，否则已授予的辅助功能权限和登录项会失效。
-- 受影响：`clap` 参数入口、`build-spec-inputs.mjs`（一次 cargo 构建四个二进制）、dSYM 收集、LTO、`LSEnvironment` 中的 `MallocSpaceEfficient`（不得改回 re-exec，macOS 27 上会丢托盘图标）。
-- 主循环必须在 `tokio::Runtime::block_on` 之外运行。`heap_trim` 的触发点要从 GPUI 的空闲缓存回调迁出。
-- **验收**：托盘、深链、单实例、退出与重启、更新后重启；空闲 `phys_footprint < 12 MB`。
-
-### Phase 3：移除 GPUI（`2.0.0`）
-
-- 删除 `vendor/gpui*`、`fastab_gpui`、`fastab_overlay_spike` 与全部回退开关；重新生成 `THIRD_PARTY_NOTICES.txt`。
-- `ci.yml` 里按数量固定的 `resource_ownership` 测试随之移除或改写。
-- 按第一节口径复测全部指标，更新 README、官网与 CHANGELOG 后发布。
+- [x] `fastab_overlay` 取代 `fastab_gpui`：`runtime`（主线程状态与任务，接口形状沿用原控制器的用法，测试几乎原样保留）、`scene`（排版，纯计算）、`draw`（Core Text / AppKit 绘制）、`window`（`NSPanel` 与视图）、`popup`（生命周期与鼠标）、`application`（`NSApplication`）。
+- [x] 保留行为：隐藏即 `orderOut`、10 秒后释放窗口；描述浮窗、跑马灯、滚轮、鼠标点击插入、多显示器坐标（`NSScreen.screens[0]`）。
+- [x] 托盘继续用 `muda` / `tray-icon`；`tao` 只剩类型定义。
+- [x] 删除 `vendor/gpui*`、`fastab_gpui`、`fastab_overlay_spike`、Metal 测试工作流与全部回退开关；锁文件少 321 个包，第三方声明少 210 项。
+- [ ] 安装版验证：第五节的终端矩阵、焦点与跨 Space、托盘图标、空闲 `phys_footprint < 12 MB`。
+- [ ] 按第一节口径复测全部指标后发布。
 - **发布前置条件**：见下节「macOS 12」。
 
 ---
@@ -144,6 +124,5 @@ CI 没有辅助功能授权和真实终端，以下由人在安装版上完成�
 | **旧主进程启动新设置应用** | 安装中途两端可能版本不一致。协议带版本号，不匹配时窗口提示重新启动 Fastab。 |
 | **设置应用卡死或主进程退出** | 连接即生命周期：EOF 后退出，主线程卡住时 2 秒后强制退出。 |
 | **界面主题的原生化差异** | SwiftUI 卡片由系统绘制，具名主题只设置深浅色、强调色和窗口背景，不再逐像素复刻 GPUI 配色。这是有意的差异。 |
-| **Swift 与 Rust 头文件漂移**（Phase 2） | CI 校验 cbindgen 输出与提交的头文件一致。 |
-| **弹窗抢焦点、跨 Space 闪烁**（Phase 2） | 沿用 `crates/fastab_gpui/src/macos.rs` 已验证的 `NSPanel` 样式、`collectionBehavior`、`orderFrontRegardless` 与窗口层级。 |
+| **弹窗抢焦点、跨 Space 闪烁**（Phase 2） | 沿用 已验证的 `NSPanel` 样式、`collectionBehavior`、`orderFrontRegardless` 与窗口层级。 |
 | **本地禁止编译** | Rust 与 Swift 都由 `macos-26` CI 编译；本地只做源码、格式和 `git diff --check` 检查。 |

@@ -75,6 +75,8 @@ impl App {
         self.next_id
     }
 
+    /// A value the app owns, and a first handle on it.
+    #[allow(clippy::new_ret_no_self)]
     pub fn new<T: 'static>(&mut self, build: impl FnOnce(&mut Context<'_, T>) -> T) -> Entity<T> {
         let id = self.next_id();
         let entity = Entity {

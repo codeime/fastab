@@ -187,14 +187,14 @@ impl Popup {
 
 /// What a mouse event asks for once the popup is back in its place.
 enum Asked {
-    Insert(ClickInsert, Arc<dyn Fn(ClickInsert) + Send + Sync>),
+    Insert(Box<ClickInsert>, Arc<dyn Fn(ClickInsert) + Send + Sync>),
     DisableDevMode(Option<Arc<dyn Fn() + Send + Sync>>),
 }
 
 fn handle_mouse(app: &mut App, id: u64, mouse: Mouse) {
     let asked = with_popup(app, id, |popup, app| popup.mouse(mouse, app)).flatten();
     match asked {
-        Some(Asked::Insert(click, insert)) => insert(click),
+        Some(Asked::Insert(click, insert)) => insert(*click),
         Some(Asked::DisableDevMode(Some(disable))) => disable(),
         Some(Asked::DisableDevMode(None)) | None => {},
     }
@@ -233,7 +233,7 @@ impl Popup {
                     overlay.selected = row;
                     overlay.has_changed_index = true;
                     cx.notify();
-                    Some(Asked::Insert(click, overlay.on_click_insert.clone()?))
+                    Some(Asked::Insert(Box::new(click), overlay.on_click_insert.clone()?))
                 })
             },
             Mouse::Wheel { at, delta } => {

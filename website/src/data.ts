@@ -31,7 +31,7 @@ const featureData: Omit<Feature, "glyph">[] = [
   },
   {
     title: "Native overlay",
-    desc: "A GPUI window that floats at your cursor — not WKWebView, not escape codes painted into the prompt.",
+    desc: "An AppKit panel that floats at your cursor — not WKWebView, not escape codes painted into the prompt.",
   },
   {
     title: "Fast & lightweight",
@@ -79,7 +79,7 @@ export const reasons: Reason[] = [
   {
     num: "02",
     title: "Native overlay",
-    desc: "A GPUI window at the caret — not a WebView, not escape codes painted into the prompt.",
+    desc: "An AppKit panel at the caret — not a WebView, not escape codes painted into the prompt.",
   },
   {
     num: "03",
@@ -353,7 +353,7 @@ export const processes: Process[] = [
   {
     bin: "fastab",
     crate: "fastab_desktop",
-    role: "Native app host — GPUI overlay and settings (not WKWebView), completion engine worker, system tray and window management.",
+    role: "Native app host — AppKit popup (not WKWebView), completion engine worker, system tray and window management.",
   },
   {
     bin: "fterm",
