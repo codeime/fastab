@@ -6,10 +6,8 @@ struct AppearancePage: View {
     @EnvironmentObject private var model: SettingsModel
 
     private static let control: CGFloat = 150
+    private static let sizes = (10...24).map { Choice(id: "\($0) pt", label: "\($0) pt") }
     private static let fonts = ["Menlo", "Monaco", "Hack", "SF Mono", "JetBrains Mono"]
-
-    /// The size under the knob, so that the preview follows a drag.
-    @State private var draggedSize: Int?
 
     var body: some View {
         // What the three rows change floats beside them, level with the first.
@@ -27,12 +25,14 @@ struct AppearancePage: View {
                             selection: model.choice("autocomplete.fontFamily"), width: Self.control)
                     }
                     RowDivider()
-                    NumberRow(
-                        (.fontSize, .blue), model.text("Font Size", "字号"), "autocomplete.fontSize", 10...24,
-                        unit: " pt", sliderWidth: 98, onDrag: { draggedSize = $0 })
+                    Row((.fontSize, .blue), model.text("Font Size", "字号")) {
+                        ChoiceMenu(
+                            title: model.text("Font Size", "字号"), choices: Self.sizes, selection: size,
+                            width: Self.control)
+                    }
                 }
                 .frame(width: 304)
-                CompletionPreview(size: draggedSize ?? model.int("autocomplete.fontSize"))
+                CompletionPreview(size: model.int("autocomplete.fontSize"))
                     .padding(.vertical, 10)
                     .padding(.trailing, 14)
             }
@@ -55,6 +55,11 @@ struct AppearancePage: View {
         }
     }
 
+    private var size: Binding<String> {
+        let size = model.number("autocomplete.fontSize")
+        return Binding(get: { "\(size.wrappedValue) pt" }, set: { size.wrappedValue = Int($0.dropLast(3)) ?? 13 })
+    }
+
     private var fonts: [Choice] {
         [Choice(id: "", label: model.text("System Default", "系统默认"))]
             + Self.fonts.map { Choice(id: $0, label: $0) }
@@ -68,33 +73,26 @@ private struct NumberRow: View {
     let key: String
     let range: ClosedRange<Int>
     let step: Int
-    let unit: String
-    let sliderWidth: CGFloat
-    let onDrag: (Int?) -> Void
     /// Where the knob is during a drag. Saving waits until it is let go: every
     /// change rewrites settings.json.
     @State private var dragged: Int?
     @State private var dragging = false
 
     init(
-        _ icon: (Symbol, Color), _ title: String, _ key: String, _ range: ClosedRange<Int>, step: Int = 1,
-        unit: String = "", sliderWidth: CGFloat = 200, onDrag: @escaping (Int?) -> Void = { _ in }
+        _ icon: (Symbol, Color), _ title: String, _ key: String, _ range: ClosedRange<Int>, step: Int
     ) {
         self.icon = icon
         self.title = title
         self.key = key
         self.range = range
         self.step = step
-        self.unit = unit
-        self.sliderWidth = sliderWidth
-        self.onDrag = onDrag
     }
 
     var body: some View {
         let shown = dragged ?? model.int(key)
         Row(icon, title) {
             HStack(spacing: 12) {
-                Text("\(shown)\(unit)")
+                Text("\(shown)")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
@@ -110,11 +108,10 @@ private struct NumberRow: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: sliderWidth)
-                .accessibilityValue("\(shown)\(unit)")
+                .frame(width: 200)
+                .accessibilityValue("\(shown)")
             }
         }
-        .onChange(of: dragged) { onDrag($0) }
     }
 
     private var value: Binding<Double> {
