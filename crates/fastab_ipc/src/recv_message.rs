@@ -2,8 +2,8 @@ use std::io;
 
 use async_trait::async_trait;
 use bytes::Buf;
+use fastab_proto::FigMessage;
 use fastab_proto::prost::Message;
-use fastab_proto::{FigMessage, ReflectMessage};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::BufferedReader;
@@ -13,7 +13,7 @@ use crate::error::RecvError;
 pub trait RecvMessage {
     async fn recv_message<R>(&mut self) -> Result<Option<R>, RecvError>
     where
-        R: Message + ReflectMessage + Default;
+        R: Message + Default;
 }
 
 #[async_trait]
@@ -23,14 +23,14 @@ where
 {
     async fn recv_message<M>(&mut self) -> Result<Option<M>, RecvError>
     where
-        M: Message + ReflectMessage + Default,
+        M: Message + Default,
     {
         loop {
             self.buffer_high_water = self.buffer_high_water.max(self.buffer.capacity());
             // Decode directly from the contiguous receive buffer without copying the body.
             match FigMessage::parse_slice(&self.buffer) {
-                Ok((len, message_type, body)) => {
-                    let decoded = FigMessage::decode_slice(message_type, body);
+                Ok((len, body)) => {
+                    let decoded = M::decode(body);
                     self.buffer.advance(len);
                     self.reclaim_consumed_buffer();
                     return Ok(Some(decoded?));

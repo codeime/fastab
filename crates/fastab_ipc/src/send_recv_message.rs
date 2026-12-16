@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use fastab_proto::FigProtobufEncodable;
 use fastab_proto::prost::Message;
-use fastab_proto::{FigProtobufEncodable, ReflectMessage};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::error;
 
@@ -10,19 +10,10 @@ use crate::{BufferedReader, Error, RecvMessage, SendMessage};
 
 #[async_trait]
 pub trait SendRecvMessage: SendMessage + RecvMessage {
-    async fn send_recv_message<M, R>(&mut self, message: M) -> Result<Option<R>, Error>
-    where
-        M: FigProtobufEncodable,
-        R: Message + ReflectMessage + Default,
-    {
-        self.send_message(message).await?;
-        Ok(self.recv_message().await?)
-    }
-
     async fn send_recv_message_filtered<M, R, F>(&mut self, message: M, filter: F) -> Result<Option<R>, Error>
     where
         M: FigProtobufEncodable,
-        R: Message + ReflectMessage + Default,
+        R: Message + Default,
         F: Fn(&R) -> bool + Send,
     {
         self.send_message(message).await?;
@@ -37,7 +28,7 @@ pub trait SendRecvMessage: SendMessage + RecvMessage {
     async fn send_recv_message_timeout<M, R>(&mut self, message: M, timeout: Duration) -> Result<Option<R>, Error>
     where
         M: FigProtobufEncodable,
-        R: Message + ReflectMessage + Default,
+        R: Message + Default,
     {
         self.send_message(message).await?;
         Ok(match tokio::time::timeout(timeout, self.recv_message()).await {
@@ -57,7 +48,7 @@ pub trait SendRecvMessage: SendMessage + RecvMessage {
     ) -> Result<Option<R>, Error>
     where
         M: FigProtobufEncodable,
-        R: Message + ReflectMessage + Default,
+        R: Message + Default,
         F: Fn(&R) -> bool + Send,
     {
         Ok(

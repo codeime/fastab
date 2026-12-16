@@ -46,7 +46,7 @@ pub enum RecvError {
     #[error(transparent)]
     Parse(#[from] fastab_proto::FigMessageParseError),
     #[error(transparent)]
-    Decode(#[from] fastab_proto::FigMessageDecodeError),
+    Decode(#[from] fastab_proto::prost::DecodeError),
     #[error("invalid message type")]
     InvalidMessageType,
 }
@@ -78,13 +78,14 @@ impl RecvError {
 
 #[cfg(test)]
 mod tests {
+    use fastab_proto::prost::Message as _;
+
     use super::*;
 
     #[test]
     fn is_disconnect() {
-        assert!(
-            !RecvError::Decode(fastab_proto::FigMessageDecodeError::NameNotValid("test".to_string())).is_disconnect()
-        );
+        let malformed = fastab_proto::local::LocalMessage::decode([0xff].as_slice()).unwrap_err();
+        assert!(!RecvError::Decode(malformed).is_disconnect());
         assert!(RecvError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "error")).is_disconnect());
         assert!(!RecvError::Io(std::io::Error::new(std::io::ErrorKind::WouldBlock, "error")).is_disconnect());
     }

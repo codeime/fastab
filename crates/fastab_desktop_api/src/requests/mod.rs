@@ -1,36 +1,9 @@
 use std::borrow::Cow;
 
-use fastab_proto::ReflectMessage;
-
 pub mod install;
 
 pub type ServerOriginatedSubMessage = fastab_proto::fig::server_originated_message::Submessage;
 pub type RequestResult = Result<Box<ServerOriginatedSubMessage>, Error>;
-
-pub trait RequestResultImpl {
-    fn success() -> Self;
-    fn error(msg: impl Into<String>) -> Self;
-    fn deprecated(message: impl ReflectMessage) -> Self;
-    fn unimplemented(message: impl ReflectMessage) -> Self;
-}
-
-impl RequestResultImpl for RequestResult {
-    fn success() -> Self {
-        RequestResult::Ok(Box::new(ServerOriginatedSubMessage::Success(true)))
-    }
-
-    fn error(msg: impl Into<String>) -> Self {
-        RequestResult::Ok(Box::new(ServerOriginatedSubMessage::Error(msg.into())))
-    }
-
-    fn deprecated(message: impl ReflectMessage) -> Self {
-        RequestResult::error(format!("{} is deprecated", message.descriptor().name()))
-    }
-
-    fn unimplemented(message: impl ReflectMessage) -> Self {
-        RequestResult::error(format!("{} is unimplemented", message.descriptor().name()))
-    }
-}
 
 #[derive(Debug)]
 pub enum Error {

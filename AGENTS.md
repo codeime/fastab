@@ -352,7 +352,7 @@ The CI `Binary size` job (main only, not a gate) builds the dist profile with sy
 
 A dependency change that alters the runtime graph also changes `THIRD_PARTY_NOTICES.txt`, which `build-app.sh` checks at release. Regenerate it with the Third-Party Notices workflow. When crates only leave the graph, deleting exactly their sections also works: walk `cargo metadata --offline --locked --filter-platform aarch64-apple-darwin` from the four runtime roots the way the generator does, and drop the `name version` blocks no longer reached. That is how the 2026-10-26 trim was done.
 
-`prost_reflect` (~430 KB in each of `fastab`, `ftab` and `fterm`) is the next large item. It runs through the IPC framing (`fastab_ipc` receive paths, `ReflectMessage` in local IPC), so removing it is a refactor, not a feature flag.
+`prost-reflect` is gone since 2026-12-16 (~430 KB of code in each of `fastab`, `ftab` and `fterm`). It served the JSON and MessagePack forms of an IPC frame, which only the hidden `ftab _ ipc` ever sent. A frame is `fig-pbuf` now; anything else is refused with `InvalidMessageType`. The bytes on the wire did not change.
 
 ## Key Crates
 

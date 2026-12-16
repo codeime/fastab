@@ -291,7 +291,6 @@ async fn handle_local_ipc<Ctx>(
                 }
             },
             Some(LocalMessageType::Hook(hook)) => {
-                use fastab_proto::ReflectMessage;
                 use fastab_proto::local::hook::Hook::{
                     Callback, CaretPosition, ClearAutocompleteCache, EditBuffer, Event, FileChanged, FocusChange,
                     FocusedWindowData, Hide, Init, IntegrationReady, InterceptedKey, KeyboardFocusChanged,
@@ -321,7 +320,7 @@ async fn handle_local_ipc<Ctx>(
                         | EditBuffer(_)
                         | Prompt(_),
                     ) => {
-                        warn!("received legacy hook `{}`", hook.descriptor().name());
+                        warn!("Received a legacy hook");
                         Ok(())
                     },
                     None => {

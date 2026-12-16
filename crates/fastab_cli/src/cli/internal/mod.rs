@@ -18,9 +18,8 @@ use fastab_install::InstallComponents;
 #[cfg(target_os = "macos")]
 use fastab_integrations::input_method::InputMethod;
 use fastab_ipc::local::send_hook_to_socket;
-use fastab_ipc::{BufferedUnixStream, SendMessage, SendRecvMessage};
+use fastab_ipc::{BufferedUnixStream, SendMessage};
 use fastab_os_shim::{Context as OsContext, Os};
-use fastab_proto::ReflectMessage;
 use fastab_proto::figterm::figterm_request_message::Request as FigtermRequest;
 use fastab_proto::figterm::{FigtermRequestMessage, NotifySshSessionStartedRequest, UpdateShellContextRequest};
 use fastab_proto::hooks::{new_callback_hook, new_event_hook};
@@ -152,21 +151,6 @@ pub enum InternalSubcommand {
     StreamFromSocket,
     FigtermSocketPath {
         session_id: String,
-    },
-    #[command(group(
-        ArgGroup::new("target")
-            .multiple(false)
-            .required(true)
-    ))]
-    Ipc {
-        #[arg(long, group = "target")]
-        app: bool,
-        #[arg(long, group = "target")]
-        figterm: Option<String>,
-        #[arg(long)]
-        json: String,
-        #[arg(long)]
-        recv: bool,
     },
     UninstallForAllUsers,
     RemoveDataDir {
@@ -333,49 +317,6 @@ impl InternalSubcommand {
             InternalSubcommand::Event { payload, apps, name } => {
                 let hook = new_event_hook(name, payload, apps);
                 send_hook_to_socket(hook).await?;
-                Ok(ExitCode::SUCCESS)
-            },
-            InternalSubcommand::Ipc {
-                app,
-                figterm,
-                json,
-                recv,
-            } => {
-                let message = fastab_proto::FigMessage::json(serde_json::from_str::<serde_json::Value>(&json)?)?;
-
-                let socket = if app {
-                    directories::desktop_socket_path().expect("Failed to get socket path")
-                } else if let Some(ref figterm) = figterm {
-                    directories::figterm_socket_path(figterm).expect("Failed to get socket path")
-                } else {
-                    bail!("No destination for message");
-                };
-
-                let mut conn = BufferedUnixStream::connect(socket).await?;
-
-                if recv {
-                    macro_rules! recv {
-                        ($abc:path) => {{
-                            let response: Option<$abc> = conn.send_recv_message(message).await?;
-                            match response {
-                                Some(response) => {
-                                    let message = response.transcode_to_dynamic();
-                                    println!("{}", serde_json::to_string(&message)?)
-                                },
-                                None => bail!("Received EOF while waiting for response"),
-                            }
-                        }};
-                    }
-
-                    if app {
-                        recv!(fastab_proto::local::CommandResponse);
-                    } else if figterm.is_some() {
-                        recv!(fastab_proto::figterm::FigtermResponseMessage);
-                    }
-                } else {
-                    conn.send_message(message).await?;
-                }
-
                 Ok(ExitCode::SUCCESS)
             },
             InternalSubcommand::SocketsDir => {
