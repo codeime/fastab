@@ -4,7 +4,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
 use objc2::encode::{Encoding, RefEncode};

@@ -7,9 +7,9 @@ use std::rc::Rc;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability};
 use objc2_app_kit::{
-    NSAppearanceCustomization as _, NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSApplication,
-    NSBackingStoreType, NSColor, NSEvent, NSFloatingWindowLevel, NSPanel, NSScreen, NSView, NSWindowAnimationBehavior,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSApplication, NSBackingStoreType, NSColor, NSEvent,
+    NSFloatingWindowLevel, NSPanel, NSScreen, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSize, NSString};
 
