@@ -88,7 +88,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         window.setFrame(frame, display: true, animate: animate && window.isVisible && !reduceMotion)
     }
 
-    /// What a page's height depends on. A changed setting is not among it.
+    /// What a page's height depends on: of the desktop app's state, only what the
+    /// page shows. A changed setting is not among it, nor is a download's progress.
     private struct Measured: Equatable {
         let page: SettingsPage
         let chinese: Bool
@@ -104,8 +105,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private func pageSize() -> NSSize {
         let state = model.state
         let now = Measured(
-            page: model.page, chinese: model.isChinese, permissions: state?.permissions,
-            loginItem: state?.loginItem, update: state?.update)
+            page: model.page, chinese: model.isChinese,
+            permissions: model.page == .permissions ? state?.permissions : nil,
+            loginItem: model.page == .general ? state?.loginItem : nil,
+            update: model.page == .updates ? state?.update.withoutProgress : nil)
         let height: CGFloat
         if let measured, measured.0 == now {
             height = measured.height
@@ -162,6 +165,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     @objc private func select(_ item: NSToolbarItem) {
         guard let page = SettingsPage(rawValue: item.itemIdentifier.rawValue) else { return }
         model.page = page
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model.settingsClosed()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

@@ -10,9 +10,20 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
 
     private let model: SettingsModel
     private(set) var window: NSWindow?
+    /// What the height was measured for. Not how far a download is, which comes
+    /// several times a second.
+    private var measured: (update: UpdateStatus?, chinese: Bool, height: CGFloat)?
 
     init(model: SettingsModel) {
         self.model = model
+    }
+
+    /// Comes forward, also when it was open all along.
+    func show() {
+        refresh()
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func refresh() {
@@ -30,7 +41,8 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
         window.apply(model.appearance)
         window.standardWindowButton(.closeButton)?.isEnabled = model.mayCloseUpdate
 
-        let height = window.fittingHeight(UpdatePrompt().environmentObject(model), width: Self.width)
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        let height = min(contentHeight(of: window), screen)
         let old = window.frame
         if old.height != height {
             window.setFrame(
@@ -41,6 +53,16 @@ final class UpdateWindowController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
+    }
+
+    private func contentHeight(of window: NSWindow) -> CGFloat {
+        let update = model.state?.update.withoutProgress
+        if let measured, measured.update == update, measured.chinese == model.isChinese {
+            return measured.height
+        }
+        let height = window.fittingHeight(UpdatePrompt().environmentObject(model), width: Self.width)
+        measured = (update, model.isChinese, height)
+        return height
     }
 
     private func makeWindow() -> NSWindow {

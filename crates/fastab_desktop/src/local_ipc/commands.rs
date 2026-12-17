@@ -108,27 +108,23 @@ pub async fn open_ui_element(command: OpenUiElementCommand, proxy: &EventLoopPro
             proxy
                 .send_event_async(Event::WindowEvent {
                     window_id: DASHBOARD_ID.clone(),
-                    window_event: WindowEvent::Batch(vec![
-                        WindowEvent::NavigateRelative {
-                            path: "/preferences".into(),
-                        },
-                        WindowEvent::Show,
-                    ]),
+                    window_event: WindowEvent::NavigateRelative {
+                        path: "/preferences".into(),
+                    },
                 })
                 .await
                 .map_err(event_admission_error)?;
         },
         UiElement::MissionControl => {
-            let events = if let Some(path) = command.route {
-                vec![WindowEvent::NavigateRelative { path: path.into() }, WindowEvent::Show]
-            } else {
-                vec![WindowEvent::Show]
+            let window_event = match command.route {
+                Some(path) => WindowEvent::NavigateRelative { path: path.into() },
+                None => WindowEvent::Show,
             };
 
             proxy
                 .send_event_async(Event::WindowEvent {
                     window_id: DASHBOARD_ID.clone(),
-                    window_event: WindowEvent::Batch(events),
+                    window_event,
                 })
                 .await
                 .map_err(event_admission_error)?;

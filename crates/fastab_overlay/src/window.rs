@@ -100,6 +100,9 @@ impl Panel {
 
             let view: id = msg_send![class!(FastabPopupView), alloc];
             let view: id = msg_send![view, initWithFrame: frame];
+            if view == nil {
+                return None;
+            }
             let view = StrongPtr::new(view);
             CANVASES.with(|canvases| canvases.borrow_mut().insert(*view as usize, canvas.clone()));
             let _: () = msg_send![*window, setContentView: *view];
@@ -118,7 +121,7 @@ impl Panel {
 
     pub(crate) fn set_scene(&self, scene: Scene) {
         self.canvas.clock.follow(&scene);
-        self.canvas.resources.keep_images_of(&scene);
+        self.canvas.resources.follow(&scene);
         *self.canvas.scene.borrow_mut() = Rc::new(scene);
         unsafe {
             let _: () = msg_send![*self.view, setNeedsDisplay: YES];
@@ -136,8 +139,12 @@ impl Panel {
         }
     }
 
-    /// Shows the panel with its top left corner at a global Quartz point.
-    pub(crate) fn show_at(&mut self, (x, y): (f64, f64), (width, height): (f64, f64)) {
+    /// Shows the panel with its top left corner at a global Quartz point. False
+    /// for a place or a size no window can have, which AppKit raises over.
+    pub(crate) fn show_at(&mut self, (x, y): (f64, f64), (width, height): (f64, f64)) -> bool {
+        if !is_showable(x, y, width, height) {
+            return false;
+        }
         let (origin_y, primary_height) = primary_screen_cocoa().unwrap_or((0.0, 0.0));
         let y = quartz_y_to_cocoa_frame_y(y, height, origin_y, primary_height);
         let next = [x, y, width, height];
@@ -153,13 +160,22 @@ impl Panel {
                 let _: () = msg_send![*self.window, orderFrontRegardless];
             }
         }
+        true
     }
 
+    /// Lets go of the rows and their pictures too; showing draws a new scene.
     pub(crate) fn hide(&self) {
         unsafe {
             let _: () = msg_send![*self.window, orderOut: nil];
         }
+        let nothing = Rc::<Scene>::default();
+        self.canvas.resources.follow(&nothing);
+        *self.canvas.scene.borrow_mut() = nothing;
     }
+}
+
+fn is_showable(x: f64, y: f64, width: f64, height: f64) -> bool {
+    [x, y, width, height].iter().all(|value| value.is_finite()) && width > 0.0 && height > 0.0
 }
 
 impl Drop for Panel {
@@ -352,24 +368,17 @@ pub fn screens_quartz() -> Vec<(f64, f64, f64, f64)> {
             let primary_frame: NSRect = msg_send![primary, frame];
             let primary_top = primary_frame.origin.y + primary_frame.size.height;
             let mut out = Vec::with_capacity(count as usize);
-            let mut push_screen = |screen: id| {
+            // The primary display stays first. IME caret coordinates arrive in
+            // Cocoa's global bottom-left space, whose Y conversion is anchored
+            // to this screen rather than whichever display holds the caret, and
+            // callers read `screens[0]` for that anchor.
+            for i in 0..count {
+                let screen: id = screens.objectAtIndex(i);
                 let frame: NSRect = msg_send![screen, frame];
                 out.push(cocoa_screen_to_quartz(
                     (frame.origin.x, frame.origin.y, frame.size.width, frame.size.height),
                     primary_top,
                 ));
-            };
-
-            // The primary display stays first. IME caret coordinates arrive in
-            // Cocoa's global bottom-left space, whose Y conversion is anchored
-            // to this screen rather than whichever display holds the caret, and
-            // callers read `screens[0]` for that anchor.
-            push_screen(primary);
-            for i in 0..count {
-                let screen: id = screens.objectAtIndex(i);
-                if screen != primary {
-                    push_screen(screen);
-                }
             }
             out
         })
@@ -402,9 +411,9 @@ pub fn system_appearance_is_dark() -> bool {
             let _: id = msg_send![dark, autorelease];
             let vibrant: id = NSString::alloc(nil).init_str("NSAppearanceNameVibrantDark");
             let _: id = msg_send![vibrant, autorelease];
-            let is_dark: bool = msg_send![name, isEqualToString: dark];
-            let is_vibrant: bool = msg_send![name, isEqualToString: vibrant];
-            is_dark || is_vibrant
+            let is_dark: BOOL = msg_send![name, isEqualToString: dark];
+            let is_vibrant: BOOL = msg_send![name, isEqualToString: vibrant];
+            is_dark == YES || is_vibrant == YES
         })
     }
     #[cfg(not(target_os = "macos"))]
@@ -415,7 +424,17 @@ pub fn system_appearance_is_dark() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cocoa_screen_to_quartz, quartz_y_to_cocoa_frame_y};
+    use super::{cocoa_screen_to_quartz, is_showable, quartz_y_to_cocoa_frame_y};
+
+    #[test]
+    fn only_a_real_place_and_size_can_be_shown() {
+        assert!(is_showable(-1920.0, -450.0, 320.0, 140.0));
+        assert!(!is_showable(f64::NAN, 0.0, 320.0, 140.0));
+        assert!(!is_showable(0.0, f64::INFINITY, 320.0, 140.0));
+        assert!(!is_showable(0.0, 0.0, f64::NAN, 140.0));
+        assert!(!is_showable(0.0, 0.0, 0.0, 140.0));
+        assert!(!is_showable(0.0, 0.0, 320.0, -1.0));
+    }
 
     #[test]
     fn quartz_to_cocoa_uses_primary_display_height() {

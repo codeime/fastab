@@ -10,11 +10,11 @@ use std::ops::Range;
 
 use crate::icons::Icon;
 use crate::list::{
-    DEV_BANNER_HEIGHT, LOADING_DOTS, OverlayTheme, POPOUT_RADIUS, POPOUT_WIDTH, RunKind, ScrollStrategy,
-    SuggestionItem, TitleOverflow, card_radius, common_prefix_for, icon_size_for_row, layout_gap, layout_pad,
-    name_runs, row_pad_left, selected_item_description, smart_scroll_strategy, strip_typed_directory_prefix,
-    suggestion_footer_height, suggestion_visible_rows, unquote_shell_token, visible_range_for_scroll,
-    visible_suggestion_title,
+    CARD_SHADOW_BLUR, DEV_BANNER_HEIGHT, LOADING_DOTS, OverlayTheme, POPOUT_RADIUS, POPOUT_WIDTH, RunKind,
+    ScrollStrategy, SuggestionItem, TitleOverflow, card_radius, common_prefix_for, icon_size_for_row, layout_gap,
+    layout_pad, name_runs, row_pad_left, selected_item_description, smart_scroll_strategy,
+    strip_typed_directory_prefix, suggestion_footer_height, suggestion_visible_rows, unquote_shell_token,
+    visible_range_for_scroll, visible_suggestion_title,
 };
 use crate::overlay_content_size_with_context;
 use crate::state::OverlayState;
@@ -101,25 +101,29 @@ impl Color {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Style {
     pub size: f32,
     pub bold: bool,
     pub italic: bool,
+    /// The system's interface font in place of the list's family.
+    pub system: bool,
 }
 
 impl Style {
     fn plain(size: f32) -> Self {
         Self {
             size,
-            bold: false,
-            italic: false,
+            ..Self::default()
         }
     }
 
-    fn italic(size: f32) -> Self {
+    /// What a description is set in. Only the titles have a fixed-width font of
+    /// their own; a family the user chose is for everything.
+    fn description(overlay: &OverlayState, size: f32) -> Self {
         Self {
             italic: true,
+            system: !overlay.custom_font_family,
             ..Self::plain(size)
         }
     }
@@ -195,6 +199,19 @@ pub(crate) struct Card {
     pub color: Option<Color>,
     pub shadow: bool,
     pub items: Vec<Item>,
+}
+
+impl Card {
+    /// With the shadow around it.
+    pub(crate) fn outline(&self) -> Rect {
+        let around = if self.shadow { CARD_SHADOW_BLUR as f32 } else { 0.0 };
+        Rect::new(
+            self.rect.x - around,
+            self.rect.y - around,
+            self.rect.width + around * 2.0,
+            self.rect.height + around * 2.0,
+        )
+    }
 }
 
 #[derive(Clone, Default)]
@@ -479,6 +496,9 @@ impl View {
         row_height: f32,
     ) {
         let count = overlay.items.len();
+        if row_height <= 0.0 {
+            return;
+        }
         let first = (self.list_offset / row_height).floor() as usize;
         let last = ((self.list_offset + scene.list.height) / row_height).ceil() as usize;
         scene.visible = first.min(count)..last.min(count);
@@ -624,7 +644,7 @@ impl View {
             radius: 0.0,
         });
         let middle = rect.middle() + 0.5;
-        let style = Style::italic(overlay.effective_font_size());
+        let style = Style::description(overlay, overlay.effective_font_size());
         let left = rect.x + TITLE_GAP;
         let mut right = rect.right() - TITLE_GAP;
         if !overlay.always_show_description {
@@ -697,7 +717,7 @@ impl View {
         const GAP: f32 = 4.0;
 
         let theme = overlay.theme;
-        let style = Style::italic(overlay.effective_font_size());
+        let style = Style::description(overlay, overlay.effective_font_size());
         let empty = description.is_empty();
         let color = Color::rgb(if empty { EMPTY_TEXT } else { theme.muted });
         let width = POPOUT_WIDTH - 10.0;
@@ -862,7 +882,7 @@ fn hint_chip(overlay: &OverlayState, height: f32, theme: OverlayTheme) -> Line {
     Line {
         text: if hint.is_empty() { "⌃k" } else { hint }.to_owned(),
         marks: Vec::new(),
-        style: Style::italic((height * 0.5).max(9.0)),
+        style: Style::description(overlay, (height * 0.5).max(9.0)),
         color: Color::rgb(theme.muted),
         x: 0.0,
         middle: 0.0,
@@ -912,7 +932,7 @@ fn add_argument(
 ) {
     let name = overlay.current_arg_name.trim();
     let description = overlay.current_arg_description.trim();
-    let style = Style::italic(overlay.effective_font_size());
+    let style = Style::description(overlay, overlay.effective_font_size());
     let mut lines = Vec::new();
     if !name.is_empty() {
         let joint = if description.is_empty() { "" } else { ": " };
@@ -921,7 +941,7 @@ fn add_argument(
     if !description.is_empty() {
         lines.push((single_line(description), style));
     }
-    let clip = Rect::new(rect.x + 8.0, rect.y, rect.width - 16.0, rect.height);
+    let clip = Rect::new(rect.x + 8.0, rect.y, (rect.width - 16.0).max(0.0), rect.height);
     for (index, (text, style)) in lines.into_iter().enumerate() {
         let width = measure.line_width(family, style, &text);
         items.push(Item::Line(Line {
@@ -1208,6 +1228,19 @@ mod tests {
             "{texts:?}"
         );
         assert!(!texts.contains(&"No description"));
+    }
+
+    #[test]
+    fn only_descriptions_use_the_system_font_until_a_family_is_chosen() {
+        let mut overlay = numbered(1);
+        overlay.items[0].description = "What it does".into();
+        for chosen in [false, true] {
+            overlay.custom_font_family = chosen;
+            let scene = View::default().lay_out(&overlay, &Monospaced).unwrap();
+            let system = |text: &str| scene.lines().find(|line| line.text == text).unwrap().style.system;
+            assert!(!system("row-0"));
+            assert_eq!(system("What it does"), !chosen);
+        }
     }
 
     #[test]

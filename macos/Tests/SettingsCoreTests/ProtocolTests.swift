@@ -125,6 +125,38 @@ final class HostConnectionTests: XCTestCase {
         connection.send(.quit)
     }
 
+    func testSeveralMessagesInOneReadAllArrive() throws {
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+        let connection = HostConnection(descriptor: ends[0])
+        let host = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
+        try host.write(contentsOf: Data(String(repeating: "\"Close\"\n", count: 100).utf8))
+        try host.close()
+
+        let log = Log()
+        let closed = expectation(description: "closed")
+        connection.start(onMessage: { log.append($0) }, onClose: { closed.fulfill() })
+        // A second reader would take some of them.
+        connection.start(onMessage: { _ in XCTFail("read twice") }, onClose: { XCTFail("closed twice") })
+        wait(for: [closed], timeout: 5)
+        XCTAssertEqual(log.all, Array(repeating: .close, count: 100))
+    }
+
+    func testARequestCutShortEndsTheConnection() {
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+        let connection = HostConnection(descriptor: ends[0])
+        let host = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
+        let closed = expectation(description: "closed")
+        connection.start(onMessage: { _ in }, onClose: { closed.fulfill() })
+        // Nobody reads, so only the start of this fits.
+        connection.send(.set(key: String(repeating: "a", count: 4_000_000), value: .bool(true)))
+        wait(for: [closed], timeout: 5)
+        // Nothing follows the part that was sent.
+        connection.send(.quit)
+        XCTAssertFalse(String(decoding: host.readDataToEndOfFile(), as: UTF8.self).contains("Quit"))
+    }
+
     func testAMissingSocketIsAnError() {
         XCTAssertThrowsError(try HostConnection(path: "/tmp/fastab-no-such.sock"))
         XCTAssertThrowsError(try HostConnection(path: String(repeating: "a", count: 200)))

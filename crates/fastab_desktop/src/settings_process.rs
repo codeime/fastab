@@ -285,10 +285,9 @@ async fn serve_connection(
 fn show_event(path: Option<String>) -> WindowEvent {
     match path {
         None => WindowEvent::Show,
-        Some(path) => WindowEvent::Batch(vec![
-            WindowEvent::NavigateRelative { path: Cow::Owned(path) },
-            WindowEvent::Show,
-        ]),
+        // It opens the window, too. A `Show` after it would be the one that is
+        // repeated when unanswered, without the page.
+        Some(path) => WindowEvent::NavigateRelative { path: Cow::Owned(path) },
     }
 }
 
@@ -431,12 +430,9 @@ mod tests {
     #[test]
     fn a_show_is_repeated_as_the_event_that_asked_for_it() {
         assert!(matches!(show_event(None), WindowEvent::Show));
-        let WindowEvent::Batch(events) = show_event(Some("/about".into())) else {
-            panic!("a path navigates and then shows");
-        };
         assert!(matches!(
-            events.as_slice(),
-            [WindowEvent::NavigateRelative { path }, WindowEvent::Show] if path == "/about"
+            show_event(Some("/about".into())),
+            WindowEvent::NavigateRelative { path } if path == "/about"
         ));
     }
 
@@ -536,13 +532,10 @@ mod tests {
             panic!("the show is repeated");
         };
         assert!(window_id == DASHBOARD_ID);
-        let WindowEvent::Batch(repeated) = window_event else {
-            panic!("the repeat keeps its page");
-        };
-        assert!(matches!(
-            repeated.as_slice(),
-            [WindowEvent::NavigateRelative { path }, WindowEvent::Show] if path == "/about"
-        ));
+        assert!(
+            matches!(window_event, WindowEvent::NavigateRelative { path } if path == "/about"),
+            "the repeat keeps its page"
+        );
     }
 
     /// Otherwise a process that crashes on startup is restarted forever.

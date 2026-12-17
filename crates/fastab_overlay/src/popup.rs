@@ -1,12 +1,13 @@
 //! The popup: one window that follows an [`OverlayState`].
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::list::{ClickInsert, click_insert_at_revision};
 use crate::runtime::{App, Entity, Subscription, Task};
-use crate::scene::{Scrolled, View};
-use crate::state::OverlayState;
+use crate::scene::{Marquee, Scrolled, View};
+use crate::state::{OverlayState, VisibleRowsCallback};
 use crate::window::{Mouse, Panel};
 
 /// One step of what moves in the popup.
@@ -25,7 +26,10 @@ pub(crate) struct Popup {
     /// The row and result the mouse went down on. Only an up on the same one is
     /// a click, so dragging off a row takes it back.
     pressed: Option<(usize, (u64, u64))>,
-    animation: Option<Task<()>>,
+    /// What slides, and the task that moves it.
+    animation: Option<(Marquee, Task<()>)>,
+    /// `App::notifications` at the last drawing.
+    drawn: Option<u64>,
     _observer: Subscription,
 }
 
@@ -40,11 +44,12 @@ pub fn open_overlay_window(app: &mut App, state: Entity<OverlayState>) -> anyhow
     })
     .ok_or_else(|| anyhow::anyhow!("AppKit returned no window"))?;
     let observer = app.observe(&state, move |_, app| {
-        with_popup(app, id, |popup, app| {
-            if popup.shown {
-                popup.render(app);
-            }
+        // Placing the window has already drawn what that work changed.
+        let drawn = with_popup(app, id, |popup, app| {
+            let stale = popup.shown && popup.drawn != Some(app.notifications());
+            stale.then(|| popup.render(app))
         });
+        report(drawn.flatten());
     });
     app.popups.push(Popup {
         id,
@@ -54,6 +59,7 @@ pub fn open_overlay_window(app: &mut App, state: Entity<OverlayState>) -> anyhow
         shown: false,
         pressed: None,
         animation: None,
+        drawn: None,
         _observer: observer,
     });
     Ok(OverlayHandle(id))
@@ -67,16 +73,18 @@ pub fn position_overlay(
     handle: &OverlayHandle,
     app: &mut App,
 ) -> anyhow::Result<bool> {
-    with_popup(app, handle.0, |popup, app| {
+    let (shown, drawn) = with_popup(app, handle.0, |popup, app| {
         let drawn = popup.render(app);
-        if drawn {
+        let shown = drawn.scene && popup.panel.show_at(origin, size);
+        if shown {
             popup.shown = true;
-            popup.panel.show_at(origin, size);
             popup.animate(app);
         }
-        drawn
+        (shown, drawn)
     })
-    .ok_or_else(|| anyhow::anyhow!("the popup is closed"))
+    .ok_or_else(|| anyhow::anyhow!("the popup is closed"))?;
+    report(Some(drawn));
+    Ok(shown)
 }
 
 /// Hides the window and keeps it for the next time.
@@ -85,6 +93,7 @@ pub fn park_overlay_handle(handle: &OverlayHandle, app: &mut App) -> anyhow::Res
         popup.shown = false;
         popup.pressed = None;
         popup.animation = None;
+        popup.drawn = None;
         popup.view = View::default();
         popup.panel.hide();
     })
@@ -112,57 +121,77 @@ fn with_popup<R>(app: &mut App, id: u64, work: impl FnOnce(&mut Popup, &mut App)
     Some(result)
 }
 
+/// What drawing the state came to.
+#[derive(Default)]
+struct Drawn {
+    /// False when the state has nothing to show.
+    scene: bool,
+    /// The rows now on show, for whoever asked to hear of them.
+    visible: Option<(VisibleRowsCallback, Range<usize>, (u64, u64))>,
+}
+
+/// Called with the popup back in its place, since the listener may close it.
+fn report(drawn: Option<Drawn>) {
+    if let Some((listener, range, revision)) = drawn.and_then(|drawn| drawn.visible) {
+        listener(range, revision);
+    }
+}
+
 impl Popup {
-    /// Draws the state as it is now. False when it has nothing to show.
-    fn render(&mut self, app: &mut App) -> bool {
+    /// Draws the state as it is now.
+    fn render(&mut self, app: &mut App) -> Drawn {
+        self.drawn = Some(app.notifications());
         let overlay = self.state.read(app);
         let Some(scene) = self.view.lay_out(overlay, &self.panel.canvas.resources) else {
-            return false;
+            return Drawn::default();
         };
-        let visible = self.view.newly_visible(&scene);
-        let report = visible.zip(overlay.on_visible_range.clone());
+        let visible = self.view.newly_visible(&scene).zip(overlay.on_visible_range.clone());
         let revision = scene.revision;
         self.panel.set_scene(scene);
-        if let Some((range, report)) = report {
-            report(range, revision);
-        }
         if self.shown {
             self.animate(app);
         }
-        true
+        Drawn {
+            scene: true,
+            visible: visible.map(|(range, listener)| (listener, range, revision)),
+        }
     }
 
     /// Keeps redrawing what moves, for as long as something does.
     fn animate(&mut self, app: &App) {
-        let scene = self.panel.scene();
-        if scene.marquee().is_none() {
+        let Some((marquee, _)) = self.panel.scene().marquee() else {
             self.animation = None;
             return;
-        }
-        if self.animation.is_some() {
+        };
+        // Another title gets its own task: this one may be asleep at an end.
+        if self.animation.as_ref().is_some_and(|(moving, _)| *moving == marquee) {
             return;
         }
         let id = self.id;
-        self.animation = Some(app.spawn(async move |app| {
+        let mut wait = FRAME.max(self.panel.canvas.clock.marquee_rest(marquee.extra));
+        let task = app.spawn(async move |app| {
             let mut last = f32::NAN;
             loop {
-                app.executor().timer(FRAME).await;
-                let moving = app.update(|app| with_popup(app, id, |popup, _| popup.step(&mut last)));
-                if moving != Some(true) {
+                app.executor().timer(wait).await;
+                let next = app.update(|app| with_popup(app, id, |popup, _| popup.step(&mut last)));
+                let Some(next) = next.flatten() else {
                     return;
-                }
+                };
+                wait = next;
             }
-        }));
+        });
+        self.animation = Some((marquee, task));
     }
 
-    fn step(&mut self, last: &mut f32) -> bool {
+    /// Moves the title and says when to do it again: not before it has rested.
+    fn step(&mut self, last: &mut f32) -> Option<Duration> {
         let Some((marquee, area)) = self.panel.scene().marquee() else {
             // Dropping it here would cancel the task this runs in, which is
             // about to return anyway.
-            if let Some(task) = self.animation.take() {
+            if let Some((_, task)) = self.animation.take() {
                 task.detach();
             }
-            return false;
+            return None;
         };
         let offset = self.panel.canvas.clock.marquee_offset(marquee.extra);
         // It rests at both ends.
@@ -170,7 +199,7 @@ impl Popup {
             *last = offset;
             self.panel.redraw(area);
         }
-        true
+        Some(FRAME.max(self.panel.canvas.clock.marquee_rest(marquee.extra)))
     }
 }
 
@@ -178,6 +207,7 @@ impl Popup {
 enum Asked {
     Insert(Box<ClickInsert>, Arc<dyn Fn(ClickInsert) + Send + Sync>),
     DisableDevMode(Option<Arc<dyn Fn() + Send + Sync>>),
+    Report(Drawn),
 }
 
 fn handle_mouse(app: &mut App, id: u64, mouse: Mouse) {
@@ -185,6 +215,7 @@ fn handle_mouse(app: &mut App, id: u64, mouse: Mouse) {
     match asked {
         Some(Asked::Insert(click, insert)) => insert(*click),
         Some(Asked::DisableDevMode(Some(disable))) => disable(),
+        Some(Asked::Report(drawn)) => report(Some(drawn)),
         Some(Asked::DisableDevMode(None)) | None => {},
     }
 }
@@ -227,12 +258,9 @@ impl Popup {
             Mouse::Wheel { at, delta } => {
                 let overlay = self.state.read(app);
                 match self.view.scroll(&scene, overlay, at, delta) {
-                    Scrolled::Nothing => {},
-                    Scrolled::Moved => {
-                        self.render(app);
-                    },
+                    Scrolled::Nothing => None,
+                    Scrolled::Moved => Some(Asked::Report(self.render(app))),
                 }
-                None
             },
         }
     }

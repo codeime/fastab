@@ -46,6 +46,8 @@ pub struct OverlayState {
     /// the desktop layer from the active settings and falls back to `⌃k`.
     pub description_hint: String,
     pub shaking: bool,
+    /// Tells the last shake from one before it, whose timer must not end it.
+    shake: u64,
     pub loading: bool,
     pub history_mode: bool,
     /// Persisted `beta.history.mode`: `show`, `history_only`, or `off`.
@@ -106,6 +108,7 @@ impl OverlayState {
             always_show_description: false,
             description_hint: "⌃k".into(),
             shaking: false,
+            shake: 0,
             loading: false,
             history_mode: false,
             history_setting: "show".into(),
@@ -397,12 +400,16 @@ impl OverlayState {
 
     pub fn start_shake(&mut self, cx: &mut Context<'_, Self>) {
         self.shaking = true;
+        self.shake = self.shake.wrapping_add(1);
+        let shake = self.shake;
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.executor().timer(Duration::from_millis(200)).await;
             this.update(cx, |overlay, cx| {
-                overlay.shaking = false;
-                cx.notify();
+                if overlay.shake == shake {
+                    overlay.shaking = false;
+                    cx.notify();
+                }
             });
         })
         .detach();

@@ -8,10 +8,14 @@ private let protocolVersion = 1
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let connection: HostConnection
     private let model: SettingsModel
-    private lazy var settings = SettingsWindowController(model: model)
+    /// Made when it is first shown. An update check alone never shows it.
+    private var settings: SettingsWindowController?
     private lazy var update = UpdateWindowController(model: model)
-    private lazy var menu = MainMenu(model: model, showSettings: { [weak self] in self?.settings.show() })
+    private lazy var menu = MainMenu(
+        model: model, showSettings: { [weak self] in self?.showSettings() },
+        showUpdate: { [weak self] in self?.showUpdate() })
     private var changes: AnyCancellable?
+    private var refreshes = false
 
     init(connection: HostConnection) {
         self.connection = connection
@@ -19,11 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model.onFinished = { [weak self] in self?.settings.close() }
-        // Published before the change, so look at the model one turn later.
-        changes = model.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+        model.onFinished = { [weak self] in self?.settings?.close() }
+        changes = model.objectWillChange.sink { [weak self] _ in self?.refreshSoon() }
         refresh()
 
         connection.start(
@@ -38,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 // A stuck main thread must not outlive the desktop app.
                 Thread.sleep(forTimeInterval: 2)
-                exit(0)
+                // Not `exit`, whose cleanup would race with the main thread's.
+                _exit(0)
             })
     }
 
@@ -60,12 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.receive(state)
         case .show(let path):
             if let path, SettingsPage.isUpdateCheck(path) {
-                model.showUpdate()
-                refresh()
+                showUpdate()
             } else {
                 if let path { model.page = SettingsPage(path: path) }
-                refresh()
-                settings.show()
+                showSettings()
             }
             connection.send(.shown)
         case .close:
@@ -73,16 +73,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func refresh() {
+    private func showSettings() {
+        let settings = self.settings ?? SettingsWindowController(model: model)
+        self.settings = settings
         menu.refresh()
         settings.refresh()
+        settings.show()
+    }
+
+    private func showUpdate() {
+        model.showUpdate()
+        menu.refresh()
+        update.show()
+    }
+
+    /// Several values of the model change at a time, and each is published before
+    /// it changes, so look at them together one turn later.
+    private func refreshSoon() {
+        guard !refreshes else { return }
+        refreshes = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.refreshes = false
+                self?.refresh()
+            }
+        }
+    }
+
+    private func refresh() {
+        menu.refresh()
+        // One that is closed catches up when it is shown.
+        if let settings, settings.window.isVisible || settings.window.isMiniaturized { settings.refresh() }
         update.refresh()
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        refresh()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        settings.show()
+        // Activating brings what is open forward, the update window alone too.
+        if hasVisibleWindows { return true }
+        showSettings()
         return false
     }
 

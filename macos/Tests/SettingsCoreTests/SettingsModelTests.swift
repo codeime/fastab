@@ -78,6 +78,24 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(model.int("autocomplete.fontSize"), 13)
     }
 
+    func testRepairingAllStartsWithTheFirstOneMissing() throws {
+        let model = model()
+        model.receive(try state(.ready, .missing))
+        model.repairAll()
+        XCTAssertEqual(model.state?.permissions.repairing, .shell)
+        XCTAssertEqual(sent, [.repairAll])
+    }
+
+    func testClosingAtAllSetEndsTheCountdown() throws {
+        let model = model()
+        model.receive(try state(.missing, .ready))
+        model.receive(try state(.ready, .ready))
+        model.settingsClosed()
+        XCTAssertEqual(model.screen, .settings)
+        model.tick()
+        XCTAssertEqual(model.screen, .settings)
+    }
+
     func testOnlyOneRepairRunsAtATime() throws {
         let model = model()
         model.receive(try state(.missing, .missing))

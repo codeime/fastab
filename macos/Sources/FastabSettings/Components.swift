@@ -41,7 +41,7 @@ extension SettingsModel {
             set: { self.set("dashboard.language", .string($0)) })
     }
 
-    var languages: [Choice] {
+    var languages: [Choice<String>] {
         [
             Choice(id: "system", label: text("Follow System", "跟随系统")),
             Choice(id: "en", label: "English"),
@@ -59,17 +59,17 @@ extension View {
     }
 }
 
-struct Choice: Identifiable {
-    let id: String
+struct Choice<ID: Hashable>: Identifiable {
+    let id: ID
     let label: String
 }
 
 /// A pop-up menu. A stored value that is no longer offered stays visible, so
 /// that the menu never claims something else is chosen.
-struct ChoiceMenu: View {
+struct ChoiceMenu<Value: Hashable>: View {
     let title: String
-    let choices: [Choice]
-    let selection: Binding<String>
+    let choices: [Choice<Value>]
+    let selection: Binding<Value>
     /// Room for the menu, at the end of which it stands.
     var width: CGFloat?
 
@@ -77,7 +77,7 @@ struct ChoiceMenu: View {
         let current = selection.wrappedValue
         Picker(title, selection: selection) {
             if !choices.contains(where: { $0.id == current }) {
-                Text(current).tag(current)
+                Text(String(describing: current)).tag(current)
             }
             ForEach(choices) { Text($0.label).tag($0.id) }
         }
@@ -97,10 +97,12 @@ struct ThemeMenu: View {
 
     var body: some View {
         let themes = model.hello?.themes ?? []
-        let current = model.string(key)
-        Picker(title, selection: model.choice(key)) {
+        let known = model.theme(named: model.string(key))
+        // Names are stored in either case.
+        let current = known?.id ?? model.string(key)
+        Picker(title, selection: Binding(get: { current }, set: { model.set(key, .string($0)) })) {
             // A theme file this window does not know.
-            if !themes.contains(where: { $0.id == current }) { Text(current).tag(current) }
+            if known == nil { Text(current).tag(current) }
             items(themes.filter { $0.appearance == .system })
             Section(model.text("Light", "浅色")) { items(themes.filter { $0.appearance == .light }) }
             Section(model.text("Dark", "深色")) { items(themes.filter { $0.appearance == .dark }) }

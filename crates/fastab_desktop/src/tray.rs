@@ -85,30 +85,21 @@ pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
         "dashboard" => {
             let _ = proxy.send_event(Event::WindowEvent {
                 window_id: DASHBOARD_ID.clone(),
-                window_event: WindowEvent::Batch(vec![
-                    WindowEvent::NavigateRelative { path: "/".into() },
-                    WindowEvent::Show,
-                ]),
+                window_event: WindowEvent::NavigateRelative { path: "/".into() },
             });
         },
         "settings" => {
             let _ = proxy.send_event(Event::WindowEvent {
                 window_id: DASHBOARD_ID.clone(),
-                window_event: WindowEvent::Batch(vec![
-                    WindowEvent::NavigateRelative {
-                        path: "/autocomplete".into(),
-                    },
-                    WindowEvent::Show,
-                ]),
+                window_event: WindowEvent::NavigateRelative {
+                    path: "/autocomplete".into(),
+                },
             });
         },
         "not-working" => {
             let _ = proxy.send_event(Event::WindowEvent {
                 window_id: DASHBOARD_ID.clone(),
-                window_event: WindowEvent::Batch(vec![
-                    WindowEvent::NavigateRelative { path: "/help".into() },
-                    WindowEvent::Show,
-                ]),
+                window_event: WindowEvent::NavigateRelative { path: "/help".into() },
             });
         },
         "uninstall" => {
@@ -123,7 +114,7 @@ pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
         ACCESSIBILITY_MENU_ID => {
             let _ = proxy.send_event(Event::WindowEvent {
                 window_id: DASHBOARD_ID.clone(),
-                window_event: WindowEvent::Batch(vec![WindowEvent::Show]),
+                window_event: WindowEvent::Show,
             });
         },
         "user-manual" => {

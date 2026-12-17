@@ -441,6 +441,8 @@ pub(crate) struct Session {
     /// Set when a repair that took the user to System Settings is over.
     raise_window: bool,
     last_sent: Option<Vec<u8>>,
+    /// Something may have changed since the last state was made.
+    dirty: bool,
 }
 
 impl Session {
@@ -468,6 +470,7 @@ impl Session {
             staged: None,
             raise_window: false,
             last_sent: None,
+            dirty: true,
         };
         permissions::spawn_check(&session.proxy);
         session.read_login_item();
@@ -479,7 +482,12 @@ impl Session {
     }
 
     /// The state as a line, or `None` when the window already has it.
+    /// Called after everything that happens, the permission poll included, so a
+    /// state is only made once something could have changed.
     pub(crate) fn changed_state_line(&mut self) -> Option<Vec<u8>> {
+        if !std::mem::take(&mut self.dirty) {
+            return None;
+        }
         let line = line(&Message::State(&self.state()));
         if self.last_sent.as_ref() == Some(&line) {
             return None;
@@ -507,6 +515,7 @@ impl Session {
         // The window shows a change before it is confirmed. Answer every
         // request, so that a refused one is taken back there.
         self.last_sent = None;
+        self.dirty = true;
         match request {
             Request::Set { key, value } => self.set(&key, &value),
             Request::SetLaunchAtLogin { enabled } => self.set_login_item(enabled),
@@ -526,7 +535,11 @@ impl Session {
             },
             Request::RepairAll => {
                 if self.repairing.is_none() {
-                    self.repairing = Some(PermId::Accessibility);
+                    // In the order they are repaired; the window assumes the same.
+                    self.repairing = Some(match (self.gate.accessibility, self.gate.shell) {
+                        (PermReady::Ready, PermReady::Missing | PermReady::Error) => PermId::Shell,
+                        _ => PermId::Accessibility,
+                    });
                     self.merge.active_repair_generation = Some(permissions::spawn_repair_all(&self.proxy));
                 }
             },
@@ -544,6 +557,7 @@ impl Session {
     }
 
     pub(crate) fn on_event(&mut self, event: SessionEvent) {
+        self.dirty = true;
         match event {
             SessionEvent::Permissions(snapshot) => {
                 let before = self.repairing;
@@ -677,6 +691,7 @@ impl Session {
             return;
         }
         self.update = UpdateState::Checking;
+        self.dirty = true;
         let events = self.events.clone();
         tokio::spawn(async move {
             let result = update::fetch_latest_release().await;
@@ -781,6 +796,7 @@ impl Session {
             },
             Err(message) => {
                 staged.cleanup();
+                self.dirty = true;
                 self.update = UpdateState::Failed {
                     message,
                     release: Some(release),
@@ -904,6 +920,7 @@ mod tests {
             staged: None,
             raise_window: false,
             last_sent: None,
+            dirty: true,
         };
         (session, inbox, app_events)
     }

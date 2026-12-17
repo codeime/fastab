@@ -6,7 +6,7 @@ struct AppearancePage: View {
     @EnvironmentObject private var model: SettingsModel
 
     private static let control: CGFloat = 150
-    private static let sizes = (10...24).map { Choice(id: "\($0) pt", label: "\($0) pt") }
+    private static let sizes = (10...24).map { Choice(id: $0, label: "\($0) pt") }
     private static let fonts = ["Menlo", "Monaco", "Hack", "SF Mono", "JetBrains Mono"]
 
     var body: some View {
@@ -27,8 +27,8 @@ struct AppearancePage: View {
                     RowDivider()
                     Row((.fontSize, .orange), model.text("Font Size", "字号")) {
                         ChoiceMenu(
-                            title: model.text("Font Size", "字号"), choices: Self.sizes, selection: size,
-                            width: Self.control)
+                            title: model.text("Font Size", "字号"), choices: Self.sizes,
+                            selection: model.number("autocomplete.fontSize"), width: Self.control)
                     }
                 }
                 .frame(width: 304)
@@ -55,12 +55,7 @@ struct AppearancePage: View {
         }
     }
 
-    private var size: Binding<String> {
-        let size = model.number("autocomplete.fontSize")
-        return Binding(get: { "\(size.wrappedValue) pt" }, set: { size.wrappedValue = Int($0.dropLast(3)) ?? 13 })
-    }
-
-    private var fonts: [Choice] {
+    private var fonts: [Choice<String>] {
         [Choice(id: "", label: model.text("System Default", "系统默认"))]
             + Self.fonts.map { Choice(id: $0, label: $0) }
     }
@@ -132,6 +127,11 @@ private struct CompletionPreview: View {
     @Environment(\.colorScheme) private var colorScheme
     let size: Int
 
+    init(size: Int) {
+        // Zero until the desktop app has sent the settings.
+        self.size = min(max(size, 10), 24)
+    }
+
     private static let height: CGFloat = 120
     private static let names = [
         "checkout", "cherry-pick", "check-ignore", "check-ref-format", "checkout-index", "cherry",
@@ -162,6 +162,8 @@ private struct CompletionPreview: View {
                     .background(Color(rgb: selected ? colors.selected : colors.background))
                 }
                 Text(model.text("Switch branches", "切换分支"))
+                    // Only a font the user chose is for descriptions too.
+                    .font(chosen.isEmpty ? .system(size: CGFloat(size)) : font)
                     .italic()
                     .foregroundStyle(Color(rgb: colors.muted))
                     .padding(.horizontal, 5)

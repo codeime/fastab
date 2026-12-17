@@ -4,7 +4,15 @@ import Foundation
 /// desktop app going away, however it went, ends it.
 public final class HostConnection: @unchecked Sendable {
     private let descriptor: Int32
-    private let writing = NSLock()
+    /// No state of this window is near it. A line this long is no message.
+    private static let longestLine = 4 * 1024 * 1024
+
+    private let lock = NSLock()
+    // Under `lock`.
+    private let encoder = JSONEncoder()
+    private var started = false
+    /// Half of a request went out. Whatever followed would be read as the rest.
+    private var broken = false
 
     public struct ConnectionError: Error, CustomStringConvertible {
         public let description: String
@@ -53,11 +61,16 @@ public final class HostConnection: @unchecked Sendable {
     }
 
     /// Reads on a thread of its own until the desktop app goes away. Both
-    /// callbacks run on that thread, in order.
+    /// callbacks run on that thread, in order. Only the first call counts.
     public func start(
         onMessage: @escaping @Sendable (HostMessage) -> Void,
         onClose: @escaping @Sendable () -> Void
     ) {
+        let first = lock.withLock {
+            defer { started = true }
+            return !started
+        }
+        guard first else { return }
         let thread = Thread { [self] in
             readMessages(onMessage)
             onClose()
@@ -68,38 +81,52 @@ public final class HostConnection: @unchecked Sendable {
 
     private func readMessages(_ onMessage: (HostMessage) -> Void) {
         let decoder = JSONDecoder()
-        var unread = Data()
+        var unread: [UInt8] = []
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
             let count = Darwin.read(descriptor, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { return }
+            var search = unread.count
+            var line = 0
             unread.append(contentsOf: buffer[..<count])
-            while let end = unread.firstIndex(of: UInt8(ascii: "\n")) {
-                let line = Data(unread[unread.startIndex..<end])
-                unread = Data(unread[unread.index(after: end)...])
+            while let end = unread[search...].firstIndex(of: UInt8(ascii: "\n")) {
                 do {
-                    onMessage(try decoder.decode(HostMessage.self, from: line))
+                    onMessage(try decoder.decode(HostMessage.self, from: Data(unread[line..<end])))
                 } catch {
                     NSLog("Ignoring an unreadable message from the desktop app: %@", String(describing: error))
                 }
+                line = end + 1
+                search = line
+            }
+            unread.removeFirst(line)
+            if unread.count > Self.longestLine {
+                NSLog("The desktop app sent a line without an end")
+                return
             }
         }
     }
 
     /// Returns once the desktop app has the request, so that quitting right
-    /// after cannot lose it.
+    /// after cannot lose it. A desktop app that takes only a part of it within a
+    /// second is stuck; the connection ends there, and with it this process.
     public func send(_ request: Request) {
-        guard var line = try? JSONEncoder().encode(request) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard !broken, var line = try? encoder.encode(request) else { return }
         line.append(UInt8(ascii: "\n"))
-        writing.lock()
-        defer { writing.unlock() }
         line.withUnsafeBytes { bytes in
             var sent = 0
             while sent < bytes.count {
                 let count = Darwin.write(descriptor, bytes.baseAddress! + sent, bytes.count - sent)
                 if count < 0 && errno == EINTR { continue }
-                guard count > 0 else { return }
+                guard count > 0 else {
+                    if sent > 0 {
+                        broken = true
+                        Darwin.shutdown(descriptor, SHUT_RDWR)
+                    }
+                    return
+                }
                 sent += count
             }
         }

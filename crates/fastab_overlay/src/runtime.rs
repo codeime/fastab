@@ -35,6 +35,9 @@ pub struct App {
     observers: HashMap<u64, Vec<(u64, Observer)>>,
     next_id: u64,
     notified: VecDeque<u64>,
+    /// Goes up with every notification, so that what was drawn can be told from
+    /// what has changed since.
+    notifications: u64,
     /// Entities whose last handle is gone, and subscriptions that ended. Both
     /// can happen anywhere, so they are collected here and settled in `flush`.
     dropped: Rc<RefCell<Vec<u64>>>,
@@ -55,6 +58,7 @@ impl App {
                 observers: HashMap::new(),
                 next_id: 0,
                 notified: VecDeque::new(),
+                notifications: 0,
                 dropped: Rc::default(),
                 cancelled: Rc::default(),
                 popups: Vec::new(),
@@ -68,6 +72,10 @@ impl App {
     #[cfg(target_os = "macos")]
     pub(crate) fn on_main_queue() -> Rc<RefCell<Self>> {
         Self::create(Executor(Arc::new(MainQueue)), true)
+    }
+
+    pub(crate) fn notifications(&self) -> u64 {
+        self.notifications
     }
 
     pub(crate) fn next_id(&mut self) -> u64 {
@@ -160,17 +168,21 @@ impl App {
         loop {
             let cancelled = std::mem::take(&mut *self.cancelled.borrow_mut());
             if !cancelled.is_empty() {
-                for observers in self.observers.values_mut() {
+                self.observers.retain(|_, observers| {
                     observers.retain(|(id, _)| !cancelled.contains(id));
-                }
+                    !observers.is_empty()
+                });
             }
             if let Some(id) = self.notified.pop_front() {
                 // Taken out while they run: an observer gets the whole `App`.
                 let Some(mut observers) = self.observers.remove(&id) else {
                     continue;
                 };
-                for (_, observer) in &mut observers {
-                    observer(self);
+                for (subscription, observer) in &mut observers {
+                    // One before it may have ended this one.
+                    if !self.cancelled.borrow().contains(subscription) {
+                        observer(self);
+                    }
                 }
                 observers.append(self.observers.entry(id).or_default());
                 self.observers.insert(id, observers);
@@ -307,6 +319,7 @@ impl<T: 'static> Context<'_, T> {
         let Some(live) = self.entity.live.upgrade() else {
             return;
         };
+        self.app.notifications += 1;
         if !self.app.notified.contains(&live.id) {
             self.app.notified.push_back(live.id);
         }

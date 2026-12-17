@@ -108,8 +108,10 @@ public final class SettingsModel: ObservableObject {
 
     private func startCountdown() {
         screen = .done(remaining: Self.doneSeconds)
-        countdown = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        countdown = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            // The run loop keeps a timer whose model is gone.
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.tick() }
         }
     }
 
@@ -138,6 +140,12 @@ public final class SettingsModel: ObservableObject {
     public func openSettings() {
         stopCountdown()
         screen = .settings
+    }
+
+    /// Setup that was closed at "All Set" is over.
+    public func settingsClosed() {
+        guard case .done = screen else { return }
+        openSettings()
     }
 
     // MARK: The update window
@@ -188,7 +196,8 @@ public final class SettingsModel: ObservableObject {
 
     public func repairAll() {
         guard state?.permissions.repairing == nil else { return }
-        state?.permissions.repairing = .accessibility
+        // The desktop app starts with the same one.
+        state?.permissions.repairing = state?.permissions.next ?? .accessibility
         send(.repairAll)
     }
 

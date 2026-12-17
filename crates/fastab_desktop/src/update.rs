@@ -625,6 +625,10 @@ if [ "$4" = "1" ]; then
         sleep 0.2
         i=$((i + 1))
     done
+    # Opening the new bundle would only activate an old process still alive.
+    if pkill -9 -x fastab_input_method 2>/dev/null; then
+        sleep 0.2
+    fi
 fi
 old="$1.old-$$"
 if mv "$1" "$old" && mv "$2" "$1"; then
@@ -684,12 +688,9 @@ pub fn start_automatic_checks(proxy: EventLoopProxy) {
                         if is_newer(&release.version, current_version()) && !skipped {
                             let _ = proxy.send_event(Event::WindowEvent {
                                 window_id: DASHBOARD_ID,
-                                window_event: WindowEvent::Batch(vec![
-                                    WindowEvent::NavigateRelative {
-                                        path: "/updates?check=1".into(),
-                                    },
-                                    WindowEvent::Show,
-                                ]),
+                                window_event: WindowEvent::NavigateRelative {
+                                    path: "/updates?check=1".into(),
+                                },
                             });
                         }
                     },
@@ -713,12 +714,9 @@ pub fn trigger_check(proxy: &EventLoopProxy, interactive: bool) -> bool {
         return proxy
             .send_event(Event::WindowEvent {
                 window_id: DASHBOARD_ID,
-                window_event: WindowEvent::Batch(vec![
-                    WindowEvent::NavigateRelative {
-                        path: "/updates?check=1".into(),
-                    },
-                    WindowEvent::Show,
-                ]),
+                window_event: WindowEvent::NavigateRelative {
+                    path: "/updates?check=1".into(),
+                },
             })
             .is_ok();
     }
@@ -730,12 +728,9 @@ pub fn trigger_check(proxy: &EventLoopProxy, interactive: bool) -> bool {
             if is_newer(&release.version, current_version()) && !skipped {
                 let _ = proxy.send_event(Event::WindowEvent {
                     window_id: DASHBOARD_ID,
-                    window_event: WindowEvent::Batch(vec![
-                        WindowEvent::NavigateRelative {
-                            path: "/updates?check=1".into(),
-                        },
-                        WindowEvent::Show,
-                    ]),
+                    window_event: WindowEvent::NavigateRelative {
+                        path: "/updates?check=1".into(),
+                    },
                 });
             }
         }

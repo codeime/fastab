@@ -85,11 +85,11 @@ struct PermissionRows: View {
 }
 
 private enum ShellFile {
-    static var first: URL? {
+    static let first: URL? = {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return [".zshrc", ".bashrc"].map { home.appendingPathComponent($0) }
+        return [".zshrc", ".bashrc", ".config/fish/config.fish"].map { home.appendingPathComponent($0) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
-    }
+    }()
 
     /// Nothing claims a file without an extension, so name the text editor.
     @MainActor static func open(_ file: URL) {

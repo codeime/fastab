@@ -7,10 +7,12 @@ final class MainMenu: NSObject {
     private var builtChinese: Bool?
 
     private let showSettings: () -> Void
+    private let showUpdate: () -> Void
 
-    init(model: SettingsModel, showSettings: @escaping () -> Void) {
+    init(model: SettingsModel, showSettings: @escaping () -> Void, showUpdate: @escaping () -> Void) {
         self.model = model
         self.showSettings = showSettings
+        self.showUpdate = showUpdate
     }
 
     /// Rebuilt only when the language changes, so that an open menu stays open.
@@ -89,7 +91,7 @@ final class MainMenu: NSObject {
     }
 
     @objc private func checkForUpdates() {
-        model.showUpdate()
+        showUpdate()
         model.perform(.checkUpdate)
     }
 
@@ -102,9 +104,4 @@ final class MainMenu: NSObject {
     @objc private func openHomepage() { open(model.hello?.links.homepage) }
     @objc private func openReleases() { open(model.hello?.links.releases) }
     @objc private func openIssues() { open(model.hello?.links.issues) }
-
-    private func open(_ link: String?) {
-        guard let link, let url = URL(string: link) else { return }
-        NSWorkspace.shared.open(url)
-    }
 }

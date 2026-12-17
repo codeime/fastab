@@ -411,13 +411,9 @@ fn rejected_insert_clears_prediction_and_does_not_advance_intercept_state() {
     cx.update(|cx| {
         let mut controller = OverlayController::start(cx, engine, proxy, figterm.clone(), platform).unwrap();
         controller.set_session(session);
-        *controller.self_insertion.lock().unwrap() = Some(SelfInsertion {
-            before: String::new(),
-            expected: "old prediction".into(),
-            at: std::time::Instant::now(),
-        });
+        controller.self_insertion = SelfInsertion::new("", 0, "old prediction", 0, 0);
         assert!(!controller.insert_text("x", 0, false, &figterm, cx));
-        assert!(controller.self_insertion.lock().unwrap().is_none());
+        assert!(controller.self_insertion.is_none());
         set_intercept_flags(&figterm, session, true, true);
         let session = figterm.get(&session).unwrap();
         assert_eq!(session.intercept, InterceptMode::Unlocked);
@@ -980,11 +976,13 @@ fn insert_on_rows_for_an_older_input_waits_for_the_current_rows() {
     let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, mut commands, session) = show_outbox_fixture(cx, "git ch");
-    let input = |buffer: &str| LastInput {
-        buffer: buffer.into(),
-        cwd: String::new(),
-        cursor: buffer.len() as u32,
-        session_id: session,
+    let input = |buffer: &str| {
+        Arc::new(LastInput {
+            buffer: buffer.into(),
+            cwd: String::new(),
+            cursor: buffer.len() as u32,
+            session_id: session,
+        })
     };
     let result = |search: &str| CompleteResult {
         suggestions: vec![fastab_engine::Suggestion {
@@ -1003,7 +1001,7 @@ fn insert_on_rows_for_an_older_input_waits_for_the_current_rows() {
                 state.set_suggestions(vec![row("checkout", "subcommand")], "ch".into());
             });
             controller.rows_input = Some(input("git ch"));
-            *controller.last_input.lock().unwrap() = Some(input("git che"));
+            controller.last_input = Some(input("git che"));
             controller.handle_action("insertSelected", session, &figterm, cx);
             assert!(insertions(&mut commands).is_empty(), "`eckout` would garble `che`");
             assert_eq!(controller.pending_insert_action.as_ref().unwrap().1, input("git che"));
@@ -1031,11 +1029,13 @@ fn a_deferred_insert_does_not_outlive_a_cancelled_list() {
     let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, mut commands, session) = show_outbox_fixture(cx, "git ch");
-    let input = |buffer: &str| LastInput {
-        buffer: buffer.into(),
-        cwd: String::new(),
-        cursor: buffer.len() as u32,
-        session_id: session,
+    let input = |buffer: &str| {
+        Arc::new(LastInput {
+            buffer: buffer.into(),
+            cwd: String::new(),
+            cursor: buffer.len() as u32,
+            session_id: session,
+        })
     };
     let cancels: [fn(&mut OverlayController, &mut App); 3] = [
         OverlayController::hide_until_shown,
@@ -1052,7 +1052,7 @@ fn a_deferred_insert_does_not_outlive_a_cancelled_list() {
             };
             show_rows(&mut controller, cx);
             controller.rows_input = Some(input("git ch"));
-            *controller.last_input.lock().unwrap() = Some(input("git che"));
+            controller.last_input = Some(input("git che"));
             controller.handle_action("insertSelected", session, &figterm, cx);
             assert!(controller.pending_insert_action.is_some());
             cancel(&mut controller, cx);
@@ -1081,11 +1081,13 @@ fn a_deferred_tab_with_nothing_to_insert_reaches_the_shell() {
     let cx = &mut fastab_overlay::TestApp::default();
     let _settings = fastab_settings::settings::install_override(fastab_settings::Settings::new_fake());
     let (mut controller, figterm, mut commands, session) = show_outbox_fixture(cx, "ls -l");
-    let input = |buffer: &str| LastInput {
-        buffer: buffer.into(),
-        cwd: String::new(),
-        cursor: buffer.len() as u32,
-        session_id: session,
+    let input = |buffer: &str| {
+        Arc::new(LastInput {
+            buffer: buffer.into(),
+            cwd: String::new(),
+            cursor: buffer.len() as u32,
+            session_id: session,
+        })
     };
     let set_line = |buffer: &str| {
         figterm.with(&session, |session| {
@@ -1106,7 +1108,7 @@ fn a_deferred_tab_with_nothing_to_insert_reaches_the_shell() {
                 state.set_suggestions(vec![row("-l", "option")], "-l".into());
             });
             controller.rows_input = Some(input("ls -l"));
-            *controller.last_input.lock().unwrap() = Some(input("ls -la"));
+            controller.last_input = Some(input("ls -la"));
             set_line("ls -la");
             controller.handle_key_action("insertSelected", Some(key.into()), session, &figterm, cx);
             assert!(insertions(&mut commands).is_empty());
@@ -1153,7 +1155,7 @@ fn a_background_prompt_does_not_take_over_the_typing_session() {
             controller.complete_buffer(prompt.into(), String::new(), 0, background, figterm.clone(), cx);
             assert_eq!(controller.current_session(), Some(session));
             assert_eq!(figterm.get(&session).unwrap().intercept, InterceptMode::Locked);
-            assert_eq!(controller.last_input.lock().unwrap().as_ref().unwrap().buffer, "git ch");
+            assert_eq!(controller.last_input.as_ref().unwrap().buffer, "git ch");
             let state = controller.state.read(cx);
             assert!(state.visible);
             assert_eq!(state.items.len(), 1);

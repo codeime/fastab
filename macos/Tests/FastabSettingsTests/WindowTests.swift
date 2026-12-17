@@ -94,6 +94,15 @@ final class WindowTests: XCTestCase {
         }
     }
 
+    /// The page is measured before the first state has arrived, too.
+    func testTheAppearancePageNeedsNoFontSize() throws {
+        let model = try model(language: "en") { $0.settings["autocomplete.fontSize"] = nil }
+        let controller = SettingsWindowController(model: model)
+        controller.refresh()
+        XCTAssertGreaterThan(controller.window.contentLayoutRect.height, 120)
+        controller.close()
+    }
+
     func testSetupHasNoTabs() throws {
         let model = try model(language: "en") {
             $0.permissions = Permissions(accessibility: .missing, shell: .error, inputMethod: .missing)

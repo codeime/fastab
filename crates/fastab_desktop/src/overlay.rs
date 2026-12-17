@@ -101,6 +101,11 @@ const INSERTION_ARRIVAL: Duration = Duration::from_secs(1);
 struct SelfInsertion {
     before: String,
     expected: String,
+    /// How much of the line's start the edit leaves alone, in bytes.
+    kept: usize,
+    /// What stands behind the cursor before and after the edit, in bytes. They
+    /// differ where an insertion steps over a closing quote.
+    tails: [usize; 2],
     at: std::time::Instant,
 }
 
@@ -114,15 +119,38 @@ enum Reported {
 }
 
 impl SelfInsertion {
+    fn new(buffer: &str, cursor: u32, insertion: &str, deletion: i64, offset: i64) -> Option<Self> {
+        let (expected, after) = predicted_buffer_after_insert_with_offset(buffer, cursor, insertion, deletion, offset)?;
+        let from = move_edit_cursor(buffer, usize::try_from(cursor).ok()?, offset);
+        Some(Self {
+            kept: previous_edit_boundary(buffer, from, usize::try_from(deletion).ok()?),
+            tails: [buffer.len() - from, expected.len() - usize::try_from(after).ok()?],
+            before: buffer.to_owned(),
+            expected,
+            at: std::time::Instant::now(),
+        })
+    }
+
     /// What was typed is first deleted, then the new text appears from the left.
+    /// What is behind the cursor stays at the end of the line all along.
     fn reported(&self, line: &str) -> Reported {
-        if line.starts_with(&self.expected) {
+        let tail_before = &self.before[self.before.len() - self.tails[0]..];
+        let (head, tail) = self.expected.split_at(self.expected.len() - self.tails[1]);
+        if line.strip_prefix(head).is_some_and(|rest| rest.ends_with(tail)) {
             return Reported::Whole;
         }
+        // Less than the edit leaves means the user is deleting, or has begun
+        // another line.
+        let part_of = |whole: &str, tail: &str| {
+            line.strip_suffix(tail)
+                .is_some_and(|typed| typed.len() >= self.kept && whole.starts_with(typed))
+        };
         let on_the_way = !line.trim().is_empty()
             && self.before != self.expected
             && self.at.elapsed() < INSERTION_ARRIVAL
-            && (self.before.starts_with(line) || self.expected.starts_with(line));
+            && (part_of(&self.before, tail_before)
+                || part_of(&self.expected, tail_before)
+                || part_of(&self.expected, tail));
         if on_the_way {
             Reported::Piece
         } else {
@@ -134,7 +162,7 @@ impl SelfInsertion {
 /// Explicit visibility requests are independent of retained rows and caret state.
 /// A Tab intent belongs to one exact input; it must never accept a newer result.
 struct ShowIntent {
-    input: LastInput,
+    input: Arc<LastInput>,
     token: u64,
     tabs: usize,
     result_ready: bool,
@@ -201,8 +229,9 @@ pub struct OverlayController {
     configured_fuzzy_search: bool,
     figterm_state: Arc<FigtermState>,
     platform_state: Arc<PlatformState>,
-    last_position: Arc<Mutex<Option<WindowPosition>>>,
-    last_input: Arc<Mutex<Option<LastInput>>>,
+    last_position: Option<WindowPosition>,
+    /// Shared, since each copy holds the whole line.
+    last_input: Option<Arc<LastInput>>,
     completion_display: CompletionDisplayState,
     show_intent: Option<ShowIntent>,
     /// Own the outer debounce future so obsolete input releases its payload
@@ -213,18 +242,18 @@ pub struct OverlayController {
     explicit_show_pending: bool,
     show_token: u64,
     /// Input of the latest request, keyed by its generation.
-    request_input: Option<(u64, LastInput)>,
+    request_input: Option<(u64, Arc<LastInput>)>,
     /// Input the displayed rows were computed for. Typing on while a request
     /// is in flight leaves them on screen, but their search term no longer
     /// matches the buffer, so inserting from them would garble the token.
-    rows_input: Option<LastInput>,
+    rows_input: Option<Arc<LastInput>>,
     /// An insert action that arrived while the rows were stale. It belongs to
     /// one exact input and replays on that input's rows, never a newer one.
     /// The raw key fterm handed over may go back to the shell when those rows
     /// turn out to have nothing to act on.
-    pending_insert_action: Option<(String, LastInput, Option<String>)>,
+    pending_insert_action: Option<(String, Arc<LastInput>, Option<String>)>,
     /// Our own insertion, until the shell has reported all of it.
-    self_insertion: Arc<Mutex<Option<SelfInsertion>>>,
+    self_insertion: Option<SelfInsertion>,
     proxy: EventLoopProxy,
     file_icons: Entity<file_icons::FileIconCache>,
 }
@@ -240,7 +269,7 @@ impl OverlayController {
         if self.generation.load(Ordering::Relaxed) != generation {
             return;
         }
-        let Some(input) = self.last_input.lock().unwrap_or_else(|err| err.into_inner()).clone() else {
+        let Some(input) = self.last_input.clone() else {
             return;
         };
         self.file_icons.update(cx, |icons, cx| {
@@ -328,8 +357,8 @@ impl OverlayController {
             configured_fuzzy_search,
             figterm_state,
             platform_state,
-            last_position: Arc::new(Mutex::new(None)),
-            last_input: Arc::new(Mutex::new(None)),
+            last_position: None,
+            last_input: None,
             completion_display: CompletionDisplayState::Idle,
             show_intent: None,
             debounce_task: None,
@@ -338,7 +367,7 @@ impl OverlayController {
             request_input: None,
             rows_input: None,
             pending_insert_action: None,
-            self_insertion: Arc::new(Mutex::new(None)),
+            self_insertion: None,
             proxy,
             file_icons: cx.new(|_| file_icons::FileIconCache::default()),
         })
@@ -414,12 +443,12 @@ impl OverlayController {
         *self.session_id.lock().unwrap_or_else(|err| err.into_inner())
     }
 
-    fn forget_last_input(&self) {
-        *self.last_input.lock().unwrap_or_else(|err| err.into_inner()) = None;
+    fn forget_last_input(&mut self) {
+        self.last_input = None;
     }
 
-    fn take_self_insertion(&self) -> Option<SelfInsertion> {
-        self.self_insertion.lock().unwrap_or_else(|err| err.into_inner()).take()
+    fn take_self_insertion(&mut self) -> Option<SelfInsertion> {
+        self.self_insertion.take()
     }
 
     /// Record the session that owns the overlay. Returns `true` only for a
@@ -437,9 +466,12 @@ impl OverlayController {
             // overlay after a session switch. The caller also clears UI state
             // and the old caret when this is a real session-to-session switch.
             self.bump_generation();
-            let mut last_input = self.last_input.lock().unwrap_or_else(|err| err.into_inner());
-            if last_input.as_ref().is_some_and(|input| input.session_id != session_id) {
-                *last_input = None;
+            if self
+                .last_input
+                .as_ref()
+                .is_some_and(|input| input.session_id != session_id)
+            {
+                self.last_input = None;
             }
         }
         switched
@@ -546,7 +578,7 @@ impl OverlayController {
             && !self.state.read(cx).only_show_on_tab
             && !self.state.read(cx).suppress_until_shown
         {
-            *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = None;
+            self.last_position = None;
             self.completion_display = CompletionDisplayState::WaitingForCaret;
             let _ = self.proxy.send_event(Event::PlatformBoundEvent(
                 crate::platform::PlatformBoundEvent::EditBufferChanged,
@@ -633,12 +665,12 @@ impl OverlayController {
 
     pub fn clear_caret_position(&mut self, cx: &mut App) {
         if self.show_intent.is_some() {
-            *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = None;
+            self.last_position = None;
             self.hide_until_shown(cx);
             return;
         }
         let resume = self.completion_display != CompletionDisplayState::Idle;
-        *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        self.last_position = None;
         self.hide(cx);
         if resume {
             self.completion_display = CompletionDisplayState::WaitingForCaret;
@@ -650,12 +682,12 @@ impl OverlayController {
     pub fn invalidate_caret_for_focus_change(&mut self, cx: &mut App) {
         self.forget_last_input();
         self.take_self_insertion();
-        *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        self.last_position = None;
         self.dismiss(cx);
     }
 
     pub fn apply_position(&mut self, position: WindowPosition, platform_state: &PlatformState, cx: &mut App) {
-        *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = Some(position);
+        self.last_position = Some(position);
         if self.completion_display == CompletionDisplayState::WaitingForCaret && self.enabled {
             self.recomplete(cx);
         }
@@ -669,7 +701,7 @@ impl OverlayController {
                 &self.state,
                 &self.handle,
                 handle,
-                &self.last_position,
+                self.last_position,
                 platform_state,
                 cx,
             )
@@ -690,7 +722,7 @@ impl OverlayController {
             &self.state,
             &self.handle,
             handle,
-            &self.last_position,
+            self.last_position,
             &self.platform_state,
             cx,
         )
@@ -710,11 +742,7 @@ impl OverlayController {
         should_retry_layout(LayoutRetryInputs {
             overlay_visible: overlay.visible,
             has_content,
-            has_position: self
-                .last_position
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .is_some(),
+            has_position: self.last_position.is_some(),
             positioned,
         })
     }
@@ -794,11 +822,7 @@ impl OverlayController {
         // during the loading spinner, because the previous rows stayed in the
         // store. Match that so Tab/Enter still reach the overlay.
         let has_items = !overlay.items.is_empty();
-        let has_last_position = self
-            .last_position
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .is_some();
+        let has_last_position = self.last_position.is_some();
         let (visible_intercept, global_intercept) = positioned_intercept_flags(InterceptInputs {
             overlay_visible: overlay.visible,
             has_items,
@@ -818,11 +842,7 @@ impl OverlayController {
             return;
         };
         let overlay = self.state.read(cx);
-        let has_position = self
-            .last_position
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .is_some();
+        let has_position = self.last_position.is_some();
         let has_items = !overlay.items.is_empty();
         set_intercept_flags(
             figterm_state,
@@ -839,16 +859,11 @@ impl OverlayController {
         }
         self.enabled
             && !fastab_settings::settings::get_bool_or("autocomplete.disable", false)
-            && self
-                .last_input
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .as_ref()
-                .is_some_and(|input| {
-                    Some(input.session_id) == self.current_session()
-                        && !input.buffer.trim().is_empty()
-                        && !cursor_is_inside_word(&input.buffer, input.cursor)
-                })
+            && self.last_input.as_ref().is_some_and(|input| {
+                Some(input.session_id) == self.current_session()
+                    && !input.buffer.trim().is_empty()
+                    && !cursor_is_inside_word(&input.buffer, input.cursor)
+            })
     }
 
     pub(crate) fn wants_caret(&self, cx: &App) -> bool {
@@ -866,12 +881,7 @@ impl OverlayController {
         if !self.has_showable_input() {
             return;
         }
-        let input = self
-            .last_input
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clone()
-            .unwrap();
+        let input = self.last_input.clone().unwrap();
         if let Some(intent) = &self.show_intent {
             if intent.input == input {
                 if from_tab && intent.tabs > 0 {
@@ -920,7 +930,7 @@ impl OverlayController {
         self.explicit_show_pending = true;
         // Always request fresh geometry. A retained caret can belong to the
         // previous pane, or precede hidden typing that moved this cursor.
-        *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        self.last_position = None;
         self.completion_display = CompletionDisplayState::WaitingForCaret;
         self.sync_own_intercept(cx);
         let _ = self.proxy.send_event(Event::PlatformBoundEvent(
@@ -930,7 +940,7 @@ impl OverlayController {
 
     fn show_input_is_current(&self, intent: &ShowIntent) -> bool {
         self.current_session() == Some(intent.input.session_id)
-            && self.last_input.lock().unwrap_or_else(|err| err.into_inner()).as_ref() == Some(&intent.input)
+            && self.last_input.as_ref() == Some(&intent.input)
             && self
                 .figterm_state
                 .with(&intent.input.session_id, |session| {
@@ -1094,7 +1104,7 @@ impl OverlayController {
                 overlay.dismiss();
                 cx.notify();
             });
-            *self.last_position.lock().unwrap_or_else(|err| err.into_inner()) = None;
+            self.last_position = None;
             self.park_window(cx);
             set_intercept(&figterm_state, session_id, false, false);
         }
@@ -1103,23 +1113,26 @@ impl OverlayController {
         let inserted = if force {
             None
         } else {
-            let mut insertion = self.self_insertion.lock().unwrap_or_else(|err| err.into_inner());
-            match insertion.as_ref().map(|insertion| insertion.reported(&buffer)) {
+            match self
+                .self_insertion
+                .as_ref()
+                .map(|insertion| insertion.reported(&buffer))
+            {
                 Some(Reported::Piece) => return,
-                Some(Reported::Whole) => insertion.take().map(|insertion| insertion.expected),
+                Some(Reported::Whole) => self.take_self_insertion().map(|insertion| insertion.expected),
                 Some(Reported::SomethingElse) => {
-                    *insertion = None;
+                    self.take_self_insertion();
                     None
                 },
                 None => None,
             }
         };
-        let next_input = LastInput {
+        let next_input = Arc::new(LastInput {
             buffer: buffer.clone(),
             cwd: cwd.clone(),
             cursor,
             session_id,
-        };
+        });
         if self
             .show_intent
             .as_ref()
@@ -1137,19 +1150,17 @@ impl OverlayController {
         {
             self.pending_insert_action = None;
         }
-        let (duplicate_input, previous_input) = {
-            let mut last_input = self.last_input.lock().unwrap_or_else(|err| err.into_inner());
-            if last_input.as_ref() != Some(&next_input) {
-                self.explicit_show_pending = false;
-            }
-            let duplicate = should_skip_duplicate_input(last_input.as_ref(), &next_input, force);
-            (duplicate, last_input.replace(next_input))
-        };
-        let previous_buffer = previous_input
-            .filter(|input| input.session_id == session_id)
-            .map(|input| input.buffer);
+        if self.last_input.as_ref() != Some(&next_input) {
+            self.explicit_show_pending = false;
+        }
+        let duplicate_input = should_skip_duplicate_input(self.last_input.as_deref(), &next_input, force);
+        let previous_input = self
+            .last_input
+            .replace(next_input.clone())
+            .filter(|input| input.session_id == session_id);
+        let previous_buffer = previous_input.as_ref().map(|input| input.buffer.as_str());
         // What we inserted is neither typing nor a paste.
-        let typed_from = inserted.or_else(|| previous_buffer.clone());
+        let typed_from = inserted.as_deref().or(previous_buffer);
         #[cfg(target_os = "macos")]
         let terminal_disabled = self.platform_state.inner().terminal_completion_disabled();
         #[cfg(not(target_os = "macos"))]
@@ -1229,7 +1240,7 @@ impl OverlayController {
         // suggestions. Either way the next real keystroke shows the list again.
         // These also downgrade Esc's `HIDDEN_UNTIL_SHOWN` so a later keystroke
         // can show; leaving `suppress_until_shown` set would latch forever.
-        if let Some(previous) = typed_from.as_deref()
+        if let Some(previous) = typed_from
             && (backspaced_to_new_token(previous, &buffer) || large_buffer_change(previous, &buffer))
         {
             self.hide_until_keypress(cx);
@@ -1239,7 +1250,7 @@ impl OverlayController {
 
         if !force
             && self.state.read(cx).only_show_on_tab
-            && only_show_on_tab_hides_until_shown(previous_buffer.as_deref(), &buffer)
+            && only_show_on_tab_hides_until_shown(previous_buffer, &buffer)
         {
             self.hide_until_shown(cx);
             self.sync_intercept(&figterm_state, cx);
@@ -1253,12 +1264,7 @@ impl OverlayController {
         // A buffer can precede the caret event in the host queue. Keep only
         // its latest text while positioning is unavailable; applying a valid
         // caret resumes it once, without loading specs or running scripts here.
-        if self
-            .last_position
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .is_none()
-        {
+        if self.last_position.is_none() {
             if self.show_intent.is_none() {
                 self.hide(cx);
             }
@@ -1268,15 +1274,7 @@ impl OverlayController {
         }
 
         let generation = self.bump_generation();
-        self.request_input = Some((
-            generation,
-            LastInput {
-                buffer: buffer.clone(),
-                cwd: cwd.clone(),
-                cursor,
-                session_id,
-            },
-        ));
+        self.request_input = Some((generation, next_input));
         self.completion_display = CompletionDisplayState::Requested;
         self.take_loading_owner();
         self.clear_stale_loading(cx);
@@ -1390,7 +1388,7 @@ impl OverlayController {
                 &self.state,
                 &self.handle,
                 handle,
-                &self.last_position,
+                self.last_position,
                 &self.platform_state,
                 cx,
             )
@@ -1470,7 +1468,7 @@ impl OverlayController {
                 session_id,
                 &self.figterm_state,
                 cwd,
-                &self.last_position,
+                self.last_position,
                 &self.platform_state,
                 !explicit_show,
                 cx,
@@ -1580,15 +1578,15 @@ impl OverlayController {
         let Some(current_session) = self.current_session() else {
             return;
         };
-        let Some(input) = self.last_input.lock().unwrap_or_else(|err| err.into_inner()).clone() else {
+        let Some(input) = self.last_input.clone() else {
             return;
         };
         if input.session_id != current_session {
             return;
         }
         self.complete_buffer_inner(
-            input.buffer,
-            input.cwd,
+            input.buffer.clone(),
+            input.cwd.clone(),
             input.cursor,
             input.session_id,
             self.figterm_state.clone(),
@@ -1632,9 +1630,9 @@ impl OverlayController {
             return;
         }
         if action_inserts_from_rows(action) {
-            let current_input = self.last_input.lock().unwrap_or_else(|err| err.into_inner()).clone();
+            let current_input = self.last_input.clone();
             if let Some(current_input) = current_input
-                && rows_are_stale(self.rows_input.as_ref(), &current_input)
+                && rows_are_stale(self.rows_input.as_deref(), &current_input)
             {
                 debug!(action, "deferring insert until rows for the current input arrive");
                 self.pending_insert_action = Some((action.to_string(), current_input, key));
@@ -1983,11 +1981,9 @@ impl OverlayController {
         }
         let changed_buffer = insertion_changes_buffer(&insertion, deletion, execute);
         if inserted && changed_buffer && should_suppress {
-            let predicted = input_before_accept.as_ref().and_then(|(buffer, cursor)| {
-                let offset = offset.unwrap_or_default();
-                predicted_buffer_after_insert_with_offset(buffer, *cursor, &insertion, deletion, offset)
-            });
-            if let Some((line, _)) = predicted {
+            // Worked out when the text was sent.
+            let predicted = self.self_insertion.as_ref().map(|insertion| insertion.expected.clone());
+            if let Some(line) = predicted {
                 self.state.update(cx, |overlay, cx| {
                     overlay.mark_accepted(line);
                     cx.notify();
@@ -2036,17 +2032,9 @@ impl OverlayController {
             return false;
         };
         let snapshot = self.current_input_snapshot();
-        *self.self_insertion.lock().unwrap_or_else(|err| err.into_inner()) =
-            snapshot.as_ref().and_then(|(buffer, cursor)| {
-                let offset = offset.unwrap_or_default();
-                let (expected, _) =
-                    predicted_buffer_after_insert_with_offset(buffer, *cursor, insertion, deletion, offset)?;
-                Some(SelfInsertion {
-                    before: buffer.clone(),
-                    expected,
-                    at: std::time::Instant::now(),
-                })
-            });
+        self.self_insertion = snapshot.as_ref().and_then(|(buffer, cursor)| {
+            SelfInsertion::new(buffer, *cursor, insertion, deletion, offset.unwrap_or_default())
+        });
         let insertion_buffer = snapshot.map(|(buffer, _)| buffer);
         let sent = figterm_state.with(&session_id, |session| {
             session.send(FigtermCommand::InsertText {
@@ -2079,8 +2067,6 @@ impl OverlayController {
     fn current_input_snapshot(&self) -> Option<(String, u32)> {
         let current_session = self.current_session()?;
         self.last_input
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
             .as_ref()
             .filter(|input| input.session_id == current_session)
             .map(|input| (input.buffer.clone(), input.cursor))
@@ -2277,7 +2263,7 @@ fn apply_complete_result(
     session_id: Uuid,
     figterm_state: &FigtermState,
     _cwd: &str,
-    last_position: &Mutex<Option<WindowPosition>>,
+    last_position: Option<WindowPosition>,
     platform_state: &PlatformState,
     allow_arg_hide: bool,
     cx: &mut App,
@@ -2350,7 +2336,7 @@ fn apply_complete_result(
                 }
                 false
             };
-            let has_last_position = last_position.lock().unwrap_or_else(|err| err.into_inner()).is_some();
+            let has_last_position = last_position.is_some();
             let (visible_intercept, global_intercept) = positioned_intercept_flags(InterceptInputs {
                 overlay_visible: visible,
                 has_items,
@@ -2447,7 +2433,7 @@ fn layout_overlay(
     state: &Entity<OverlayState>,
     window_slot: &Mutex<Option<OverlayHandle>>,
     handle: OverlayHandle,
-    last_position: &Mutex<Option<WindowPosition>>,
+    last_position: Option<WindowPosition>,
     platform_state: &PlatformState,
     cx: &mut App,
 ) -> bool {
@@ -2464,7 +2450,7 @@ fn layout_overlay(
     if !visible || empty {
         return false;
     }
-    if let Some(position) = *last_position.lock().unwrap_or_else(|err| err.into_inner()) {
+    if let Some(position) = last_position {
         let (origin, size, on_left, is_above) =
             overlay_bounds(position, overlay_size, platform_state, popout, flip_height);
         state.update(cx, |overlay, cx| {
@@ -3680,7 +3666,7 @@ mod tests {
             // an ordinary one, and a paste is still a paste.
             accept(&mut overlay, cx, "checkout main", "history", false);
             assert!(!report(&mut overlay, cx, "", 0));
-            assert!(overlay.self_insertion.lock().unwrap().is_none());
+            assert!(overlay.self_insertion.is_none());
             assert!(report(&mut overlay, cx, "g", 0));
             assert!(!report(&mut overlay, cx, "git checkout main", 0));
             assert!(report(&mut overlay, cx, "git checkout mai", 0));
@@ -3749,8 +3735,6 @@ mod tests {
             assert_eq!(
                 overlay
                     .self_insertion
-                    .lock()
-                    .unwrap()
                     .as_ref()
                     .map(|insertion| insertion.expected.as_str()),
                 Some(predicted.as_str())
@@ -3771,8 +3755,6 @@ mod tests {
             assert_eq!(
                 overlay
                     .self_insertion
-                    .lock()
-                    .unwrap()
                     .as_ref()
                     .map(|insertion| insertion.expected.as_str()),
                 Some(predicted.as_str())
@@ -3785,7 +3767,7 @@ mod tests {
                 sessions.clone(),
                 cx,
             );
-            assert!(overlay.self_insertion.lock().unwrap().is_none());
+            assert!(overlay.self_insertion.is_none());
             assert!(matches!(
                 overlay.completion_display,
                 CompletionDisplayState::WaitingForCaret
@@ -3793,13 +3775,13 @@ mod tests {
 
             insert(&mut overlay, cx);
             overlay.end_input(session, cx);
-            assert!(overlay.self_insertion.lock().unwrap().is_none());
-            assert!(overlay.last_input.lock().unwrap().is_none());
+            assert!(overlay.self_insertion.is_none());
+            assert!(overlay.last_input.is_none());
 
             insert(&mut overlay, cx);
             overlay.invalidate_caret_for_focus_change(cx);
-            assert!(overlay.self_insertion.lock().unwrap().is_none());
-            assert!(overlay.last_input.lock().unwrap().is_none());
+            assert!(overlay.self_insertion.is_none());
+            assert!(overlay.last_input.is_none());
         });
         let diagnostics = futures::executor::block_on(engine.diagnostics()).unwrap();
         assert_eq!(
@@ -3883,7 +3865,7 @@ mod tests {
                 cx.update(|cx| {
                     assert!(!dispatch_overlay_input(&proxy, &mut overlay, &input, &sessions, cx));
                     overlay.apply_position(WindowPosition::Centered, &platform, cx);
-                    assert!(overlay.last_input.lock().unwrap().is_none());
+                    assert!(overlay.last_input.is_none());
                     assert!(matches!(overlay.completion_display, CompletionDisplayState::Idle));
                     assert!(!overlay.state.read(cx).visible);
                 });
@@ -3897,7 +3879,7 @@ mod tests {
                 cx.update(|cx| {
                     assert!(dispatch_overlay_input(&proxy, &mut overlay, &input, &sessions, cx));
                     assert_eq!(overlay.current_session(), Some(fresh_session));
-                    assert_eq!(overlay.last_input.lock().unwrap().as_ref().unwrap().buffer, "tool ");
+                    assert_eq!(overlay.last_input.as_ref().unwrap().buffer, "tool ");
                 });
             });
         futures::executor::block_on(events.recv_queued())
@@ -3909,7 +3891,7 @@ mod tests {
                 cx.update(|cx| {
                     assert!(!dispatch_overlay_input(&proxy, &mut overlay, &input, &sessions, cx));
                     assert_eq!(overlay.current_session(), Some(fresh_session));
-                    assert_eq!(overlay.last_input.lock().unwrap().as_ref().unwrap().buffer, "tool ");
+                    assert_eq!(overlay.last_input.as_ref().unwrap().buffer, "tool ");
                     assert!(matches!(
                         overlay.completion_display,
                         CompletionDisplayState::WaitingForCaret
@@ -3970,14 +3952,14 @@ mod tests {
 
         assert!(!dispatch(&mut overlay, "cargo b", background, true));
         assert_eq!(overlay.current_session(), Some(typing));
-        assert_eq!(overlay.last_input.lock().unwrap().as_ref().unwrap().buffer, "git ");
+        assert_eq!(overlay.last_input.as_ref().unwrap().buffer, "git ");
         // The current session's own redraw still completes.
         assert!(dispatch(&mut overlay, "git ", typing, true));
         assert_eq!(overlay.current_session(), Some(typing));
         // Typing in the background tab is a real switch.
         assert!(dispatch(&mut overlay, "cargo bu", background, false));
         assert_eq!(overlay.current_session(), Some(background));
-        assert_eq!(overlay.last_input.lock().unwrap().as_ref().unwrap().buffer, "cargo bu");
+        assert_eq!(overlay.last_input.as_ref().unwrap().buffer, "cargo bu");
 
         // Neither an ended input nor a focus change lets a repaint take over:
         // after a resize every pane repaints, and the one that wins would show
@@ -3991,7 +3973,7 @@ mod tests {
         // The first keystroke in the focused pane switches to it.
         assert!(dispatch(&mut overlay, "git s", typing, false));
         assert_eq!(overlay.current_session(), Some(typing));
-        assert_eq!(overlay.last_input.lock().unwrap().as_ref().unwrap().buffer, "git s");
+        assert_eq!(overlay.last_input.as_ref().unwrap().buffer, "git s");
     }
 
     #[test]
@@ -4510,11 +4492,7 @@ mod tests {
 
     #[test]
     fn an_insertion_is_told_from_typing_whatever_pieces_it_comes_in() {
-        let insertion = SelfInsertion {
-            before: "git c".into(),
-            expected: "git checkout ".into(),
-            at: std::time::Instant::now(),
-        };
+        let insertion = SelfInsertion::new("git c", 5, "checkout ", 1, 0).unwrap();
         for piece in ["git c", "git ", "git che", "git checkout"] {
             assert_eq!(insertion.reported(piece), Reported::Piece, "{piece}");
         }
@@ -4532,12 +4510,39 @@ mod tests {
         assert_eq!(late.reported("git che"), Reported::SomethingElse);
         assert_eq!(late.reported("git checkout "), Reported::Whole);
 
-        let nothing_new = SelfInsertion {
-            before: "git add .".into(),
-            expected: "git add .".into(),
-            at: std::time::Instant::now(),
-        };
+        let nothing_new = SelfInsertion::new("git add .", 9, "", 0, 0).unwrap();
         assert_eq!(nothing_new.reported("git add "), Reported::SomethingElse);
+    }
+
+    #[test]
+    fn an_insertion_inside_a_line_is_followed_around_what_is_behind_it() {
+        let insertion = SelfInsertion::new("git c --stat", 5, "heckout", 0, 0).unwrap();
+        for piece in ["git c --stat", "git che --stat"] {
+            assert_eq!(insertion.reported(piece), Reported::Piece, "{piece}");
+        }
+        for whole in ["git checkout --stat", "git checkout m --stat"] {
+            assert_eq!(insertion.reported(whole), Reported::Whole, "{whole}");
+        }
+        for other in ["git  --stat", "git che", "git checkout", "git commit --stat"] {
+            assert_eq!(insertion.reported(other), Reported::SomethingElse, "{other}");
+        }
+
+        // The cursor steps over the quote that was already there.
+        let quoted = SelfInsertion::new("cat 'fo'", 7, "o.txt\x1b[C ", 0, 0).unwrap();
+        for piece in ["cat 'fo'", "cat 'foo'", "cat 'foo.txt'"] {
+            assert_eq!(quoted.reported(piece), Reported::Piece, "{piece}");
+        }
+        assert_eq!(quoted.reported("cat 'foo.txt' "), Reported::Whole);
+    }
+
+    #[test]
+    fn typing_after_an_insertion_is_never_taken_for_a_piece_of_it() {
+        let insertion = SelfInsertion::new("git c", 5, "heckout", 0, 0).unwrap();
+        // Deleting into what had been typed, then another command after the row
+        // was run.
+        for line in ["git ", "gi", "g", "ls"] {
+            assert_eq!(insertion.reported(line), Reported::SomethingElse, "{line}");
+        }
     }
 
     #[test]

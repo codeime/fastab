@@ -5,15 +5,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use cocoa::base::{NO, YES, id, nil};
+use cocoa::base::{BOOL, NO, YES, id, nil};
 use cocoa::foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 use objc::rc::StrongPtr;
 use objc::{class, msg_send, sel, sel_impl};
 
 use crate::icons::{Icon, RowImage, named_bytes};
-use crate::list::{CARD_SHADOW_BLUR, marquee_duration, marquee_offset};
+use crate::list::{CARD_SHADOW_BLUR, marquee_duration, marquee_offset, marquee_rest};
 use crate::scene::{Card, Color, Item, Line, Measure, Rect, Scene, Style};
 
 const NS_COMPOSITING_OPERATION_SOURCE_OVER: usize = 2;
@@ -21,6 +21,10 @@ const NS_IMAGE_INTERPOLATION_HIGH: usize = 3;
 const NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN: isize = 1;
 const NS_ITALIC_FONT_MASK: usize = 1 << 0;
 const NS_BOLD_FONT_MASK: usize = 1 << 1;
+const NS_FONT_DESCRIPTOR_TRAIT_ITALIC: u32 = 1 << 0;
+const NS_FONT_DESCRIPTOR_TRAIT_BOLD: u32 = 1 << 1;
+/// Every size step of the popup asks for fonts of its own.
+const MAX_FONTS: usize = 32;
 const NS_REGULAR_WEIGHT: isize = 5;
 const NS_LINE_CAP_ROUND: usize = 1;
 const CT_LINE_TRUNCATION_END: u32 = 1;
@@ -64,19 +68,54 @@ unsafe extern "C" {
 /// The fonts and pictures of one window. They go when it does.
 #[derive(Default)]
 pub(crate) struct Resources {
-    fonts: RefCell<HashMap<(String, u32, bool, bool), StrongPtr>>,
+    /// By family, so that looking one up copies no name.
+    fonts: RefCell<HashMap<String, HashMap<FontKey, Font>>>,
     bundled: RefCell<HashMap<&'static str, StrongPtr>>,
     images: RefCell<HashMap<u64, StrongPtr>>,
+    /// The title that slides. It is drawn sixty times a second; every other line
+    /// is drawn once for each scene.
+    sliding: RefCell<Option<SetLine>>,
+}
+
+/// Bits of the size, then bold, italic and the system's own.
+type FontKey = (u32, bool, bool, bool);
+
+#[derive(Clone)]
+struct Font {
+    object: StrongPtr,
+    /// Both positive.
+    ascent: f64,
+    descent: f64,
+}
+
+/// A line ready to draw, whose positions count from its left edge.
+#[derive(Clone)]
+struct SetLine {
+    drawn: StrongPtr,
+    baseline: f64,
+    /// From and to, for each of the line's marks.
+    marks: Vec<(f32, f32)>,
 }
 
 impl Resources {
-    fn font(&self, family: &str, style: Style) -> StrongPtr {
-        let key = (family.to_owned(), style.size.to_bits(), style.bold, style.italic);
-        self.fonts
-            .borrow_mut()
-            .entry(key)
-            .or_insert_with(|| make_font(family, style))
-            .clone()
+    fn font(&self, family: &str, style: Style) -> Font {
+        let key = (style.size.to_bits(), style.bold, style.italic, style.system);
+        let mut fonts = self.fonts.borrow_mut();
+        if let Some(font) = fonts.get(family).and_then(|styles| styles.get(&key)) {
+            return font.clone();
+        }
+        if fonts.values().map(HashMap::len).sum::<usize>() >= MAX_FONTS {
+            fonts.clear();
+        }
+        let object = make_font(family, style);
+        let (ascent, descent) = font_extent(&object);
+        let font = Font {
+            object,
+            ascent,
+            descent,
+        };
+        fonts.entry(family.to_owned()).or_default().insert(key, font.clone());
+        font
     }
 
     fn bundled(&self, name: &'static str) -> Option<StrongPtr> {
@@ -107,8 +146,12 @@ impl Resources {
         Some(made)
     }
 
-    /// Lets go of file icons the scene no longer shows.
-    pub(crate) fn keep_images_of(&self, scene: &Scene) {
+    /// Lets go of what only an earlier scene needed.
+    pub(crate) fn follow(&self, scene: &Scene) {
+        self.sliding.borrow_mut().take();
+        if self.images.borrow().is_empty() {
+            return;
+        }
         let shown: Vec<u64> = scene
             .cards
             .iter()
@@ -127,12 +170,8 @@ impl Resources {
 
 impl Measure for Resources {
     fn line_width(&self, family: &str, style: Style, text: &str) -> f32 {
-        unsafe {
-            let font = self.font(family, style);
-            let line = make_line(&attributed(text, &font, Color::rgb(0)));
-            let (mut ascent, mut descent, mut leading) = (0.0, 0.0, 0.0);
-            CTLineGetTypographicBounds(*line, &mut ascent, &mut descent, &mut leading) as f32
-        }
+        let font = self.font(family, style);
+        width_of(&make_line(&attributed(text, &font, Color::rgb(0))))
     }
 
     fn paragraph_height(&self, family: &str, style: Style, text: &str, width: f32) -> f32 {
@@ -175,9 +214,19 @@ impl Clock {
     }
 
     pub(crate) fn marquee_offset(&self, extra: f32) -> f32 {
+        marquee_offset(self.marquee_progress(extra), extra)
+    }
+
+    /// How long the title stays where it is now.
+    pub(crate) fn marquee_rest(&self, extra: f32) -> Duration {
+        marquee_rest(self.marquee_progress(extra), extra)
+    }
+
+    /// The share of a whole cycle that has passed.
+    fn marquee_progress(&self, extra: f32) -> f32 {
         let cycle = marquee_duration(extra).as_secs_f32();
         let elapsed = self.marquee.get().1.elapsed().as_secs_f32();
-        marquee_offset((elapsed % cycle) / cycle, extra)
+        (elapsed % cycle) / cycle
     }
 }
 
@@ -191,7 +240,9 @@ pub(crate) fn draw(scene: &Scene, resources: &Resources, clock: &Clock, dirty: R
         dirty,
     };
     for card in &scene.cards {
-        brush.card(card);
+        if card.outline().intersects(&dirty) {
+            brush.card(card);
+        }
     }
 }
 
@@ -263,11 +314,20 @@ impl Brush<'_> {
     }
 
     fn line(&self, line: &Line) {
+        let Some(marquee) = line.marquee else {
+            return draw_set_line(line, &self.set_line(line), line.x);
+        };
+        let set = self
+            .resources
+            .sliding
+            .borrow_mut()
+            .get_or_insert_with(|| self.set_line(line))
+            .clone();
+        draw_set_line(line, &set, line.x - self.clock.marquee_offset(marquee.extra));
+    }
+
+    fn set_line(&self, line: &Line) -> SetLine {
         let font = self.resources.font(self.family, line.style);
-        let x = line.x
-            - line
-                .marquee
-                .map_or(0.0, |marquee| self.clock.marquee_offset(marquee.extra));
         unsafe {
             let text = attributed(&line.text, &font, line.color);
             for mark in &line.marks {
@@ -287,27 +347,29 @@ impl Brush<'_> {
                     (cut != nil).then(|| StrongPtr::new(cut))
                 })
                 .unwrap_or_else(|| whole.clone());
-            let baseline = baseline(&font, line.middle);
-
-            for mark in &line.marks {
-                let start = utf16_len(&line.text[..mark.range.start]);
-                let end = start + utf16_len(&line.text[mark.range.clone()]);
-                let offset =
-                    |index: usize| CTLineGetOffsetForStringIndex(*whole, index as isize, std::ptr::null_mut()) as f32;
-                let (from, to) = (x + offset(start), x + offset(end));
-                if let Some(color) = mark.background {
-                    let height = line.style.line_height();
-                    fill(
-                        Rect::new(from, line.middle - height / 2.0, to - from, height),
-                        0.0,
-                        color,
-                    );
-                }
-                if mark.underline {
-                    fill(Rect::new(from, baseline as f32 + 1.5, to - from, 1.0), 0.0, mark.color);
-                }
+            // A line cut short keeps the places of what is left of it. A mark
+            // ends where the ellipsis begins.
+            let end_of_text = if line.truncate.is_some() && *drawn != *whole {
+                width_of(&drawn) - width_of(&make_line(&attributed("…", &font, line.color)))
+            } else {
+                f32::INFINITY
+            };
+            let offset =
+                |index: usize| CTLineGetOffsetForStringIndex(*whole, index as isize, std::ptr::null_mut()) as f32;
+            let marks = line
+                .marks
+                .iter()
+                .map(|mark| {
+                    let start = utf16_len(&line.text[..mark.range.start]);
+                    let end = start + utf16_len(&line.text[mark.range.clone()]);
+                    mark_extent(offset(start), offset(end), end_of_text)
+                })
+                .collect();
+            SetLine {
+                drawn,
+                baseline: baseline(&font, line.middle),
+                marks,
             }
-            draw_line(&drawn, f64::from(x), baseline);
         }
     }
 
@@ -356,18 +418,60 @@ impl Brush<'_> {
     fn glyph(&self, text: &str, size: f32, rect: Rect, place: Option<(f32, f32)>) {
         let style = Style {
             size,
-            bold: false,
-            italic: false,
+            ..Style::default()
         };
         let font = self.resources.font(self.family, style);
-        let width = self.resources.line_width(self.family, style, text);
-        let (x, middle) = place.unwrap_or((rect.middle_x() - width / 2.0, rect.middle()));
         let line = make_line(&attributed(text, &font, Color::rgb(0xffffff)));
+        let (x, middle) = place.unwrap_or_else(|| (rect.middle_x() - width_of(&line) / 2.0, rect.middle()));
         draw_line(&line, f64::from(x), baseline(&font, middle));
     }
 }
 
+fn draw_set_line(line: &Line, set: &SetLine, x: f32) {
+    for (mark, (from, to)) in line.marks.iter().zip(&set.marks) {
+        let (from, width) = (x + from, to - from);
+        if width <= 0.0 {
+            continue;
+        }
+        if let Some(color) = mark.background {
+            let height = line.style.line_height();
+            fill(Rect::new(from, line.middle - height / 2.0, width, height), 0.0, color);
+        }
+        if mark.underline {
+            fill(Rect::new(from, set.baseline as f32 + 1.5, width, 1.0), 0.0, mark.color);
+        }
+    }
+    draw_line(&set.drawn, f64::from(x), set.baseline);
+}
+
+/// Text that runs right to left has its end before its start.
+fn mark_extent(start: f32, end: f32, limit: f32) -> (f32, f32) {
+    (start.min(end).min(limit), start.max(end).min(limit))
+}
+
+/// The system's interface font, which no family name stands for.
+fn system_font(style: Style) -> StrongPtr {
+    let size = f64::from(style.size);
+    unsafe {
+        let font: id = msg_send![class!(NSFont), systemFontOfSize: size];
+        let mut traits = 0u32;
+        if style.bold {
+            traits |= NS_FONT_DESCRIPTOR_TRAIT_BOLD;
+        }
+        if style.italic {
+            traits |= NS_FONT_DESCRIPTOR_TRAIT_ITALIC;
+        }
+        let descriptor: id = msg_send![font, fontDescriptor];
+        let descriptor: id = msg_send![descriptor, fontDescriptorWithSymbolicTraits: traits];
+        let styled: id = msg_send![class!(NSFont), fontWithDescriptor: descriptor size: size];
+        StrongPtr::retain(if styled == nil { font } else { styled })
+    }
+}
+
 fn make_font(family: &str, style: Style) -> StrongPtr {
+    if style.system {
+        return system_font(style);
+    }
     let mut traits = 0;
     if style.bold {
         traits |= NS_BOLD_FONT_MASK;
@@ -431,28 +535,37 @@ fn make_image(image: &RowImage) -> Option<StrongPtr> {
             return None;
         }
         std::ptr::copy_nonoverlapping(image.pixels.as_ptr(), data, image.pixels.len());
+        // The pixels are sRGB. Left in the device's space, a wide screen shows
+        // them too vivid.
+        let space: id = msg_send![class!(NSColorSpace), sRGBColorSpace];
+        let tagged: id = msg_send![*bitmap, bitmapImageRepByRetaggingWithColorSpace: space];
+        let tagged = if tagged == nil { *bitmap } else { tagged };
         let made: id = msg_send![class!(NSImage), alloc];
         let made: id = msg_send![made, initWithSize: NSSize::new(width as f64, height as f64)];
-        let _: () = msg_send![made, addRepresentation: *bitmap];
-        Some(StrongPtr::new(made))
+        if made == nil {
+            return None;
+        }
+        let made = StrongPtr::new(made);
+        let _: () = msg_send![*made, addRepresentation: tagged];
+        Some(made)
     }
 }
 
 /// `text` with one font and color, to which a line adds its marks.
-fn attributed(text: &str, font: &StrongPtr, color: Color) -> StrongPtr {
+fn attributed(text: &str, font: &Font, color: Color) -> StrongPtr {
     unsafe {
         let string: id = msg_send![class!(NSMutableAttributedString), alloc];
         let string: id = msg_send![string, initWithString: *ns_string(text)];
         let string = StrongPtr::new(string);
         let all = NSRange::new(0, utf16_len(text) as u64);
         let color: id = msg_send![ns_color(color), CGColor];
-        let _: () = msg_send![*string, addAttribute: kCTFontAttributeName value: **font range: all];
+        let _: () = msg_send![*string, addAttribute: kCTFontAttributeName value: *font.object range: all];
         let _: () = msg_send![*string, addAttribute: kCTForegroundColorAttributeName value: color range: all];
         string
     }
 }
 
-fn paragraph(text: &str, font: &StrongPtr, color: Color, spacing: f32) -> StrongPtr {
+fn paragraph(text: &str, font: &Font, color: Color, spacing: f32) -> StrongPtr {
     unsafe {
         let string: id = msg_send![class!(NSMutableAttributedString), alloc];
         let string: id = msg_send![string, initWithString: *ns_string(text)];
@@ -461,7 +574,7 @@ fn paragraph(text: &str, font: &StrongPtr, color: Color, spacing: f32) -> Strong
         let layout = StrongPtr::new(layout);
         let _: () = msg_send![*layout, setLineSpacing: f64::from(spacing)];
         let all = NSRange::new(0, utf16_len(text) as u64);
-        let _: () = msg_send![*string, addAttribute: NSFontAttributeName value: **font range: all];
+        let _: () = msg_send![*string, addAttribute: NSFontAttributeName value: *font.object range: all];
         let _: () = msg_send![*string, addAttribute: NSForegroundColorAttributeName value: ns_color(color) range: all];
         let _: () = msg_send![*string, addAttribute: NSParagraphStyleAttributeName value: *layout range: all];
         string
@@ -470,6 +583,11 @@ fn paragraph(text: &str, font: &StrongPtr, color: Color, spacing: f32) -> Strong
 
 fn make_line(text: &StrongPtr) -> StrongPtr {
     unsafe { StrongPtr::new(CTLineCreateWithAttributedString(**text)) }
+}
+
+fn width_of(line: &StrongPtr) -> f32 {
+    let (mut ascent, mut descent, mut leading) = (0.0, 0.0, 0.0);
+    unsafe { CTLineGetTypographicBounds(**line, &mut ascent, &mut descent, &mut leading) as f32 }
 }
 
 fn draw_line(line: &StrongPtr, x: f64, baseline: f64) {
@@ -507,14 +625,12 @@ fn font_extent(font: &StrongPtr) -> (f64, f64) {
 
 /// Where a line whose letters are centered on `middle` stands, on a half point
 /// so that its strokes stay sharp.
-fn baseline(font: &StrongPtr, middle: f32) -> f64 {
-    let (ascent, descent) = font_extent(font);
-    ((f64::from(middle) + (ascent - descent) / 2.0) * 2.0).round() / 2.0
+fn baseline(font: &Font, middle: f32) -> f64 {
+    ((f64::from(middle) + (font.ascent - font.descent) / 2.0) * 2.0).round() / 2.0
 }
 
-fn line_spacing(font: &StrongPtr, style: Style) -> f32 {
-    let (ascent, descent) = font_extent(font);
-    (style.line_height() - (ascent + descent) as f32).max(0.0)
+fn line_spacing(font: &Font, style: Style) -> f32 {
+    (style.line_height() - (font.ascent + font.descent) as f32).max(0.0)
 }
 
 fn utf16_len(text: &str) -> usize {
@@ -650,7 +766,7 @@ mod tests {
         let scene = crate::scene::View::default()
             .lay_out(overlay, &resources)
             .expect("a scene");
-        resources.keep_images_of(&scene);
+        resources.follow(&scene);
         let clock = Clock::default();
         clock.follow(&scene);
         let (width, height) = scene.cards.iter().fold((0.0f32, 0.0f32), |(width, height), card| {
@@ -692,8 +808,8 @@ mod tests {
                 let png: id = msg_send![*bitmap, representationUsingType: 4usize properties: empty];
                 let path = std::path::Path::new(&dir).join(format!("popup-{name}.png"));
                 let path = ns_string(path.to_str().expect("a text path"));
-                let written: bool = msg_send![png, writeToFile: *path atomically: YES];
-                assert!(written);
+                let written: BOOL = msg_send![png, writeToFile: *path atomically: YES];
+                assert!(written == YES);
             }
             (wide as usize, pixels)
         }
@@ -785,8 +901,7 @@ mod tests {
             let resources = Resources::default();
             let style = Style {
                 size: 12.8,
-                bold: false,
-                italic: false,
+                ..Style::default()
             };
             let width = |text| resources.line_width("Monaco", style, text);
             assert!((width("checkout") - 8.0 * width("c")).abs() < 0.5);
@@ -794,6 +909,74 @@ mod tests {
             let one = resources.paragraph_height("Monaco", style, "word", 190.0);
             let many = resources.paragraph_height("Monaco", style, &"word ".repeat(60), 190.0);
             assert!(many > 5.0 * one, "{one} {many}");
+            // The system's font is not the family's, and has its own width.
+            let system = Style { system: true, ..style };
+            assert!(resources.line_width("Monaco", system, "iiii") < width("iiii"));
+        });
+    }
+
+    #[test]
+    fn a_mark_reads_either_way_and_stops_at_the_ellipsis() {
+        assert_eq!(mark_extent(10.0, 30.0, f32::INFINITY), (10.0, 30.0));
+        assert_eq!(mark_extent(30.0, 10.0, f32::INFINITY), (10.0, 30.0));
+        assert_eq!(mark_extent(10.0, 30.0, 20.0), (10.0, 20.0));
+        assert_eq!(mark_extent(40.0, 50.0, 20.0), (20.0, 20.0));
+    }
+
+    #[test]
+    fn marks_of_a_title_cut_short_end_before_its_ellipsis() {
+        autoreleasepool(|| {
+            let mut overlay = sample();
+            overlay.items[1].name = "ch-a-very-long-branch-name-that-cannot-possibly-fit-in-the-row-ch".into();
+            let resources = Resources::default();
+            let scene = crate::scene::View::default()
+                .lay_out(&overlay, &resources)
+                .expect("a scene");
+            let line = scene
+                .cards
+                .iter()
+                .flat_map(|card| &card.items)
+                .find_map(|item| match item {
+                    Item::Line(line) if line.truncate.is_some() => Some(line),
+                    _ => None,
+                })
+                .expect("a title that does not fit");
+            // One mark more, on text that is cut off.
+            let mut line = line.clone();
+            let mut last = line.marks.first().expect("the typed part").clone();
+            last.range = line.text.len() - 2..line.text.len();
+            line.marks.push(last);
+            let clock = Clock::default();
+            let brush = Brush {
+                family: &scene.family,
+                resources: &resources,
+                clock: &clock,
+                dirty: Rect::default(),
+            };
+            let set = brush.set_line(&line);
+            let end = width_of(&set.drawn);
+            assert!(end <= line.clip.width + 0.5);
+            assert!(
+                set.marks.iter().all(|(from, to)| from <= to && *to < end),
+                "{:?}",
+                set.marks
+            );
+        });
+    }
+
+    #[test]
+    fn a_hidden_popup_keeps_no_picture() {
+        autoreleasepool(|| {
+            let resources = Resources::default();
+            let image = RowImage {
+                id: 7,
+                width: 2,
+                height: 2,
+                pixels: vec![255; 16],
+            };
+            assert!(resources.image(&image).is_some());
+            resources.follow(&Scene::default());
+            assert!(resources.images.borrow().is_empty());
         });
     }
 }

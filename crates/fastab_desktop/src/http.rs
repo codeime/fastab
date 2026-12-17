@@ -78,7 +78,13 @@ pub(crate) fn download(
             let expected = u64::try_from(expected).ok().filter(|expected| *expected > 0);
             let wanted = cancelled || progress(u64::try_from(received).unwrap_or(0), expected);
             match ended {
-                Ok(_) if cancelled || !wanted => return Err(CANCELLED.to_owned()),
+                Ok(saved) if cancelled || !wanted => {
+                    // It can have arrived whole all the same.
+                    if saved.is_ok() {
+                        let _ = std::fs::remove_file(file);
+                    }
+                    return Err(CANCELLED.to_owned());
+                },
                 Ok(saved) => return saved,
                 Err(RecvTimeoutError::Disconnected) => return Err(CANCELLED.to_owned()),
                 Err(RecvTimeoutError::Timeout) if !wanted => {
@@ -125,7 +131,7 @@ fn session(timeout: Option<Duration>) -> Retained<NSURLSession> {
 
 /// # Safety
 ///
-/// Both are null or valid, and `response` answers an HTTP request.
+/// Both are null or valid.
 unsafe fn ended(response: *mut NSURLResponse, error: *mut NSError) -> Result<(), String> {
     // SAFETY: by this function's own contract.
     unsafe {
@@ -135,6 +141,11 @@ unsafe fn ended(response: *mut NSURLResponse, error: *mut NSError) -> Result<(),
         let Some(response) = response.as_ref() else {
             return Err("The server did not answer".to_owned());
         };
+        // Other schemes, which a redirect can lead to, have no status.
+        let is_http: bool = objc2::msg_send![response, isKindOfClass: objc2::class!(NSHTTPURLResponse)];
+        if !is_http {
+            return Err("The server did not answer in HTTP".to_owned());
+        }
         let status: isize = objc2::msg_send![response, statusCode];
         if (200..300).contains(&status) {
             Ok(())
@@ -234,6 +245,30 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), body);
         assert_eq!(last, (body.len() as u64, Some(body.len() as u64)));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_is_not_http_is_an_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        std::fs::write(&source, "text").unwrap();
+        let url = format!("file://{}", source.display());
+        assert!(get(&url, "*/*", Duration::from_secs(20)).is_err());
+    }
+
+    #[test]
+    fn a_download_given_up_at_the_last_moment_leaves_no_file() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n";
+        let (url, server) = serve(head, b"text".to_vec(), false);
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("update.dmg");
+        // Wanted until all of it is here.
+        assert_eq!(
+            download(&url, &file, |received, _| received < 4),
+            Err(CANCELLED.to_owned())
+        );
+        assert!(!file.exists());
         server.join().unwrap();
     }
 

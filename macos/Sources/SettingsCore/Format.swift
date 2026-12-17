@@ -7,10 +7,12 @@ public enum Format {
     }
 
     public static func checkTime(_ seconds: Int64, zh: Bool, timeZone: TimeZone = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = zh ? "yyyy年MM月dd日 HH:mm" : "yyyy-MM-dd HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let time = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+        return String(
+            format: zh ? "%04d年%02d月%02d日 %02d:%02d" : "%04d-%02d-%02d %02d:%02d",
+            time.year ?? 0, time.month ?? 0, time.day ?? 0, time.hour ?? 0, time.minute ?? 0)
     }
 }

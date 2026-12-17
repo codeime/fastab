@@ -1,13 +1,12 @@
 //! Own dynamically generated file icons without a process-wide cache.
 //!
-//! Both indexes are bounded. PNG content, rather than its filesystem path, owns
-//! the decoded image so aliases share it. The shared idle task also retires the
+//! Both indexes are bounded. A picture's pixels, rather than its filesystem path,
+//! own it, so aliases share one. The shared idle task also retires the
 //! hidden window, with the fonts and pictures it drew with.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
-use std::io::Cursor;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,8 +19,6 @@ const CAPACITY: usize = 64;
 const MAX_UNCACHED_PER_RESULT: usize = 8;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const ICON_PIXELS: u32 = 64;
-const MAX_SOURCE_SIDE: u32 = 1024;
-const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
 
 struct CachedIcon {
     image: Arc<RowImage>,
@@ -164,7 +161,7 @@ impl FileIconCache {
     }
 
     #[cfg(test)]
-    fn insert_png(&mut self, path: PathBuf, bytes: Vec<u8>) -> Option<Arc<RowImage>> {
+    fn insert_pixels(&mut self, path: PathBuf, bytes: Vec<u8>) -> Option<Arc<RowImage>> {
         self.insert_prepared(path, prepare_icon(bytes)?)
     }
 
@@ -241,9 +238,9 @@ impl FileIconCache {
             .name("fastab-file-icons".into())
             .spawn(move || {
                 #[cfg(test)]
-                let provider = |path: &Path| provider.as_ref().map_or_else(|| native_png(path), |load| load(path));
+                let provider = |path: &Path| provider.as_ref().map_or_else(|| native_pixels(path), |load| load(path));
                 #[cfg(not(test))]
-                let provider = native_png;
+                let provider = native_pixels;
                 let icons = load_icons(paths, &generation, expected, provider);
                 let _ = sender.send(icons);
             });
@@ -428,12 +425,12 @@ fn icon_path(cwd: &str, name: &str) -> PathBuf {
     PathBuf::from(if cwd.is_empty() { "." } else { cwd }).join(name.trim_end_matches('/'))
 }
 
-fn native_png(path: &Path) -> Option<Vec<u8>> {
+fn native_pixels(path: &Path) -> Option<Vec<u8>> {
     #[cfg(target_os = "macos")]
     {
         // Each synchronous leaf drains its own autorelease pool; only owned
         // bytes leave AppKit, never an NSImage or graphics context.
-        unsafe { macos_utils::image::png_for_path(path) }
+        macos_utils::image::pixels_for_path(path, ICON_PIXELS)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -460,46 +457,23 @@ fn load_icons(
     icons
 }
 
-fn prepare_icon(bytes: Vec<u8>) -> Option<PreparedIcon> {
-    if bytes.len() > MAX_SOURCE_BYTES {
+/// `pixels` is a square of premultiplied RGBA.
+fn prepare_icon(pixels: Vec<u8>) -> Option<PreparedIcon> {
+    if pixels.len() != (ICON_PIXELS * ICON_PIXELS * 4) as usize {
         return None;
     }
     let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
+    pixels.hash(&mut hasher);
     let content = hasher.finish();
     Some(PreparedIcon {
         content,
-        image: decode_icon(content, &bytes)?,
+        image: Arc::new(RowImage {
+            id: content,
+            width: ICON_PIXELS,
+            height: ICON_PIXELS,
+            pixels,
+        }),
     })
-}
-
-fn decode_icon(id: u64, bytes: &[u8]) -> Option<Arc<RowImage>> {
-    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SOURCE_SIDE);
-    limits.max_image_height = Some(MAX_SOURCE_SIDE);
-    limits.max_alloc = Some(8 * 1024 * 1024);
-    reader.limits(limits);
-    let source = reader.decode().ok()?;
-    let source = if source.width() > ICON_PIXELS || source.height() > ICON_PIXELS {
-        source.thumbnail(ICON_PIXELS, ICON_PIXELS)
-    } else {
-        source
-    };
-    let (width, height) = (source.width(), source.height());
-    let mut pixels = source.into_rgba8().into_raw();
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        let alpha = u16::from(pixel[3]);
-        for channel in &mut pixel[..3] {
-            *channel = (u16::from(*channel) * alpha / 255) as u8;
-        }
-    }
-    Some(Arc::new(RowImage {
-        id,
-        width,
-        height,
-        pixels,
-    }))
 }
 
 fn row_images(state: &Entity<OverlayState>, cx: &App) -> HashSet<u64> {
@@ -515,11 +489,8 @@ fn row_images(state: &Entity<OverlayState>, cx: &App) -> HashSet<u64> {
 mod tests {
     use super::*;
 
-    fn png(value: u8) -> Vec<u8> {
-        let image = image::RgbaImage::from_pixel(32, 32, image::Rgba([value, 31, 63, 255]));
-        let mut bytes = Cursor::new(Vec::new());
-        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-        bytes.into_inner()
+    fn pixels(value: u8) -> Vec<u8> {
+        [value, 31, 63, 255].repeat((ICON_PIXELS * ICON_PIXELS) as usize)
     }
 
     #[test]
@@ -537,7 +508,7 @@ mod tests {
                 provider: Some(Arc::new(move |path| {
                     started_tx.send(path.to_owned()).unwrap();
                     release.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
-                    Some(png(1))
+                    Some(pixels(1))
                 })),
                 ..Default::default()
             });
@@ -613,7 +584,7 @@ mod tests {
             |_| {
                 calls.set(calls.get() + 1);
                 generation.store(2, Ordering::Relaxed);
-                Some(png(1))
+                Some(pixels(1))
             },
         );
         assert_eq!(calls.get(), 1);
@@ -650,7 +621,7 @@ mod tests {
             assert!(cache.prepare_visible("/tmp", &state, revision, 1..5, cx));
             assert_eq!(cache.requested, vec![PathBuf::from("/tmp/4")]);
             assert!(!cache.prepare_visible("/tmp", &state, revision, 1..5, cx));
-            let png = cache.insert_png(PathBuf::from("/tmp/4"), png(1)).unwrap();
+            let png = cache.insert_pixels(PathBuf::from("/tmp/4"), pixels(1)).unwrap();
             state.update(cx, |state, _| state.items[4].icon_png = Some(png));
             assert!(cache.prepare_visible("/tmp", &state, revision, 5..6, cx));
             assert_eq!(cache.requested, vec![PathBuf::from("/tmp/5")]);
@@ -690,7 +661,7 @@ mod tests {
                 revision: state.read(cx).icon_request_revision(),
                 range: 0..1,
             };
-            let result = || vec![(PathBuf::from("/tmp/file"), prepare_icon(png(1)).unwrap())];
+            let result = || vec![(PathBuf::from("/tmp/file"), prepare_icon(pixels(1)).unwrap())];
             generation.store(2, Ordering::Relaxed);
             cache.apply_loaded(&batch, result(), cx);
             assert!(cache.images.is_empty());
@@ -716,8 +687,8 @@ mod tests {
             let state = cx.new(|_| OverlayState::new());
             let cache = cx.new(|_| FileIconCache::default());
             let (unused, kept) = cache.update(cx, |cache, cx| {
-                let unused = cache.insert_png(PathBuf::from("unused"), png(1)).unwrap();
-                let kept = cache.insert_png(PathBuf::from("kept"), png(2)).unwrap();
+                let unused = cache.insert_pixels(PathBuf::from("unused"), pixels(1)).unwrap();
+                let kept = cache.insert_pixels(PathBuf::from("kept"), pixels(2)).unwrap();
                 state.update(cx, |state, _| {
                     // A large hidden result survives the grace, then releases
                     // rows and backing storage before a cold Show/Tab request.
@@ -775,7 +746,7 @@ mod tests {
         // Completing one grace period must not block a later independent one.
         let next = cx.update(|cx| {
             cache.update(cx, |cache, cx| {
-                let image = cache.insert_png(PathBuf::from("next"), png(3)).unwrap();
+                let image = cache.insert_pixels(PathBuf::from("next"), pixels(3)).unwrap();
                 cache.schedule_idle(state.downgrade(), slot.clone(), cx);
                 Arc::downgrade(&image)
             })
@@ -814,7 +785,7 @@ mod tests {
             let state = cx.new(|_| OverlayState::new());
             let cache = cx.new(|_| FileIconCache::default());
             let image = cache.update(cx, |cache, cx| {
-                let image = cache.insert_png(PathBuf::from("unused"), png(1)).unwrap();
+                let image = cache.insert_pixels(PathBuf::from("unused"), pixels(1)).unwrap();
                 cache.schedule_idle(state.downgrade(), slot.clone(), cx);
                 Arc::downgrade(&image)
             });
@@ -849,7 +820,7 @@ mod tests {
                 let state = cx.new(|_| OverlayState::new());
                 let cache = cx.new(|_| FileIconCache::default());
                 let image = cache.update(cx, |cache, cx| {
-                    let image = cache.insert_png(PathBuf::from("unused"), png(1)).unwrap();
+                    let image = cache.insert_pixels(PathBuf::from("unused"), pixels(1)).unwrap();
                     cache.schedule_idle(state.downgrade(), slot.clone(), cx);
                     Arc::downgrade(&image)
                 });
@@ -883,7 +854,9 @@ mod tests {
         let mut weak = Vec::new();
         for index in 0..96u8 {
             cache.begin_batch();
-            let image = cache.insert_png(PathBuf::from(index.to_string()), png(index)).unwrap();
+            let image = cache
+                .insert_pixels(PathBuf::from(index.to_string()), pixels(index))
+                .unwrap();
             weak.push(Arc::downgrade(&image));
             drop(image);
             drop(cache.take_retired(&HashSet::new()));
@@ -899,19 +872,23 @@ mod tests {
     fn aliases_share_content_and_current_batch_cannot_evict_itself() {
         let mut cache = FileIconCache::default();
         cache.begin_batch();
-        let first = cache.insert_png(PathBuf::from("a"), png(0)).unwrap();
+        let first = cache.insert_pixels(PathBuf::from("a"), pixels(0)).unwrap();
         for index in 0..96u8 {
             let alias = cache
-                .insert_png(PathBuf::from(format!("alias-{index}")), png(0))
+                .insert_pixels(PathBuf::from(format!("alias-{index}")), pixels(0))
                 .unwrap();
             assert!(Arc::ptr_eq(&first, &alias));
         }
         assert_eq!(cache.images.len(), 1);
         assert_eq!(cache.paths.len(), CAPACITY);
         for index in 1..CAPACITY as u8 {
-            assert!(cache.insert_png(PathBuf::from(index.to_string()), png(index)).is_some());
+            assert!(
+                cache
+                    .insert_pixels(PathBuf::from(index.to_string()), pixels(index))
+                    .is_some()
+            );
         }
-        assert!(cache.insert_png(PathBuf::from("overflow"), png(255)).is_none());
+        assert!(cache.insert_pixels(PathBuf::from("overflow"), pixels(255)).is_none());
         assert!(cache.take_retired(&HashSet::new()).is_empty());
         assert_eq!(cache.images.len(), CAPACITY);
     }
@@ -919,7 +896,7 @@ mod tests {
     #[test]
     fn rows_pin_retired_images_until_they_are_replaced() {
         let mut cache = FileIconCache::default();
-        let image = cache.insert_png(PathBuf::from("visible"), png(0)).unwrap();
+        let image = cache.insert_pixels(PathBuf::from("visible"), pixels(0)).unwrap();
         let weak = Arc::downgrade(&image);
         let used = HashSet::from([image.id]);
         cache.paths.clear();
@@ -934,31 +911,13 @@ mod tests {
     }
 
     #[test]
-    fn large_png_is_reduced_to_icon_pixels_and_oversize_input_is_rejected() {
+    fn only_a_whole_square_of_pixels_is_an_icon() {
         let mut cache = FileIconCache::default();
-        let mut bytes = Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(768, 512, image::Rgba([7, 31, 63, 255]))
-            .write_to(&mut bytes, image::ImageFormat::Png)
-            .unwrap();
-        let image = cache.insert_png(PathBuf::from("large"), bytes.into_inner()).unwrap();
-        assert_eq!(image.width, ICON_PIXELS);
-        assert!(image.height > 0 && image.height <= ICON_PIXELS);
-        assert_eq!(image.pixels.len(), (image.width * image.height * 4) as usize);
+        let image = cache.insert_pixels(PathBuf::from("icon"), pixels(7)).unwrap();
+        assert_eq!((image.width, image.height), (ICON_PIXELS, ICON_PIXELS));
         assert_eq!(&image.pixels[..4], &[7, 31, 63, 255]);
-
-        let mut oversized = Cursor::new(Vec::new());
-        image::RgbaImage::new(MAX_SOURCE_SIDE + 1, 1)
-            .write_to(&mut oversized, image::ImageFormat::Png)
-            .unwrap();
-        assert!(
-            cache
-                .insert_png(PathBuf::from("oversized"), oversized.into_inner())
-                .is_none()
-        );
-        assert!(
-            cache
-                .insert_png(PathBuf::from("too-many-bytes"), vec![0; MAX_SOURCE_BYTES + 1])
-                .is_none()
-        );
+        for length in [0, pixels(7).len() - 1, pixels(7).len() + 4] {
+            assert!(cache.insert_pixels(PathBuf::from("other"), vec![0; length]).is_none());
+        }
     }
 }

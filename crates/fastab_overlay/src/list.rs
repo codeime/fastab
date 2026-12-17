@@ -647,6 +647,26 @@ pub fn marquee_offset(delta: f32, extra: f32) -> f32 {
     }
 }
 
+/// How long the title still rests at the end it is at. Zero while it moves.
+pub(crate) fn marquee_rest(delta: f32, extra: f32) -> Duration {
+    let travel = marquee_travel_secs(extra);
+    let cycle = 2.0 * (MARQUEE_PAUSE_SECS + travel);
+    let elapsed = delta.clamp(0.0, 1.0) * cycle;
+    let half_pause = MARQUEE_PAUSE_SECS * 0.5;
+    let tail = half_pause + travel;
+    // It starts in the middle of the pause that ends the cycle.
+    let rest_ends = if elapsed <= half_pause {
+        half_pause
+    } else if elapsed >= tail && elapsed <= tail + MARQUEE_PAUSE_SECS {
+        tail + MARQUEE_PAUSE_SECS
+    } else if elapsed >= cycle - half_pause {
+        cycle + half_pause
+    } else {
+        elapsed
+    };
+    Duration::from_secs_f32(rest_ends - elapsed)
+}
+
 pub fn marquee_duration(extra: f32) -> Duration {
     Duration::from_secs_f32(2.0 * (MARQUEE_PAUSE_SECS + marquee_travel_secs(extra)))
 }
@@ -1210,6 +1230,20 @@ mod tests {
             runs.iter().map(|run| (run.text.as_str(), run.kind)).collect::<Vec<_>>(),
             [("中A", RunKind::Match), ("b", RunKind::Prefix), ("c", RunKind::Text)]
         );
+    }
+
+    #[test]
+    fn a_title_rests_at_both_ends_and_nowhere_else() {
+        let extra = 200.0;
+        let cycle = marquee_duration(extra).as_secs_f32();
+        let rest = |elapsed: f32| marquee_rest(elapsed / cycle, extra).as_secs_f32();
+        let travel = marquee_travel_secs(extra);
+        assert!((rest(0.0) - 0.4).abs() < 0.01);
+        assert_eq!(rest(0.4 + travel / 2.0), 0.0);
+        assert!((rest(0.4 + travel + 0.2) - 0.6).abs() < 0.01);
+        assert_eq!(rest(0.4 + travel + 0.8 + travel / 2.0), 0.0);
+        // The pause goes on into the next cycle.
+        assert!((rest(cycle - 0.3) - 0.7).abs() < 0.01);
     }
 
     #[test]

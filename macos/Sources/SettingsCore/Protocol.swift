@@ -198,6 +198,14 @@ public struct UpdateStatus: Decodable, Equatable, Sendable {
     public var total: UInt64
     public var lastCheck: Int64?
 
+    /// The same, however much of the download has arrived.
+    public var withoutProgress: UpdateStatus {
+        var status = self
+        status.received = 0
+        status.total = 0
+        return status
+    }
+
     public var isWorking: Bool { phase == .downloading || phase == .installing }
 
     public var fraction: Double {
