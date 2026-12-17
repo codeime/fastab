@@ -28,7 +28,7 @@ const NS_WINDOW_COLLECTION_BEHAVIOR: usize = (1 << 0) // every space
     | (1 << 8); // over full-screen apps
 
 /// Names the popup's window, so that its level can follow the terminal's.
-pub const OVERLAY_WINDOW_TITLE: &str = "Fastab Autocomplete";
+const OVERLAY_WINDOW_TITLE: &str = "Fastab Autocomplete";
 
 /// What the view draws. AppKit may ask for it at any time, so it never needs the
 /// application's state.

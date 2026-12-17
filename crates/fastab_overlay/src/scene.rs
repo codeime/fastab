@@ -10,9 +10,9 @@ use std::ops::Range;
 
 use crate::icons::Icon;
 use crate::list::{
-    CARD_SHADOW_BLUR, DEV_BANNER_HEIGHT, LOADING_DOTS, OverlayTheme, POPOUT_RADIUS, POPOUT_WIDTH, RunKind,
+    CARD_SHADOW_BLUR, DEV_BANNER_HEIGHT, LOADING_DOTS, MarkKind, OverlayTheme, POPOUT_RADIUS, POPOUT_WIDTH,
     ScrollStrategy, SuggestionItem, TitleOverflow, card_radius, common_prefix_for, icon_size_for_row, layout_gap,
-    layout_pad, name_runs, row_pad_left, selected_item_description, smart_scroll_strategy,
+    layout_pad, name_marks, row_pad_left, selected_item_description, smart_scroll_strategy,
     strip_typed_directory_prefix, suggestion_footer_height, suggestion_visible_rows, unquote_shell_token,
     visible_range_for_scroll, visible_suggestion_title,
 };
@@ -847,34 +847,25 @@ fn title(
     } else {
         search
     };
-    let mut text = String::new();
-    let mut marks = Vec::new();
-    for run in name_runs(
-        visible_suggestion_title(item, typed),
-        highlight,
-        overlay.effective_fuzzy_search,
-        common_prefix,
-    ) {
-        let start = text.len();
-        text.push_str(&run.text);
-        let range = start..text.len();
-        match run.kind {
-            RunKind::Match => marks.push(Mark {
+    let text = visible_suggestion_title(item, typed);
+    let marks = name_marks(text, highlight, overlay.effective_fuzzy_search, common_prefix)
+        .into_iter()
+        .map(|(range, kind)| match kind {
+            MarkKind::Match => Mark {
                 range,
                 color: colors.match_text,
                 background: Some(colors.match_background),
                 underline: false,
-            }),
-            RunKind::Prefix => marks.push(Mark {
+            },
+            MarkKind::Prefix => Mark {
                 range,
                 color: colors.text,
                 background: None,
                 underline: true,
-            }),
-            RunKind::Text => {},
-        }
-    }
-    (single_line(&text), marks)
+            },
+        })
+        .collect();
+    (single_line(text), marks)
 }
 
 fn hint_chip(overlay: &OverlayState, height: f32, theme: OverlayTheme) -> Line {

@@ -808,7 +808,7 @@ mod tests {
                 let png: id = msg_send![*bitmap, representationUsingType: 4usize properties: empty];
                 let path = std::path::Path::new(&dir).join(format!("popup-{name}.png"));
                 let path = ns_string(path.to_str().expect("a text path"));
-                let written: BOOL = msg_send![png, writeToFile: *path atomically: YES];
+                let written: cocoa::base::BOOL = msg_send![png, writeToFile: *path atomically: YES];
                 assert!(written == YES);
             }
             (wide as usize, pixels)

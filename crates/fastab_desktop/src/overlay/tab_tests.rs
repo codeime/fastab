@@ -794,11 +794,13 @@ fn hidden_tab_discards_old_rows_before_loading_or_acceptance() {
         controller.handle_action("insertSelected", session, &figterm, cx);
         controller.handle_click(
             ClickInsert {
-                name: "checkout".into(),
+                item: SuggestionItem {
+                    name: "checkout".into(),
+                    kind: "arg".into(),
+                    argument_value: true,
+                    ..Default::default()
+                },
                 search: "ch".into(),
-                kind: "arg".into(),
-                argument_value: true,
-                ..Default::default()
             },
             session,
             generation,
@@ -844,11 +846,13 @@ fn actionable_partial_and_manual_acceptance_consume_the_original_tab() {
             if action == "click" {
                 controller.handle_click(
                     ClickInsert {
-                        name: "checkout".into(),
+                        item: SuggestionItem {
+                            name: "checkout".into(),
+                            kind: "arg".into(),
+                            argument_value: true,
+                            ..Default::default()
+                        },
                         search: "ch".into(),
-                        kind: "arg".into(),
-                        argument_value: true,
-                        ..Default::default()
                     },
                     session,
                     generation,

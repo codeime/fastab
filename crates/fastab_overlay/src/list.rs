@@ -1,6 +1,7 @@
 //! Suggestion rows: what they say, what they highlight and how big they are.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,9 +49,6 @@ pub const DEV_BANNER_HEIGHT: f32 = 88.0;
 /// Static loading marker. Keeping this non-animated avoids a perpetual
 /// redraw loop if the completion worker or IPC stream gets stuck.
 pub const LOADING_DOTS: &str = "···";
-/// The legacy cards had no layout border; their shadow fits inside the outer
-/// transparent padding.
-pub const CARD_BORDER: f32 = 0.0;
 /// `#description.popout` used a literal `border-radius: 4px`, so unlike the
 /// suggestion card it did not scale with the font size.
 pub(crate) const POPOUT_RADIUS: f32 = 4.0;
@@ -111,25 +109,11 @@ pub(crate) fn same_selection_identity(left: &SuggestionItem, right: &SuggestionI
         && left.description == right.description
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A row to accept, with the text it was offered for.
+#[derive(Clone, Debug, Default)]
 pub struct ClickInsert {
-    pub name: String,
-    pub description: String,
+    pub item: SuggestionItem,
     pub search: String,
-    pub kind: String,
-    pub args_hint: String,
-    pub insert_value: Option<String>,
-    pub display_name: Option<String>,
-    pub primary_name: Option<String>,
-    pub separator_to_add: Option<String>,
-    pub should_add_space: bool,
-    pub hidden: bool,
-    pub priority: i64,
-    pub icon_identifier: Option<String>,
-    pub original_type: Option<String>,
-    pub query_term: Option<String>,
-    pub argument_value: bool,
-    pub acceptance_scope: Option<String>,
 }
 
 impl std::fmt::Debug for SuggestionItem {
@@ -166,7 +150,6 @@ pub struct OverlayTheme {
     pub selected_text: u32,
     pub match_bg: u32,
     pub selected_match_bg: u32,
-    pub accent: u32,
 }
 
 impl OverlayTheme {
@@ -180,7 +163,6 @@ impl OverlayTheme {
             selected_text: 0xfdfdfd,
             match_bg: 0x5f5938,
             selected_match_bg: 0x6a8eda,
-            accent: 0x1e5ac7,
         }
     }
 
@@ -194,7 +176,6 @@ impl OverlayTheme {
             selected_text: 0xfdfdfd,
             match_bg: 0xffef98,
             selected_match_bg: 0x6a8eda,
-            accent: 0x2969da,
         }
     }
 }
@@ -221,158 +202,52 @@ pub fn match_prefix_bytes(name: &str, search: &str) -> usize {
     bytes
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunKind {
-    Text,
-    Match,
-    Prefix,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextRun {
-    pub text: String,
-    pub kind: RunKind,
-}
-
-pub fn fuzzy_indexes(name: &str, query: &str) -> Option<Vec<usize>> {
-    if query.is_empty() {
-        return Some(Vec::new());
-    }
-    if name.is_ascii() && query.is_ascii() {
-        return fuzzy_indexes_ascii(name.as_bytes(), query.as_bytes());
-    }
+/// Where the characters of `query` are in `name`, in order, as character
+/// indexes. Case matters only outside ASCII.
+fn fuzzy_indexes(name: &str, query: &str) -> Option<Vec<usize>> {
     let chars: Vec<char> = name.chars().collect();
-    let search: Vec<char> = query.chars().map(|ch| ch.to_ascii_lowercase()).collect();
+    let search: Vec<char> = query.chars().collect();
     let mut indexes = Vec::with_capacity(search.len());
     let mut pos = 0;
     for needle in &search {
-        let found = chars
-            .iter()
-            .enumerate()
-            .skip(pos)
-            .find(|(_, haystack)| haystack.to_ascii_lowercase() == *needle)
-            .map(|(index, _)| index)?;
+        let found = pos + chars[pos..].iter().position(|ch| ch.eq_ignore_ascii_case(needle))?;
         indexes.push(found);
         pos = found + 1;
     }
+    let first = *indexes.first()?;
     // Fuzzysort first finds a simple subsequence, then prefers a strict match
     // that starts at a word boundary and keeps characters consecutive. This
     // matters for repeated letters (`fooBar`/`fb`, `checkout`/`ckt`) because
     // the highlighted indexes are user-visible, not just a ranking detail.
-    let beginnings = beginning_indexes(&chars);
-    let next_beginning = next_beginning_indexes(chars.len(), &beginnings);
-    let mut strict = vec![0usize; search.len()];
-    let mut search_i = 0usize;
-    let mut target_i = if indexes[0] == 0 {
-        0
-    } else {
-        next_beginning[indexes[0] - 1]
-    };
-    let mut success = false;
+    let next_beginning = next_beginning_indexes(chars.len(), &beginning_indexes(&chars));
+    let mut strict = Vec::with_capacity(search.len());
+    let mut target = if first == 0 { 0 } else { next_beginning[first - 1] };
     loop {
-        if target_i >= chars.len() {
-            if search_i == 0 {
-                break;
-            }
+        if target >= chars.len() {
             // The strict path ran out of target text. Force the previous
             // match forward to the next word boundary and try again, exactly
             // like fuzzysort's small backtracking pass.
-            search_i -= 1;
-            let last_match = strict[search_i];
-            target_i = next_beginning[last_match];
-        } else if search[search_i] == chars[target_i].to_ascii_lowercase() {
-            strict[search_i] = target_i;
-            search_i += 1;
-            if search_i == search.len() {
-                success = true;
-                break;
+            let Some(last_match) = strict.pop() else {
+                return Some(indexes);
+            };
+            target = next_beginning[last_match];
+        } else if search[strict.len()].eq_ignore_ascii_case(&chars[target]) {
+            strict.push(target);
+            if strict.len() == search.len() {
+                return Some(strict);
             }
-            target_i += 1;
+            target += 1;
         } else {
-            let next = next_beginning[target_i];
-            if next >= chars.len() {
-                target_i = chars.len();
-            } else {
-                target_i = next;
-            }
+            target = next_beginning[target];
         }
     }
-    if success { Some(strict) } else { Some(indexes) }
-}
-
-fn fuzzy_indexes_ascii(name: &[u8], query: &[u8]) -> Option<Vec<usize>> {
-    if name.len() < query.len() {
-        return None;
-    }
-    if name[..query.len()].eq_ignore_ascii_case(query) {
-        return Some((0..query.len()).collect());
-    }
-    let mut indexes = Vec::with_capacity(query.len());
-    let mut pos = 0usize;
-    for &needle in query {
-        let needle = needle.to_ascii_lowercase();
-        let found = name[pos..]
-            .iter()
-            .position(|b| b.to_ascii_lowercase() == needle)
-            .map(|offset| pos + offset)?;
-        indexes.push(found);
-        pos = found + 1;
-    }
-    let beginnings = beginning_indexes_ascii(name);
-    let next_beginning = next_beginning_indexes(name.len(), &beginnings);
-    let mut strict = vec![0usize; query.len()];
-    let mut search_i = 0usize;
-    let mut target_i = if indexes[0] == 0 {
-        0
-    } else {
-        next_beginning[indexes[0] - 1]
-    };
-    let mut success = false;
-    loop {
-        if target_i >= name.len() {
-            if search_i == 0 {
-                break;
-            }
-            search_i -= 1;
-            let last_match = strict[search_i];
-            target_i = next_beginning[last_match];
-        } else if query[search_i].eq_ignore_ascii_case(&name[target_i]) {
-            strict[search_i] = target_i;
-            search_i += 1;
-            if search_i == query.len() {
-                success = true;
-                break;
-            }
-            target_i += 1;
-        } else {
-            let next = next_beginning[target_i];
-            target_i = next.min(name.len());
-        }
-    }
-    if success { Some(strict) } else { Some(indexes) }
-}
-
-fn beginning_indexes_ascii(bytes: &[u8]) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut was_upper = false;
-    let mut was_alphanumeric = false;
-    for (index, &byte) in bytes.iter().enumerate() {
-        let is_upper = byte.is_ascii_uppercase();
-        let is_alphanumeric = byte.is_ascii_alphanumeric();
-        if (is_upper && !was_upper) || !was_alphanumeric || !is_alphanumeric {
-            out.push(index);
-        }
-        was_upper = is_upper;
-        was_alphanumeric = is_alphanumeric;
-    }
-    out
 }
 
 fn beginning_indexes(chars: &[char]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut was_upper = false;
     let mut was_alphanumeric = false;
-    for (index, ch) in chars.iter().copied().enumerate() {
+    for (index, ch) in chars.iter().enumerate() {
         let is_upper = ch.is_ascii_uppercase();
         let is_alphanumeric = ch.is_ascii_alphanumeric();
         if (is_upper && !was_upper) || !was_alphanumeric || !is_alphanumeric {
@@ -401,17 +276,20 @@ fn next_beginning_indexes(len: usize, beginnings: &[usize]) -> Vec<usize> {
     out
 }
 
-pub fn longest_common_prefix(names: &[&str]) -> String {
-    let Some(first) = names.first() else {
-        return String::new();
-    };
-    let mut prefix = (*first).to_string();
-    for name in names.iter().skip(1) {
-        while !name.starts_with(&prefix) {
-            prefix.pop();
-            if prefix.is_empty() {
-                return prefix;
-            }
+/// What all of `names` start with, ignoring ASCII case, in lower case.
+fn common_prefix<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let mut names = names.into_iter();
+    let mut prefix = names.next().unwrap_or_default().to_ascii_lowercase();
+    for name in names {
+        let common_bytes = prefix
+            .chars()
+            .zip(name.chars())
+            .take_while(|(left, right)| left.eq_ignore_ascii_case(right))
+            .map(|(character, _)| character.len_utf8())
+            .sum();
+        prefix.truncate(common_bytes);
+        if prefix.is_empty() {
+            break;
         }
     }
     prefix
@@ -702,20 +580,7 @@ pub fn common_prefix_for(selected: usize, items: &[SuggestionItem], typed: &str)
     };
     // Only the resulting prefix needs ownership. Re-renders must not copy
     // every candidate title just to decorate the few visible rows.
-    let mut prefix = first.to_ascii_lowercase();
-    for name in std::iter::once(second).chain(names) {
-        let common_bytes = prefix
-            .chars()
-            .zip(name.chars())
-            .take_while(|(left, right)| left.eq_ignore_ascii_case(right))
-            .map(|(character, _)| character.len_utf8())
-            .sum();
-        prefix.truncate(common_bytes);
-        if prefix.is_empty() {
-            break;
-        }
-    }
-    prefix
+    common_prefix([first, second].into_iter().chain(names))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -773,9 +638,7 @@ pub fn tab_prefix_insertion(selected: usize, items: &[SuggestionItem], search: &
     if prefix_matches.len() < 2 {
         return None;
     }
-    let lower: Vec<String> = prefix_matches.iter().map(|name| name.to_ascii_lowercase()).collect();
-    let refs: Vec<&str> = lower.iter().map(String::as_str).collect();
-    let lcp = longest_common_prefix(&refs);
+    let lcp = common_prefix(prefix_matches);
     if lcp.is_empty() {
         return None;
     }
@@ -786,165 +649,56 @@ pub fn tab_prefix_insertion(selected: usize, items: &[SuggestionItem], search: &
     Some(TabPrefix::Partial(shared))
 }
 
-fn merge_runs(runs: Vec<TextRun>) -> Vec<TextRun> {
-    let mut out: Vec<TextRun> = Vec::new();
-    for run in runs {
-        if run.text.is_empty() {
-            continue;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MarkKind {
+    /// What was typed.
+    Match,
+    /// What Tab would add to it.
+    Prefix,
+}
+
+/// The stretches of `name` to mark, in order, as bytes of it.
+pub(crate) fn name_marks(name: &str, search: &str, fuzzy: bool, common_prefix: &str) -> Vec<(Range<usize>, MarkKind)> {
+    let mut marks: Vec<(Range<usize>, MarkKind)> = Vec::new();
+    if !fuzzy {
+        let bytes = match_prefix_bytes(name, search);
+        if bytes > 0 {
+            marks.push((0..bytes, MarkKind::Match));
         }
-        if let Some(last) = out.last_mut() {
-            if last.kind == run.kind {
-                last.text.push_str(&run.text);
+    } else if let Some(indexes) = fuzzy_indexes(name, search) {
+        let mut indexes = indexes.into_iter().peekable();
+        for (index, (start, ch)) in name.char_indices().enumerate() {
+            if indexes.next_if_eq(&index).is_none() {
                 continue;
             }
-        }
-        out.push(run);
-    }
-    out
-}
-
-pub fn name_runs(name: &str, search: &str, fuzzy: bool, common_prefix: &str) -> Vec<TextRun> {
-    let mut runs = if search.is_empty() {
-        vec![TextRun {
-            text: name.to_string(),
-            kind: RunKind::Text,
-        }]
-    } else if fuzzy {
-        match fuzzy_indexes(name, search) {
-            Some(indexes) => {
-                // Fuzzy positions are ordered character indexes. Form each
-                // contiguous run from the original UTF-8 byte range instead
-                // of allocating one String per character and merging later.
-                let mut marked = indexes.into_iter().peekable();
-                let mut runs = Vec::new();
-                let mut start = 0;
-                let mut kind = RunKind::Text;
-                for (index, (byte, _)) in name.char_indices().enumerate() {
-                    let next_kind = if marked.peek() == Some(&index) {
-                        marked.next();
-                        RunKind::Match
-                    } else {
-                        RunKind::Text
-                    };
-                    if next_kind != kind {
-                        if byte > start {
-                            runs.push(TextRun {
-                                text: name[start..byte].to_string(),
-                                kind,
-                            });
-                        }
-                        start = byte;
-                        kind = next_kind;
-                    }
-                }
-                if start < name.len() {
-                    runs.push(TextRun {
-                        text: name[start..].to_string(),
-                        kind,
-                    });
-                }
-                runs
-            },
-            None => vec![TextRun {
-                text: name.to_string(),
-                kind: RunKind::Text,
-            }],
-        }
-    } else if let bytes = match_prefix_bytes(name, search)
-        && bytes > 0
-    {
-        vec![
-            TextRun {
-                text: name[..bytes].to_string(),
-                kind: RunKind::Match,
-            },
-            TextRun {
-                text: name[bytes..].to_string(),
-                kind: RunKind::Text,
-            },
-        ]
-    } else {
-        vec![TextRun {
-            text: name.to_string(),
-            kind: RunKind::Text,
-        }]
-    };
-    runs = merge_runs(runs);
-
-    if !common_prefix.is_empty() && common_prefix != "-" {
-        let search_len = search.chars().count();
-        let prefix_len = common_prefix.chars().count();
-        if runs.first().is_some_and(|run| run.kind == RunKind::Text) {
-            if let Some(rest) = underline_prefix(&runs, 0, prefix_len) {
-                runs = rest;
-            }
-        } else if runs.len() > 1 && runs[0].kind == RunKind::Match && runs[1].kind == RunKind::Text {
-            let remain = prefix_len.saturating_sub(search_len);
-            if remain > 0 {
-                if let Some(rest) = underline_prefix(&runs, 1, remain) {
-                    runs = rest;
-                }
+            let end = start + ch.len_utf8();
+            match marks.last_mut() {
+                Some((last, _)) if last.end == start => last.end = end,
+                _ => marks.push((start..end, MarkKind::Match)),
             }
         }
-        runs = merge_runs(runs);
     }
-    runs
-}
 
-fn underline_prefix(runs: &[TextRun], index: usize, char_count: usize) -> Option<Vec<TextRun>> {
-    if char_count == 0 || index >= runs.len() || runs[index].kind != RunKind::Text {
-        return None;
-    }
-    let text = &runs[index].text;
-    let mut bytes = 0;
-    for (count, ch) in text.chars().enumerate() {
-        if count >= char_count {
-            break;
+    if common_prefix != "-" {
+        // It goes on from a match at the start, up to the next one.
+        let matched = marks
+            .first()
+            .filter(|(range, _)| range.start == 0)
+            .map(|(range, _)| range.end);
+        let start = matched.unwrap_or(0);
+        let typed = matched.map_or(0, |_| search.chars().count());
+        let place = usize::from(matched.is_some());
+        let gap = &name[start..marks.get(place).map_or(name.len(), |(range, _)| range.start)];
+        let length: usize = gap
+            .chars()
+            .take(common_prefix.chars().count().saturating_sub(typed))
+            .map(char::len_utf8)
+            .sum();
+        if length > 0 {
+            marks.insert(place, (start..start + length, MarkKind::Prefix));
         }
-        bytes += ch.len_utf8();
     }
-    let bytes = bytes.min(text.len());
-    if bytes == 0 {
-        return None;
-    }
-    let prefix = text[..bytes].to_string();
-    let rest = text[bytes..].to_string();
-    let mut out = Vec::new();
-    out.extend_from_slice(&runs[..index]);
-    out.push(TextRun {
-        text: prefix,
-        kind: RunKind::Prefix,
-    });
-    if !rest.is_empty() {
-        out.push(TextRun {
-            text: rest,
-            kind: RunKind::Text,
-        });
-    }
-    out.extend_from_slice(&runs[index + 1..]);
-    Some(out)
-}
-
-fn click_insert_for(item: &SuggestionItem, raw_search_term: &str) -> ClickInsert {
-    ClickInsert {
-        name: item.name.clone(),
-        description: item.description.clone(),
-        search: raw_search_term.to_string(),
-        kind: item.kind.clone(),
-        args_hint: item.args_hint.clone(),
-        insert_value: item.insert_value.clone(),
-        display_name: item.display_name.clone(),
-        primary_name: item.primary_name.clone(),
-        separator_to_add: item.separator_to_add.clone(),
-        should_add_space: item.should_add_space,
-        hidden: item.hidden,
-        priority: item.priority,
-        icon_identifier: item.icon_identifier.clone(),
-        original_type: item.original_type.clone(),
-        query_term: item.query_term.clone(),
-        argument_value: item.argument_value,
-        acceptance_scope: item.acceptance_scope.clone(),
-    }
+    marks
 }
 
 pub(crate) fn click_insert_at_revision(
@@ -956,10 +710,10 @@ pub(crate) fn click_insert_at_revision(
     if !overlay.visible || overlay.icon_request_revision() != revision || overlay.search_term != raw_search_term {
         return None;
     }
-    overlay
-        .items
-        .get(index)
-        .map(|item| click_insert_for(item, raw_search_term))
+    overlay.items.get(index).map(|item| ClickInsert {
+        item: item.clone(),
+        search: raw_search_term.to_owned(),
+    })
 }
 
 /// Description used by the selected-row popout. This intentionally does not
@@ -1105,10 +859,9 @@ pub fn overlay_content_size_with_context(
     };
     let list_h = visible_rows as f32 * row_height;
     let footer = suggestion_footer_height(item_count, row_height, popout, loading);
-    let border = CARD_BORDER * 2.0;
-    let column_h = list_h + footer + border;
+    let column_h = list_h + footer;
     let popout_h = if popout {
-        (max_list_height.min(column_h) + border).max(selected_args_popout_height(
+        max_list_height.min(column_h).max(selected_args_popout_height(
             selected_args_hint,
             font_size,
             row_height,
@@ -1119,9 +872,8 @@ pub fn overlay_content_size_with_context(
     };
     let inner_h = column_h.max(popout_h);
     let inner_w = list_width
-        + border
         + if popout {
-            POPOUT_WIDTH + border + layout_gap(font_size)
+            POPOUT_WIDTH + layout_gap(font_size)
         } else {
             0.0
         };
@@ -1180,21 +932,26 @@ mod tests {
         assert_eq!(visible_range_for_scroll(0.0, 20.0, 5, 3), (0, 2));
     }
 
-    #[test]
-    fn fuzzy_runs_highlight_subsequence() {
-        let runs = name_runs("checkout", "ckt", true, "");
-        let matched: String = runs
+    fn marked(name: &str, marks: &[(Range<usize>, MarkKind)], kind: MarkKind) -> String {
+        marks
             .iter()
-            .filter(|run| run.kind == RunKind::Match)
-            .map(|run| run.text.as_str())
-            .collect();
-        assert_eq!(matched, "ckt");
+            .filter(|(_, mark)| *mark == kind)
+            .map(|(range, _)| &name[range.clone()])
+            .collect()
+    }
+
+    #[test]
+    fn fuzzy_marks_highlight_a_subsequence() {
+        let marks = name_marks("checkout", "ckt", true, "");
+        assert_eq!(marked("checkout", &marks, MarkKind::Match), "ckt");
     }
 
     #[test]
     fn fuzzy_indexes_prefer_word_boundaries_and_consecutive_matches() {
         assert_eq!(fuzzy_indexes("fooBar", "fb"), Some(vec![0, 3]));
         assert_eq!(fuzzy_indexes("aXab", "ab"), Some(vec![0, 3]));
+        assert_eq!(fuzzy_indexes("abXab", "AB"), Some(vec![0, 1]));
+        assert_eq!(fuzzy_indexes("ab", "abc"), None);
     }
 
     #[test]
@@ -1208,27 +965,38 @@ mod tests {
             ("", "x"),
         ] {
             let indexes = fuzzy_indexes(name, query).unwrap_or_default();
-            let runs = name_runs(name, query, true, "");
-            assert_eq!(runs.iter().map(|run| run.text.as_str()).collect::<String>(), name);
+            let marks = name_marks(name, query, true, "");
             let expected: String = name
                 .chars()
                 .enumerate()
                 .filter(|(index, _)| indexes.contains(index))
                 .map(|(_, ch)| ch)
                 .collect();
-            let matched: String = runs
-                .iter()
-                .filter(|run| run.kind == RunKind::Match)
-                .map(|run| run.text.as_str())
-                .collect();
-            assert_eq!(matched, expected, "{name}/{query}");
-            assert!(runs.windows(2).all(|pair| pair[0].kind != pair[1].kind));
+            assert_eq!(marked(name, &marks, MarkKind::Match), expected, "{name}/{query}");
+            assert!(
+                marks.windows(2).all(|pair| pair[0].0.end < pair[1].0.start),
+                "touching marks are one"
+            );
         }
         assert_eq!(fuzzy_indexes("Éclair", "é"), None);
-        let runs = name_runs("中Abc", "中a", false, "中Ab");
         assert_eq!(
-            runs.iter().map(|run| (run.text.as_str(), run.kind)).collect::<Vec<_>>(),
-            [("中A", RunKind::Match), ("b", RunKind::Prefix), ("c", RunKind::Text)]
+            name_marks("中Abc", "中a", false, "中Ab"),
+            [(0..4, MarkKind::Match), (4..5, MarkKind::Prefix)]
+        );
+    }
+
+    #[test]
+    fn the_common_prefix_stops_at_the_next_match() {
+        assert_eq!(name_marks("checkout", "", false, "che"), [(0..3, MarkKind::Prefix)]);
+        assert!(name_marks("--all", "", false, "-").is_empty());
+        // `a` at the start, `c` further on: only what is between them is free.
+        assert_eq!(
+            name_marks("abcd", "ac", true, "abcd"),
+            [
+                (0..1, MarkKind::Match),
+                (1..2, MarkKind::Prefix),
+                (2..3, MarkKind::Match)
+            ]
         );
     }
 
@@ -1252,7 +1020,10 @@ mod tests {
         overlay.set_suggestions(vec![item("first", "arg"), item("second", "arg")], "f".into());
         let first_frame = overlay.icon_request_revision();
         assert_eq!(
-            click_insert_at_revision(&overlay, first_frame, 0, "f").unwrap().name,
+            click_insert_at_revision(&overlay, first_frame, 0, "f")
+                .unwrap()
+                .item
+                .name,
             "first"
         );
 
@@ -1267,6 +1038,7 @@ mod tests {
         assert!(
             click_insert_at_revision(&overlay, refreshed, 0, "f")
                 .unwrap()
+                .item
                 .should_add_space
         );
         overlay.hide();
@@ -1290,11 +1062,10 @@ mod tests {
 
     #[test]
     fn prefix_runs_highlight_query_then_underline_rest_of_common_prefix() {
-        let runs = name_runs("checkout", "ch", false, "check");
-        assert_eq!(runs[0].kind, RunKind::Match);
-        assert_eq!(runs[0].text, "ch");
-        assert_eq!(runs[1].kind, RunKind::Prefix);
-        assert_eq!(runs[1].text, "eck");
+        assert_eq!(
+            name_marks("checkout", "ch", false, "check"),
+            [(0..2, MarkKind::Match), (2..5, MarkKind::Prefix)]
+        );
     }
 
     #[test]
@@ -1366,8 +1137,8 @@ mod tests {
     #[test]
     fn content_size_includes_footer_not_popout() {
         let (w, h) = overlay_content_size(3, 20.0, DEFAULT_FONT_SIZE, 320.0, 140.0, false, false, false);
-        assert_eq!(w, 320.0 + CARD_BORDER * 2.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
-        assert_eq!(h, 60.0 + 20.0 + CARD_BORDER * 2.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
+        assert_eq!(w, 320.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
+        assert_eq!(h, 60.0 + 20.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
     }
 
     #[test]
@@ -1375,19 +1146,14 @@ mod tests {
         let (w, _) = overlay_content_size(3, 20.0, DEFAULT_FONT_SIZE, 320.0, 140.0, true, false, false);
         assert_eq!(
             w,
-            320.0
-                + CARD_BORDER * 2.0
-                + POPOUT_WIDTH
-                + CARD_BORDER * 2.0
-                + layout_gap(DEFAULT_FONT_SIZE)
-                + layout_pad(DEFAULT_FONT_SIZE) * 2.0
+            320.0 + POPOUT_WIDTH + layout_gap(DEFAULT_FONT_SIZE) + layout_pad(DEFAULT_FONT_SIZE) * 2.0
         );
     }
 
     #[test]
     fn popout_height_tracks_a_short_list() {
         let (_, h) = overlay_content_size(1, 20.0, DEFAULT_FONT_SIZE, 320.0, 140.0, true, false, false);
-        assert_eq!(h, 20.0 + CARD_BORDER * 2.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
+        assert_eq!(h, 20.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
     }
 
     #[test]
@@ -1415,11 +1181,8 @@ mod tests {
             overlay_content_size_with_context(0, 20.0, DEFAULT_FONT_SIZE, 320.0, 140.0, false, false, false, 1, "");
         let (_, two_lines) =
             overlay_content_size_with_context(0, 20.0, DEFAULT_FONT_SIZE, 320.0, 140.0, false, false, false, 2, "");
-        assert_eq!(one_line, 20.0 + CARD_BORDER * 2.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
-        assert_eq!(
-            two_lines,
-            40.0 + CARD_BORDER * 2.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0
-        );
+        assert_eq!(one_line, 20.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
+        assert_eq!(two_lines, 40.0 + layout_pad(DEFAULT_FONT_SIZE) * 2.0);
 
         let loading =
             overlay_content_size_with_context(0, 20.0, DEFAULT_FONT_SIZE, 320.0, 140.0, false, false, true, 2, "");
@@ -1538,11 +1301,7 @@ mod tests {
 
     #[test]
     fn path_highlight_runs_against_the_visible_tail() {
-        let runs = name_runs("main.rs", "m", false, "m");
-        assert_eq!(runs[0].kind, RunKind::Match);
-        assert_eq!(runs[0].text, "m");
-        assert_eq!(runs[1].kind, RunKind::Text);
-        assert_eq!(runs[1].text, "ain.rs");
+        assert_eq!(name_marks("main.rs", "m", false, "m"), [(0..1, MarkKind::Match)]);
         assert_eq!(strip_typed_directory_prefix("src/m", "src/m"), "m");
     }
 
@@ -1635,13 +1394,11 @@ mod tests {
 
     #[test]
     fn mouse_payload_keeps_raw_search_for_shell_deletion() {
-        let mut suggestion = item("checkout", "subcommand");
-        suggestion.query_term = Some("co".into());
-        suggestion.primary_name = Some("checkout".into());
-        let click = click_insert_for(&suggestion, "'co");
+        let mut overlay = OverlayState::default();
+        overlay.set_suggestions(vec![item("checkout", "subcommand")], "'co".into());
+        let click = click_insert_at_revision(&overlay, overlay.icon_request_revision(), 0, "'co").unwrap();
         assert_eq!(click.search, "'co");
-        assert_eq!(click.query_term.as_deref(), Some("co"));
-        assert_eq!(click.primary_name.as_deref(), Some("checkout"));
+        assert_eq!(click.item.name, "checkout");
     }
 
     #[test]

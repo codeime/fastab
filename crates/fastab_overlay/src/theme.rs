@@ -49,7 +49,7 @@ struct DescriptionColors {
 }
 
 /// Parse `#rgb`, `#rrggbb`, `#rrggbbaa`, or `rgb(r,g,b)` into `0xRRGGBB`.
-pub fn parse_color(input: &str) -> Option<u32> {
+fn parse_color(input: &str) -> Option<u32> {
     let input = input.trim();
     if let Some(hex) = input.strip_prefix('#') {
         return parse_hex(hex);
@@ -102,7 +102,6 @@ pub fn theme_from_json(text: &str) -> Option<OverlayTheme> {
                 .as_deref()
                 .and_then(parse_color)
                 .unwrap_or(0x6a8eda),
-            accent: parse_color(&theme.selection.background_color)?,
         })
     } else {
         Some(OverlayTheme {
@@ -114,7 +113,6 @@ pub fn theme_from_json(text: &str) -> Option<OverlayTheme> {
             selected_text: 0xfdfdfd,
             match_bg: parse_color(file.accent5.as_deref()?)?,
             selected_match_bg: 0x6a8eda,
-            accent: parse_color(file.accent5.as_deref()?)?,
         })
     }
 }

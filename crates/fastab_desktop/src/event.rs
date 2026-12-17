@@ -173,25 +173,25 @@ impl Event {
             },
             Self::OverlayComplete { cwd, .. } => cwd.capacity(),
             Self::AutocompleteClick { click, .. } => [
-                &click.name,
-                &click.description,
+                &click.item.name,
+                &click.item.description,
                 &click.search,
-                &click.kind,
-                &click.args_hint,
+                &click.item.kind,
+                &click.item.args_hint,
             ]
             .into_iter()
             .map(|value| value.capacity())
             .sum::<usize>()
             .saturating_add(
                 [
-                    &click.insert_value,
-                    &click.display_name,
-                    &click.primary_name,
-                    &click.separator_to_add,
-                    &click.icon_identifier,
-                    &click.original_type,
-                    &click.query_term,
-                    &click.acceptance_scope,
+                    &click.item.insert_value,
+                    &click.item.display_name,
+                    &click.item.primary_name,
+                    &click.item.separator_to_add,
+                    &click.item.icon_identifier,
+                    &click.item.original_type,
+                    &click.item.query_term,
+                    &click.item.acceptance_scope,
                 ]
                 .into_iter()
                 .flatten()

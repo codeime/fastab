@@ -7,7 +7,8 @@ const FOLDER: &[u8] = include_bytes!("../../fastab_desktop/icons/autocomplete/fo
 const FILE: &[u8] = include_bytes!("../../fastab_desktop/icons/autocomplete/file.png");
 const SYMLINK: &[u8] = include_bytes!("../../fastab_desktop/icons/autocomplete/symlink.png");
 
-/// Complete icon catalog copied into `bundle/specs` by the spec sync. Keep
+/// The three above and the complete icon catalog copied into `bundle/specs` by
+/// the spec sync, by name. Keep
 /// this list explicit so every image is compiled into the native overlay and
 /// cannot disappear merely because its first use happens after installation.
 const BUNDLED_ICONS: &[(&str, &[u8])] = &[
@@ -33,8 +34,10 @@ const BUNDLED_ICONS: &[(&str, &[u8])] = &[
     ("database", include_bytes!("../../../bundle/specs/icons/database.png")),
     ("discord", include_bytes!("../../../bundle/specs/icons/discord.png")),
     ("docker", include_bytes!("../../../bundle/specs/icons/docker.png")),
+    ("file", FILE),
     ("firebase", include_bytes!("../../../bundle/specs/icons/firebase.png")),
     ("flag", include_bytes!("../../../bundle/specs/icons/flag.png")),
+    ("folder", FOLDER),
     ("gcloud", include_bytes!("../../../bundle/specs/icons/gcloud.png")),
     ("gear", include_bytes!("../../../bundle/specs/icons/gear.png")),
     ("git", include_bytes!("../../../bundle/specs/icons/git.png")),
@@ -55,6 +58,7 @@ const BUNDLED_ICONS: &[(&str, &[u8])] = &[
     ("package", include_bytes!("../../../bundle/specs/icons/package.png")),
     ("slack", include_bytes!("../../../bundle/specs/icons/slack.png")),
     ("string", include_bytes!("../../../bundle/specs/icons/string.png")),
+    ("symlink", SYMLINK),
     ("template", include_bytes!("../../../bundle/specs/icons/template.png")),
     ("twitter", include_bytes!("../../../bundle/specs/icons/twitter.png")),
     ("vercel", include_bytes!("../../../bundle/specs/icons/vercel.png")),
@@ -105,16 +109,19 @@ impl Icon {
                 color: 0x628dad,
                 badge: "➡️".into(),
             },
-            _ => Self::Bundled(icon_for_kind(kind)),
+            _ => Self::Bundled(catalog_entry(kind).map_or("box", |(name, _)| name)),
         }
     }
 
     fn from_identifier(identifier: &str) -> Option<Self> {
-        if let Some(name) = icon_type_from_identifier(identifier) {
-            return Some(match name {
-                "history" => Self::History,
-                name => Self::Bundled(name),
-            });
+        match icon_type(identifier) {
+            Some("history") => return Some(Self::History),
+            Some(name) => {
+                if let Some((name, _)) = catalog_entry(name) {
+                    return Some(Self::Bundled(name));
+                }
+            },
+            None => {},
         }
         if let Some((color, badge)) = template_icon_parts(identifier) {
             return Some(Self::Tile { color, badge });
@@ -125,32 +132,12 @@ impl Icon {
 
 /// The PNG behind a catalog name.
 pub(crate) fn named_bytes(name: &str) -> Option<&'static [u8]> {
-    match name {
-        "folder" => Some(FOLDER),
-        "file" => Some(FILE),
-        "symlink" => Some(SYMLINK),
-        _ => BUNDLED_ICONS
-            .binary_search_by_key(&name, |(icon_name, _)| *icon_name)
-            .ok()
-            .map(|idx| BUNDLED_ICONS[idx].1),
-    }
+    catalog_entry(name).map(|(_, bytes)| bytes)
 }
 
-fn icon_for_kind(kind: &str) -> &'static str {
-    match kind {
-        "subcommand" | "cmd" => "command",
-        "option" => "option",
-        "folder" | "dir" => "folder",
-        "file" => "file",
-        "arg" => "box",
-        "auto-execute" => "carrot",
-        "symlink" => "symlink",
-        _ => "box",
-    }
-}
-
-fn canonical_icon_name(name: &str) -> Option<&'static str> {
-    let canonical = match name {
+/// The picture for a name or for a suggestion kind.
+fn catalog_entry(name: &str) -> Option<(&'static str, &'static [u8])> {
+    let name = match name {
         "cmd" | "subcommand" => "command",
         "dir" => "folder",
         "arg" | "mixin" => "box",
@@ -159,26 +146,16 @@ fn canonical_icon_name(name: &str) -> Option<&'static str> {
         "pnpm" => "package",
         other => other,
     };
-    match canonical {
-        "folder" => Some("folder"),
-        "file" => Some("file"),
-        "symlink" => Some("symlink"),
-        "history" => Some("history"),
-        _ => BUNDLED_ICONS
-            .binary_search_by_key(&canonical, |(icon_name, _)| *icon_name)
-            .ok()
-            .map(|idx| BUNDLED_ICONS[idx].0),
-    }
+    let index = BUNDLED_ICONS.binary_search_by_key(&name, |(name, _)| *name).ok()?;
+    Some(BUNDLED_ICONS[index])
 }
 
-/// Resolve any bundled Fig `fig://icon?type=…` image. Unknown types
-/// intentionally return `None`, allowing the row to fall back to its
-/// suggestion kind (or an emoji supplied by the spec) instead of displaying a
-/// misleading icon.
-fn icon_type_from_identifier(identifier: &str) -> Option<&'static str> {
+/// The type in a Fig `fig://icon?type=…` identifier. One without a picture
+/// leaves the row to its suggestion kind (or an emoji supplied by the spec)
+/// instead of a misleading icon.
+fn icon_type(identifier: &str) -> Option<&str> {
     let query = identifier.strip_prefix("fig://icon?")?;
-    let icon_type = query.split('&').find_map(|part| part.strip_prefix("type="))?.trim();
-    canonical_icon_name(icon_type)
+    Some(query.split('&').find_map(|part| part.strip_prefix("type="))?.trim())
 }
 
 fn is_short_text_icon(identifier: &str) -> bool {
@@ -187,7 +164,7 @@ fn is_short_text_icon(identifier: &str) -> bool {
 
 /// Match the renderer's accepted forms without allocating an image or doing I/O.
 pub fn identifier_is_renderable(identifier: &str) -> bool {
-    icon_type_from_identifier(identifier).is_some()
+    icon_type(identifier).is_some_and(|name| name == "history" || catalog_entry(name).is_some())
         || identifier.starts_with("fig://template?")
         || is_short_text_icon(identifier)
 }
@@ -232,7 +209,11 @@ fn decode_query_component(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUNDLED_ICONS, Icon, icon_type_from_identifier, is_short_text_icon, named_bytes, template_icon_parts};
+    use super::{BUNDLED_ICONS, Icon, catalog_entry, icon_type, is_short_text_icon, named_bytes, template_icon_parts};
+
+    fn icon_type_from_identifier(identifier: &str) -> Option<&'static str> {
+        icon_type(identifier).and_then(catalog_entry).map(|(name, _)| name)
+    }
 
     #[test]
     fn a_row_falls_back_from_its_identifier_to_its_kind() {
@@ -293,7 +274,8 @@ mod tests {
 
     #[test]
     fn every_bundled_png_can_be_asked_for() {
-        assert_eq!(BUNDLED_ICONS.len(), 39);
+        assert_eq!(BUNDLED_ICONS.len(), 42);
+        assert!(BUNDLED_ICONS.is_sorted_by_key(|(name, _)| *name));
         for (name, bytes) in BUNDLED_ICONS {
             assert!(!bytes.is_empty(), "{name}");
             assert_eq!(
