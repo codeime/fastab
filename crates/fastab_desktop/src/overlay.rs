@@ -295,7 +295,7 @@ impl OverlayController {
         platform_state: Arc<PlatformState>,
     ) -> anyhow::Result<Self> {
         let session_id = Arc::new(Mutex::new(None));
-        let state = cx.new(|_| {
+        let state = Entity::new({
             let mut overlay = OverlayState::new();
             apply_settings(&mut overlay, None);
             overlay
@@ -370,7 +370,7 @@ impl OverlayController {
             pending_insert_action: None,
             self_insertion: None,
             proxy,
-            file_icons: cx.new(|_| file_icons::FileIconCache::default()),
+            file_icons: file_icons::FileIconCache::entity(),
         })
     }
 
@@ -1756,14 +1756,15 @@ impl OverlayController {
             },
             other if other.starts_with("selectSuggestion") => {
                 if let Ok(n) = other.trim_start_matches("selectSuggestion").parse::<usize>() {
-                    if let Some(index) = select_suggestion_index(n, self.state.read(cx).items.len()) {
-                        let previous_size = overlay_window_size_from(self.state.read(cx));
+                    let rows = self.state.read(cx).items.len();
+                    if let Some(index) = select_suggestion_index(n, rows) {
+                        let previous_size = overlay_window_size_from(&self.state.read(cx));
                         self.state.update(cx, |overlay, cx| {
                             overlay.selected = index;
                             overlay.has_changed_index = true;
                             cx.notify();
                         });
-                        if previous_size != overlay_window_size_from(self.state.read(cx)) {
+                        if previous_size != overlay_window_size_from(&self.state.read(cx)) {
                             self.relayout_and_sync(cx);
                         }
                     }
@@ -1783,7 +1784,7 @@ impl OverlayController {
     ) {
         let click_is_current = {
             let overlay = self.state.read(cx);
-            click_matches_current(&click, overlay)
+            click_matches_current(&click, &overlay)
         };
         if !completion_is_current(
             click_generation,
@@ -1805,15 +1806,13 @@ impl OverlayController {
     }
 
     fn shake(&self, cx: &mut App) {
-        self.state.update(cx, |overlay, cx| {
-            overlay.start_shake(cx);
-        });
+        OverlayState::start_shake(&self.state, cx);
     }
 
     fn move_selection(&mut self, delta: i32, up_from_top: bool, figterm_state: &FigtermState, cx: &mut App) {
         let wrap = self.state.read(cx).scroll_wrap_around;
         let at_top = self.state.read(cx).selected == 0;
-        let previous_size = overlay_window_size_from(self.state.read(cx));
+        let previous_size = overlay_window_size_from(&self.state.read(cx));
         let still_visible = self.state.update(cx, |overlay, cx| {
             let visible = overlay.move_selection_with_wrap(delta, wrap);
             cx.notify();
@@ -1834,7 +1833,7 @@ impl OverlayController {
             // stronger Esc/onlyShowOnTab state and would keep the list hidden.
             self.hide(cx);
             self.sync_intercept(figterm_state, cx);
-        } else if previous_size != overlay_window_size_from(self.state.read(cx)) {
+        } else if previous_size != overlay_window_size_from(&self.state.read(cx)) {
             // Expanded argument details can change the popout height; keep
             // the window anchored to the terminal caret.
             self.relayout_and_sync(cx);
@@ -2427,7 +2426,7 @@ fn layout_overlay(
     let (overlay_size, popout, visible, empty, flip_height) = {
         let overlay = state.read(cx);
         (
-            overlay_window_size_from(overlay),
+            overlay_window_size_from(&overlay),
             overlay.description_popout && !overlay.items.is_empty() && !overlay.loading,
             overlay.visible,
             overlay.items.is_empty() && !overlay.loading && !overlay.has_current_arg(),

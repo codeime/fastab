@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::list::{ClickInsert, click_insert_at_revision};
-use crate::runtime::{App, Entity, Subscription, Task};
+use crate::runtime::{App, Entity, Task};
 use crate::scene::{Marquee, Scrolled, View};
 use crate::state::{OverlayState, VisibleRowsCallback};
 use crate::window::{Mouse, Panel};
@@ -28,29 +28,20 @@ pub(crate) struct Popup {
     pressed: Option<(usize, (u64, u64))>,
     /// What slides, and the task that moves it.
     animation: Option<(Marquee, Task<()>)>,
-    /// `App::notifications` at the last drawing.
+    /// `App::changes` at the last drawing.
     drawn: Option<u64>,
-    _observer: Subscription,
 }
 
 /// Opens a hidden window that follows `state`.
 pub fn open_overlay_window(app: &mut App, state: Entity<OverlayState>) -> anyhow::Result<OverlayHandle> {
     anyhow::ensure!(app.can_open_windows, "this process has no window server");
-    let id = app.next_id();
+    let id = app.next_popup();
     let panel = Panel::open(move |mouse| {
         if !crate::application::with_app(|app| handle_mouse(app, id, mouse)) {
             tracing::debug!(?mouse, "Dropped a mouse event that came in the middle of other work");
         }
     })
     .ok_or_else(|| anyhow::anyhow!("AppKit returned no window"))?;
-    let observer = app.observe(&state, move |_, app| {
-        // Placing the window has already drawn what that work changed.
-        let drawn = with_popup(app, id, |popup, app| {
-            let stale = popup.shown && popup.drawn != Some(app.notifications());
-            stale.then(|| popup.render(app))
-        });
-        report(drawn.flatten());
-    });
     app.popups.push(Popup {
         id,
         state,
@@ -60,7 +51,6 @@ pub fn open_overlay_window(app: &mut App, state: Entity<OverlayState>) -> anyhow
         pressed: None,
         animation: None,
         drawn: None,
-        _observer: observer,
     });
     Ok(OverlayHandle(id))
 }
@@ -111,6 +101,15 @@ pub fn close_overlay_window(handle: &OverlayHandle, app: &mut App) {
     }
 }
 
+/// Draws what shown popups do not show yet. Placing a window has drawn it already.
+pub(crate) fn redraw_changed(app: &mut App) {
+    let changes = Some(app.changes());
+    let stale = |popup: &Popup| popup.shown && popup.drawn != changes;
+    while let Some(id) = app.popups.iter().find(|popup| stale(popup)).map(|popup| popup.id) {
+        report(with_popup(app, id, Popup::render));
+    }
+}
+
 /// `None` when that popup is closed.
 fn with_popup<R>(app: &mut App, id: u64, work: impl FnOnce(&mut Popup, &mut App) -> R) -> Option<R> {
     let index = app.popups.iter().position(|popup| popup.id == id)?;
@@ -140,12 +139,13 @@ fn report(drawn: Option<Drawn>) {
 impl Popup {
     /// Draws the state as it is now.
     fn render(&mut self, app: &mut App) -> Drawn {
-        self.drawn = Some(app.notifications());
+        self.drawn = Some(app.changes());
         let overlay = self.state.read(app);
-        let Some(scene) = self.view.lay_out(overlay, &self.panel.canvas.resources) else {
+        let Some(scene) = self.view.lay_out(&overlay, &self.panel.canvas.resources) else {
             return Drawn::default();
         };
         let visible = self.view.newly_visible(&scene).zip(overlay.on_visible_range.clone());
+        drop(overlay);
         let revision = scene.revision;
         self.panel.set_scene(scene);
         if self.shown {
@@ -256,8 +256,8 @@ impl Popup {
                 })
             },
             Mouse::Wheel { at, delta } => {
-                let overlay = self.state.read(app);
-                match self.view.scroll(&scene, overlay, at, delta) {
+                let scrolled = self.view.scroll(&scene, &self.state.read(app), at, delta);
+                match scrolled {
                     Scrolled::Nothing => None,
                     Scrolled::Moved => Some(Asked::Report(self.render(app))),
                 }

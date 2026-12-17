@@ -22,7 +22,6 @@ cfg-if.workspace = true
 clap.workspace = true
 fastab_engine = { path = "../fastab_engine" }
 fastab_overlay = { path = "../fastab_overlay" }
-fastab_install.workspace = true
 fastab_integrations = { workspace = true, features = ["dispatch"] }
 fastab_ipc.workspace = true
 fastab_log.workspace = true

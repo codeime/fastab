@@ -1103,7 +1103,6 @@ dependencies = [
  "core-foundation",
  "core-graphics 0.25.0",
  "fastab_engine",
- "fastab_install",
  "fastab_integrations",
  "fastab_ipc",
  "fastab_log",

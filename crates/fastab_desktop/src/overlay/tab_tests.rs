@@ -240,6 +240,7 @@ fn hidden_payload_retires_then_show_requests_fresh_caret() {
         );
         assert!(state.items.is_empty(), "cold Show recovery regenerates rows");
         assert!(!state.visible);
+        drop(state);
         assert!(controller.handle.lock().unwrap().is_none());
         controller.handle_action("showAutocomplete", session, &figterm, cx);
         assert!(controller.wants_caret(cx));
@@ -340,6 +341,7 @@ fn default_tab_preserves_action_guards_and_normal_completion() {
                 assert!(state.visible);
                 assert_eq!(state.items.len(), 2);
                 assert_eq!(state.selected, selected);
+                drop(state);
                 controller.handle_action(enter, session, &figterm, cx);
                 assert_eq!(insertions(&mut commands), newline, "Enter must still accept {kind}");
             });
@@ -941,6 +943,7 @@ fn explicit_partial_show_survives_argument_change_and_retires_at_boundaries() {
             state.visible && !state.suppress_until_shown,
             "the final explicit result must remain visible"
         );
+        drop(state);
         assert!(!controller.explicit_show_pending);
 
         for hide in [false, true] {

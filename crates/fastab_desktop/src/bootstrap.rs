@@ -65,7 +65,7 @@ pub async fn prepare(show_dashboard_after_normal_launch: bool) -> anyhow::Result
             figterm_state.clone(),
             platform_state.clone(),
         )?;
-        let host = cx.new(|_| crate::host::DesktopHost {
+        let host = fastab_overlay::Entity::new(crate::host::DesktopHost {
             figterm_state,
             platform_state,
             show_dashboard_after_normal_launch,

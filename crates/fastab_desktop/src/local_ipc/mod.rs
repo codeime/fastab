@@ -288,13 +288,9 @@ async fn handle_local_ipc<Ctx>(
                 if let Err(err) = match hook.hook {
                     Some(CaretPosition(request)) => hooks::caret_position(request, &proxy).await,
                     Some(FocusChange(_)) => hooks::focus_change(&proxy).await,
-                    Some(FileChanged(request)) => hooks::file_changed(request).await,
-                    Some(FocusedWindowData(request)) => {
-                        hooks::focused_window_data(request, &platform_state, &proxy).await
-                    },
                     Some(KeyboardFocusChanged(_)) => hooks::focus_change(&proxy).await,
                     Some(Event(event)) => hooks::event(event, &proxy).await,
-                    Some(ClearAutocompleteCache(event)) => hooks::clear_autocomplete_cache(event, &proxy).await,
+                    Some(ClearAutocompleteCache(_)) => hooks::clear_caches(&proxy).await,
                     Some(
                         Init(_)
                         | PostExec(_)
@@ -306,7 +302,9 @@ async fn handle_local_ipc<Ctx>(
                         | PreExec(_)
                         | InterceptedKey(_)
                         | EditBuffer(_)
-                        | Prompt(_),
+                        | Prompt(_)
+                        | FileChanged(_)
+                        | FocusedWindowData(_),
                     ) => {
                         warn!("Received a legacy hook");
                         Ok(())

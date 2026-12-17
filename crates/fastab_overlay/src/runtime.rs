@@ -1,21 +1,15 @@
 //! The main thread's state and tasks.
 //!
-//! [`App`] owns every [`Entity`] on the main thread and is borrowed mutably for
-//! one piece of work at a time: an event, a task's step, a click. What that work
-//! notified is delivered when it ends, never in the middle of it. Tasks are
-//! futures the main dispatch queue polls.
+//! [`App`] is borrowed mutably for one piece of work at a time: an event, a
+//! task's step, a click. What that work changed is drawn when it ends, never in
+//! the middle of it. Tasks are futures the main dispatch queue polls.
 //!
 //! Nothing awaited here may be a tokio resource. The UI loop runs outside
 //! `block_on`, and a tokio primitive polled from it draws on a budget nobody
 //! refills (see the project guide).
 
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::collections::VecDeque;
+use std::cell::{Ref, RefCell};
 use std::future::Future;
-use std::marker::PhantomData;
-use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
@@ -24,24 +18,15 @@ use std::time::Duration;
 
 use async_task::Runnable;
 
-use crate::popup::Popup;
-
-type Observer = Box<dyn FnMut(&mut App)>;
+use crate::popup::{Popup, redraw_changed};
 
 pub struct App {
     this: Weak<RefCell<App>>,
     executor: Executor,
-    entities: HashMap<u64, Box<dyn Any>>,
-    observers: HashMap<u64, Vec<(u64, Observer)>>,
-    next_id: u64,
-    notified: VecDeque<u64>,
-    /// Goes up with every notification, so that what was drawn can be told from
-    /// what has changed since.
-    notifications: u64,
-    /// Entities whose last handle is gone, and subscriptions that ended. Both
-    /// can happen anywhere, so they are collected here and settled in `flush`.
-    dropped: Rc<RefCell<Vec<u64>>>,
-    cancelled: Rc<RefCell<Vec<u64>>>,
+    last_popup: u64,
+    /// Goes up with every change, so that what was drawn can be told from what
+    /// has changed since.
+    changes: u64,
     pub(crate) popups: Vec<Popup>,
     pub(crate) popup_closed: Option<Rc<dyn Fn()>>,
     /// False in tests, which have no window server to talk to.
@@ -54,13 +39,8 @@ impl App {
             RefCell::new(Self {
                 this: this.clone(),
                 executor,
-                entities: HashMap::new(),
-                observers: HashMap::new(),
-                next_id: 0,
-                notified: VecDeque::new(),
-                notifications: 0,
-                dropped: Rc::default(),
-                cancelled: Rc::default(),
+                last_popup: 0,
+                changes: 0,
                 popups: Vec::new(),
                 popup_closed: None,
                 can_open_windows,
@@ -74,55 +54,18 @@ impl App {
         Self::create(Executor(Arc::new(MainQueue)), true)
     }
 
-    pub(crate) fn notifications(&self) -> u64 {
-        self.notifications
+    /// Has the popup drawn again, once this piece of work is done.
+    pub fn notify(&mut self) {
+        self.changes += 1;
     }
 
-    pub(crate) fn next_id(&mut self) -> u64 {
-        self.next_id += 1;
-        self.next_id
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
     }
 
-    /// A value the app owns, and a first handle on it.
-    #[allow(clippy::new_ret_no_self)]
-    pub fn new<T: 'static>(&mut self, build: impl FnOnce(&mut Context<'_, T>) -> T) -> Entity<T> {
-        let id = self.next_id();
-        let entity = Entity {
-            live: Rc::new(Live {
-                id,
-                dropped: self.dropped.clone(),
-            }),
-            value: PhantomData,
-        };
-        let value = build(&mut Context {
-            entity: entity.downgrade(),
-            app: self,
-        });
-        self.entities.insert(id, Box::new(value));
-        entity
-    }
-
-    /// Calls `observer` after each piece of work that notified `entity`, until
-    /// the subscription is dropped.
-    pub fn observe<T: 'static>(
-        &mut self,
-        entity: &Entity<T>,
-        mut observer: impl FnMut(Entity<T>, &mut App) + 'static,
-    ) -> Subscription {
-        let subscription = Subscription {
-            id: self.next_id(),
-            cancelled: self.cancelled.clone(),
-        };
-        let observed = entity.downgrade();
-        self.observers.entry(entity.live.id).or_default().push((
-            subscription.id,
-            Box::new(move |app: &mut App| {
-                if let Some(entity) = observed.upgrade() {
-                    observer(entity, app);
-                }
-            }),
-        ));
-        subscription
+    pub(crate) fn next_popup(&mut self) -> u64 {
+        self.last_popup += 1;
+        self.last_popup
     }
 
     /// Runs `task` on this thread. Dropping the returned [`Task`] cancels it.
@@ -131,7 +74,10 @@ impl App {
         F: AsyncFnOnce(&mut AsyncApp) -> R + 'static,
         R: 'static,
     {
-        let mut app = self.to_async();
+        let mut app = AsyncApp {
+            app: self.this.clone(),
+            executor: self.executor.clone(),
+        };
         self.executor.spawn(async move { task(&mut app).await })
     }
 
@@ -156,55 +102,12 @@ impl App {
             crate::application::terminate();
         }
     }
-
-    fn to_async(&self) -> AsyncApp {
-        AsyncApp {
-            app: self.this.clone(),
-            executor: self.executor.clone(),
-        }
-    }
-
-    fn flush(&mut self) {
-        loop {
-            let cancelled = std::mem::take(&mut *self.cancelled.borrow_mut());
-            if !cancelled.is_empty() {
-                self.observers.retain(|_, observers| {
-                    observers.retain(|(id, _)| !cancelled.contains(id));
-                    !observers.is_empty()
-                });
-            }
-            if let Some(id) = self.notified.pop_front() {
-                // Taken out while they run: an observer gets the whole `App`.
-                let Some(mut observers) = self.observers.remove(&id) else {
-                    continue;
-                };
-                for (subscription, observer) in &mut observers {
-                    // One before it may have ended this one.
-                    if !self.cancelled.borrow().contains(subscription) {
-                        observer(self);
-                    }
-                }
-                observers.append(self.observers.entry(id).or_default());
-                self.observers.insert(id, observers);
-                continue;
-            }
-            let dropped = std::mem::take(&mut *self.dropped.borrow_mut());
-            if dropped.is_empty() {
-                return;
-            }
-            for id in dropped {
-                self.observers.remove(&id);
-                // A value can hold the last handle of another entity.
-                self.entities.remove(&id);
-            }
-        }
-    }
 }
 
 pub(crate) fn enter<R>(app: &RefCell<App>, work: impl FnOnce(&mut App) -> R) -> R {
     let mut app = app.borrow_mut();
     let result = work(&mut app);
-    app.flush();
+    redraw_changed(&mut app);
     result
 }
 
@@ -215,137 +118,67 @@ pub(crate) fn try_enter(app: &RefCell<App>, work: impl FnOnce(&mut App)) -> bool
         return false;
     };
     work(&mut app);
-    app.flush();
+    redraw_changed(&mut app);
     true
 }
 
-struct Live {
-    id: u64,
-    dropped: Rc<RefCell<Vec<u64>>>,
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        self.dropped.borrow_mut().push(self.id);
-    }
-}
-
-/// A shared handle on a value that [`App`] owns.
-pub struct Entity<T> {
-    live: Rc<Live>,
-    value: PhantomData<fn() -> T>,
-}
+/// A value several owners on the main thread share. Reading and updating take
+/// the [`App`], so the compiler refuses an update while something reads.
+pub struct Entity<T>(Rc<RefCell<T>>);
 
 impl<T> Clone for Entity<T> {
     fn clone(&self) -> Self {
-        Self {
-            live: self.live.clone(),
-            value: PhantomData,
-        }
+        Self(self.0.clone())
     }
 }
 
-impl<T: 'static> Entity<T> {
-    pub fn read<'a>(&self, app: &'a App) -> &'a T {
-        app.entities
-            .get(&self.live.id)
-            .and_then(|value| value.downcast_ref())
-            .expect("an entity is not read while it is being updated")
+impl<T> Entity<T> {
+    pub fn new(value: T) -> Self {
+        Self(Rc::new(RefCell::new(value)))
     }
 
-    pub fn update<R>(&self, app: &mut App, work: impl FnOnce(&mut T, &mut Context<'_, T>) -> R) -> R {
-        let id = self.live.id;
-        let mut value = app
-            .entities
-            .remove(&id)
-            .expect("an entity is not updated while it is being updated");
-        let result = work(
-            value.downcast_mut().expect("an entity keeps its type"),
-            &mut Context {
-                entity: self.downgrade(),
-                app,
-            },
-        );
-        app.entities.insert(id, value);
-        result
+    /// For a value that keeps a handle on itself.
+    pub fn new_cyclic(build: impl FnOnce(WeakEntity<T>) -> T) -> Self {
+        Self(Rc::new_cyclic(|this| RefCell::new(build(WeakEntity(this.clone())))))
+    }
+
+    pub fn read<'a>(&'a self, _app: &'a App) -> Ref<'a, T> {
+        self.0.borrow()
+    }
+
+    pub fn update<R>(&self, app: &mut App, work: impl FnOnce(&mut T, &mut App) -> R) -> R {
+        work(&mut self.0.borrow_mut(), app)
     }
 
     pub fn downgrade(&self) -> WeakEntity<T> {
-        WeakEntity {
-            live: Rc::downgrade(&self.live),
-            value: PhantomData,
-        }
+        WeakEntity(Rc::downgrade(&self.0))
     }
 }
 
-pub struct WeakEntity<T> {
-    live: Weak<Live>,
-    value: PhantomData<fn() -> T>,
-}
+pub struct WeakEntity<T>(Weak<RefCell<T>>);
 
 impl<T> Clone for WeakEntity<T> {
     fn clone(&self) -> Self {
-        Self {
-            live: self.live.clone(),
-            value: PhantomData,
-        }
+        Self(self.0.clone())
     }
 }
 
-impl<T: 'static> WeakEntity<T> {
+impl<T> Default for WeakEntity<T> {
+    fn default() -> Self {
+        Self(Weak::new())
+    }
+}
+
+impl<T> WeakEntity<T> {
     pub fn upgrade(&self) -> Option<Entity<T>> {
-        Some(Entity {
-            live: self.live.upgrade()?,
-            value: PhantomData,
-        })
+        self.0.upgrade().map(Entity)
     }
 
     /// `None` once the entity is gone.
-    pub fn update<R>(&self, app: &AsyncApp, work: impl FnOnce(&mut T, &mut Context<'_, T>) -> R) -> Option<R> {
+    pub fn update<R>(&self, app: &AsyncApp, work: impl FnOnce(&mut T, &mut App) -> R) -> Option<R> {
+        let entity = self.upgrade()?;
         let app = app.app.upgrade()?;
-        enter(&app, |app| Some(self.upgrade()?.update(app, work)))
-    }
-}
-
-/// [`App`], for work on one entity.
-pub struct Context<'a, T> {
-    app: &'a mut App,
-    entity: WeakEntity<T>,
-}
-
-impl<T: 'static> Context<'_, T> {
-    /// Tells the entity's observers, once this piece of work is done.
-    pub fn notify(&mut self) {
-        let Some(live) = self.entity.live.upgrade() else {
-            return;
-        };
-        self.app.notifications += 1;
-        if !self.app.notified.contains(&live.id) {
-            self.app.notified.push_back(live.id);
-        }
-    }
-
-    pub fn spawn<F, R>(&self, task: F) -> Task<R>
-    where
-        F: AsyncFnOnce(WeakEntity<T>, &mut AsyncApp) -> R + 'static,
-        R: 'static,
-    {
-        let entity = self.entity.clone();
-        self.app.spawn(async move |app: &mut AsyncApp| task(entity, app).await)
-    }
-}
-
-impl<T> Deref for Context<'_, T> {
-    type Target = App;
-
-    fn deref(&self) -> &App {
-        self.app
-    }
-}
-
-impl<T> DerefMut for Context<'_, T> {
-    fn deref_mut(&mut self) -> &mut App {
-        self.app
+        Some(enter(&app, |app| entity.update(app, work)))
     }
 }
 
@@ -363,18 +196,6 @@ impl AsyncApp {
 
     pub fn executor(&self) -> &Executor {
         &self.executor
-    }
-}
-
-/// Ends an observation when dropped.
-pub struct Subscription {
-    id: u64,
-    cancelled: Rc<RefCell<Vec<u64>>>,
-}
-
-impl Drop for Subscription {
-    fn drop(&mut self) {
-        self.cancelled.borrow_mut().push(self.id);
     }
 }
 
@@ -478,7 +299,9 @@ pub use testing::TestApp;
 
 #[cfg(any(test, feature = "test-support"))]
 mod testing {
-    use super::{App, Arc, Dispatch, Duration, Executor, Mutex, Rc, RefCell, Runnable, VecDeque, enter};
+    use std::collections::VecDeque;
+
+    use super::{App, Arc, Dispatch, Duration, Executor, Mutex, Rc, RefCell, Runnable, enter};
 
     type Work = Box<dyn FnOnce() + Send>;
 
@@ -586,53 +409,51 @@ mod testing {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
     use std::rc::Rc;
     use std::time::Duration;
 
-    use super::TestApp;
+    use super::{Entity, TestApp};
 
     #[test]
-    fn observers_hear_of_a_change_once_and_only_after_the_work_that_made_it() {
+    fn every_change_counts_and_reads_see_the_last() {
         let cx = &mut TestApp::default();
-        let heard = Rc::new(Cell::new(0));
-        let (value, subscription) = cx.update(|cx| {
-            let value = cx.new(|_| 1);
-            let count = heard.clone();
-            let subscription = cx.observe(&value, move |value, cx| {
-                assert_eq!(*value.read(cx), 3);
-                count.set(count.get() + 1);
-            });
-            (value, subscription)
-        });
+        let value = Entity::new(1);
         cx.update(|cx| {
+            let before = cx.changes();
             for next in [2, 3] {
                 value.update(cx, |value, cx| {
                     *value = next;
                     cx.notify();
                 });
             }
-            assert_eq!(heard.get(), 0);
+            assert_eq!(cx.changes(), before + 2);
+            assert_eq!(*value.read(cx), 3);
         });
-        assert_eq!(heard.get(), 1);
-        drop(subscription);
-        cx.update(|cx| value.update(cx, |_, cx| cx.notify()));
-        assert_eq!(heard.get(), 1);
     }
 
     #[test]
-    fn the_last_handle_frees_an_entity_and_what_it_held() {
+    fn a_task_does_not_keep_the_entity_it_works_on() {
         let cx = &mut TestApp::default();
-        let (outer, inner) = cx.update(|cx| {
-            let inner = cx.new(|_| Rc::new(()));
-            let value = Rc::downgrade(inner.read(cx));
-            (cx.new(|_| inner), value)
-        });
-        let weak = outer.downgrade();
-        assert!(inner.upgrade().is_some());
-        drop(outer);
-        cx.update(|_| ());
-        assert!(inner.upgrade().is_none());
+        let value = Entity::new(0);
+        let weak = value.downgrade();
+        let ran = Rc::new(std::cell::Cell::new(0));
+        for _ in 0..2 {
+            let (weak, ran) = (weak.clone(), ran.clone());
+            cx.update(|cx| {
+                cx.spawn(async move |cx| {
+                    cx.executor().timer(Duration::from_millis(10)).await;
+                    if weak.update(cx, |value, _| *value += 1).is_some() {
+                        ran.set(ran.get() + 1);
+                    }
+                })
+                .detach();
+            });
+            cx.run_until_parked();
+        }
+        cx.advance_clock(Duration::from_millis(10));
+        assert_eq!(ran.get(), 2);
+        cx.update(|cx| assert_eq!(*value.read(cx), 2));
+        drop(value);
         assert!(weak.upgrade().is_none());
     }
 

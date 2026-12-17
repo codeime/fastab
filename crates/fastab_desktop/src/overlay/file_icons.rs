@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fastab_overlay::{App, Context, Entity, OverlayHandle, OverlayState, RowImage, Task, WeakEntity};
+use fastab_overlay::{App, Entity, OverlayHandle, OverlayState, RowImage, Task, WeakEntity};
 
 const CAPACITY: usize = 64;
 const MAX_UNCACHED_PER_RESULT: usize = 8;
@@ -44,6 +44,8 @@ struct IconBatch {
 
 #[derive(Default)]
 pub(super) struct FileIconCache {
+    /// What its own tasks come back to.
+    this: WeakEntity<Self>,
     paths: HashMap<PathBuf, (u64, u64)>,
     images: HashMap<u64, CachedIcon>,
     batch: HashSet<u64>,
@@ -60,6 +62,13 @@ pub(super) struct FileIconCache {
 }
 
 impl FileIconCache {
+    pub(super) fn entity() -> Entity<Self> {
+        Entity::new_cyclic(|this| Self {
+            this,
+            ..Self::default()
+        })
+    }
+
     pub(super) fn diagnostics(&self) -> fastab_engine::HostResourceDiagnostics {
         fastab_engine::HostResourceDiagnostics {
             file_icon_paths: self.paths.len(),
@@ -192,7 +201,7 @@ impl FileIconCache {
         state: WeakEntity<OverlayState>,
         generation: Arc<AtomicU64>,
         expected_generation: u64,
-        cx: &mut Context<'_, Self>,
+        cx: &mut App,
     ) {
         if self.requested.is_empty() {
             return;
@@ -216,7 +225,7 @@ impl FileIconCache {
         self.start_pending(cx);
     }
 
-    fn start_pending(&mut self, cx: &mut Context<'_, Self>) {
+    fn start_pending(&mut self, cx: &mut App) {
         // Keep the real worker's slot occupied until it returns, including a
         // synchronous native call that cannot be cancelled. New results replace
         // just one pending batch; hiding never spawns replacement workers.
@@ -248,7 +257,8 @@ impl FileIconCache {
             tracing::warn!(%error, "Could not start file icon worker");
             return;
         }
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        let this = self.this.clone();
+        self.load_task = Some(cx.spawn(async move |cx| {
             let result = receiver.await;
             let _ = this.update(cx, |cache, cx| {
                 if let Some(task) = cache.load_task.take() {
@@ -365,7 +375,7 @@ impl FileIconCache {
         &mut self,
         state: WeakEntity<OverlayState>,
         slot: Arc<Mutex<Option<OverlayHandle>>>,
-        cx: &mut Context<'_, Self>,
+        cx: &mut App,
     ) {
         // Even an overlay with only text and bundled icons owns a renderer.
         // Repeated hidden input/focus events must not postpone its retirement.
@@ -375,7 +385,8 @@ impl FileIconCache {
         }
         self.cancel_idle();
         let generation = self.idle_generation;
-        self.idle_task = Some(cx.spawn(async move |this, cx| {
+        let this = self.this.clone();
+        self.idle_task = Some(cx.spawn(async move |cx| {
             cx.executor().timer(IDLE_TIMEOUT).await;
             let _ = this.update(cx, |cache, cx| {
                 if cache.idle_generation != generation {
@@ -502,15 +513,15 @@ mod tests {
         let generation = Arc::new(AtomicU64::new(1));
         let slot = Arc::new(Mutex::new(None));
         let (cache, state) = cx.update(|cx| {
-            let state = cx.new(|_| OverlayState::new());
+            let state = Entity::new(OverlayState::new());
             state.update(cx, |state, _| state.visible = true);
-            let cache = cx.new(|_| FileIconCache {
-                provider: Some(Arc::new(move |path| {
+            let cache = FileIconCache::entity();
+            cache.update(cx, |cache, _| {
+                cache.provider = Some(Arc::new(move |path| {
                     started_tx.send(path.to_owned()).unwrap();
                     release.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
                     Some(pixels(1))
-                })),
-                ..Default::default()
+                }));
             });
             cache.update(cx, |icons, cx| {
                 icons.begin_batch();
@@ -595,7 +606,7 @@ mod tests {
     fn only_visible_rows_without_renderable_icons_request_native_work() {
         let cx = &mut fastab_overlay::TestApp::default();
         cx.update(|cx| {
-            let state = cx.new(|_| OverlayState::new());
+            let state = Entity::new(OverlayState::new());
             state.update(cx, |state, _| {
                 state.items = [
                     "",
@@ -639,7 +650,7 @@ mod tests {
     fn late_icons_do_not_refill_hidden_or_replaced_results() {
         let cx = &mut fastab_overlay::TestApp::default();
         cx.update(|cx| {
-            let state = cx.new(|_| OverlayState::new());
+            let state = Entity::new(OverlayState::new());
             state.update(cx, |state, _| {
                 state.visible = true;
                 state.items.push(fastab_overlay::SuggestionItem {
@@ -684,8 +695,8 @@ mod tests {
         let cx = &mut fastab_overlay::TestApp::default();
         let slot = Arc::new(Mutex::new(None));
         let (cache, state, unused, kept) = cx.update(|cx| {
-            let state = cx.new(|_| OverlayState::new());
-            let cache = cx.new(|_| FileIconCache::default());
+            let state = Entity::new(OverlayState::new());
+            let cache = FileIconCache::entity();
             let (unused, kept) = cache.update(cx, |cache, cx| {
                 let unused = cache.insert_pixels(PathBuf::from("unused"), pixels(1)).unwrap();
                 let kept = cache.insert_pixels(PathBuf::from("kept"), pixels(2)).unwrap();
@@ -782,8 +793,8 @@ mod tests {
         let cx = &mut fastab_overlay::TestApp::default();
         let slot = Arc::new(Mutex::new(None));
         let (cache, state, image) = cx.update(|cx| {
-            let state = cx.new(|_| OverlayState::new());
-            let cache = cx.new(|_| FileIconCache::default());
+            let state = Entity::new(OverlayState::new());
+            let cache = FileIconCache::entity();
             let image = cache.update(cx, |cache, cx| {
                 let image = cache.insert_pixels(PathBuf::from("unused"), pixels(1)).unwrap();
                 cache.schedule_idle(state.downgrade(), slot.clone(), cx);
@@ -817,8 +828,8 @@ mod tests {
         for keep_visible_state in [false, true] {
             let slot = Arc::new(Mutex::new(None));
             let (cache, state, image) = cx.update(|cx| {
-                let state = cx.new(|_| OverlayState::new());
-                let cache = cx.new(|_| FileIconCache::default());
+                let state = Entity::new(OverlayState::new());
+                let cache = FileIconCache::entity();
                 let image = cache.update(cx, |cache, cx| {
                     let image = cache.insert_pixels(PathBuf::from("unused"), pixels(1)).unwrap();
                     cache.schedule_idle(state.downgrade(), slot.clone(), cx);
@@ -833,7 +844,7 @@ mod tests {
             assert!(image.upgrade().is_some(), "missing or visible state skips retirement");
             let state = cx.update(|cx| {
                 assert!(cache.read(cx).idle_task.is_none());
-                let state = state.unwrap_or_else(|| cx.new(|_| OverlayState::new()));
+                let state = state.unwrap_or_else(|| Entity::new(OverlayState::new()));
                 state.update(cx, |state, _| state.visible = false);
                 cache.update(cx, |cache, cx| {
                     cache.schedule_idle(state.downgrade(), slot.clone(), cx);

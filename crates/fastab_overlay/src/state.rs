@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::list::{DEFAULT_FONT_SIZE, DEFAULT_MAX_LIST_HEIGHT, DEFAULT_ROW_HEIGHT, DEFAULT_WIDTH};
-use crate::runtime::Context;
+use crate::runtime::{App, Entity};
 
 /// Notification from the laid out suggestion viewport.
 pub type VisibleRowsCallback = Arc<dyn Fn(std::ops::Range<usize>, (u64, u64)) + Send + Sync>;
@@ -398,14 +398,18 @@ impl OverlayState {
         }
     }
 
-    pub fn start_shake(&mut self, cx: &mut Context<'_, Self>) {
-        self.shaking = true;
-        self.shake = self.shake.wrapping_add(1);
-        let shake = self.shake;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
+    /// Shakes the list for a moment. Another shake starts the moment over.
+    pub fn start_shake(state: &Entity<Self>, cx: &mut App) {
+        let shake = state.update(cx, |overlay, cx| {
+            overlay.shaking = true;
+            overlay.shake = overlay.shake.wrapping_add(1);
+            cx.notify();
+            overlay.shake
+        });
+        let state = state.downgrade();
+        cx.spawn(async move |cx| {
             cx.executor().timer(Duration::from_millis(200)).await;
-            this.update(cx, |overlay, cx| {
+            state.update(cx, |overlay, cx| {
                 if overlay.shake == shake {
                     overlay.shaking = false;
                     cx.notify();
@@ -426,6 +430,22 @@ impl Default for OverlayState {
 mod tests {
     use super::*;
     use crate::list::SuggestionItem;
+    use crate::runtime::TestApp;
+
+    #[test]
+    fn another_shake_starts_the_moment_over() {
+        let cx = &mut TestApp::default();
+        let state = Entity::new(OverlayState::new());
+        let shaking = |cx: &TestApp| cx.update(|cx| state.read(cx).shaking);
+        for _ in 0..2 {
+            cx.update(|cx| OverlayState::start_shake(&state, cx));
+            cx.run_until_parked();
+            cx.advance_clock(Duration::from_millis(150));
+            assert!(shaking(cx));
+        }
+        cx.advance_clock(Duration::from_millis(50));
+        assert!(!shaking(cx));
+    }
 
     #[test]
     fn hidden_payload_retires_rows_but_restores_selected_identity() {
