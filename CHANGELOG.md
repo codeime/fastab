@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0-beta.6
+
+- feat: the card that shows how to grant Accessibility is drawn by the Settings app. Once the permission is there, the card closes and Settings comes back.
+- fix: accepting a row in the middle of a line no longer makes the list open again or hide what comes next, and typing right after one is always taken as typing.
+- fix: a popup theme that follows the system takes on the new look after macOS switches between light and dark.
+- fix: a login item that macOS refuses, or a download that is cancelled as it ends, leaves an error or nothing behind, not a crash or a stray file.
+- perf: the popup redraws only what changed, does not wake while a long title rests, and lets go of its pictures when hidden.
+- change: the last of the old WebView code and the libraries it needed are gone.
+
 ## v2.0.0-beta.5
 
 - fix: after you accept a whole command, such as `git checkout main` from history, the list stays closed until the line changes. It could open again at once with more past commands.
