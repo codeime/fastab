@@ -8,7 +8,6 @@ use tracing::{debug, error, trace};
 
 use crate::Event;
 use crate::EventLoopProxy;
-use crate::notification_bus::NOTIFICATION_BUS;
 
 /// The file a save replaces when `settings_path` is a symlink, as the watcher
 /// reports it, or `None` when the path is the file itself.
@@ -84,25 +83,6 @@ pub async fn setup_listeners(proxy: EventLoopProxy) {
             },
         };
 
-        #[cfg(target_os = "linux")]
-        {
-            use crate::Event;
-            use crate::event::WindowEvent;
-            use crate::webview::AUTOCOMPLETE_ID;
-            proxy
-                .send_event(Event::WindowEvent {
-                    window_id: AUTOCOMPLETE_ID,
-                    window_event: WindowEvent::SetEnabled(
-                        !prev_settings
-                            .get("autocomplete.disable")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false),
-                    ),
-                })
-                .map_err(|err| error!(?err, "failed initializing autocomplete.disable state"))
-                .ok();
-        }
-
         while let Some(event) = rx.recv().await {
             trace!(?event, "Settings event");
 
@@ -128,20 +108,27 @@ pub async fn setup_listeners(proxy: EventLoopProxy) {
                                     .map_err(|err| error!(?err, "failed to refresh overlay after settings change"))
                                     .ok();
 
+                                let hides_icon = |settings: &Map<String, Value>| {
+                                    settings
+                                        .get("app.hideMenubarIcon")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false)
+                                };
+                                if hides_icon(&prev_settings) != hides_icon(&settings) {
+                                    proxy.send_event(Event::SetTrayVisible(!hides_icon(&settings))).ok();
+                                }
+
                                 json_map_diff(
                                     &prev_settings,
                                     &settings,
                                     |key, value| {
                                         debug!(%key, %value, "Setting added");
-                                        NOTIFICATION_BUS.send_settings_new(key, value);
                                     },
                                     |key, old, new| {
                                         debug!(%key, %old, %new, "Setting change");
-                                        NOTIFICATION_BUS.send_settings_changed(key, new);
                                     },
                                     |key, value| {
                                         debug!(%key, %value, "Setting removed");
-                                        NOTIFICATION_BUS.send_settings_remove(key);
                                     },
                                 );
 

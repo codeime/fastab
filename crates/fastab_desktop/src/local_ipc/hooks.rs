@@ -1,13 +1,9 @@
 use anyhow::Result;
-use fastab_proto::local::{
-    CaretPositionHook, ClearAutocompleteCacheHook, EventHook, FileChangedHook, FocusedWindowDataHook,
-};
-use tao::dpi::{LogicalPosition, LogicalSize};
+use fastab_proto::local::{CaretPositionHook, EventHook};
 
-use crate::event::{CaretSource, WindowEvent, WindowPosition};
-use crate::platform::PlatformState;
-use crate::webview::WindowId;
-use crate::{AUTOCOMPLETE_ID, Event, EventLoopProxy};
+use crate::event::{CaretSource, WindowEvent, WindowId, WindowPosition};
+use crate::geometry::{Point, Size};
+use crate::{Event, EventLoopProxy};
 
 /// The overlay is positioned relative to the caret, so a degenerate rect is not a small error —
 /// an all-zero rect resolves to the screen-space origin and gets clamped to the corner of the
@@ -32,11 +28,11 @@ pub async fn caret_position(
     let origin = hook.origin();
     proxy
         .send_event_async(Event::WindowEvent {
-            window_id: AUTOCOMPLETE_ID,
+            window_id: WindowId::Popup,
             window_event: WindowEvent::CaretPositionHook {
                 position: WindowPosition::RelativeToCaret {
-                    caret_position: LogicalPosition::new(x, y).into(),
-                    caret_size: LogicalSize::new(width, height).into(),
+                    caret_position: Point::new(x, y),
+                    caret_size: Size::new(width, height),
                     origin,
                 },
                 source: CaretSource {
@@ -53,7 +49,7 @@ pub async fn caret_position(
 pub async fn focus_change(proxy: &EventLoopProxy) -> Result<()> {
     proxy
         .send_event_async(Event::WindowEvent {
-            window_id: AUTOCOMPLETE_ID.clone(),
+            window_id: WindowId::Popup,
             window_event: WindowEvent::Hide,
         })
         .await?;
@@ -61,54 +57,19 @@ pub async fn focus_change(proxy: &EventLoopProxy) -> Result<()> {
     Ok(())
 }
 
-pub async fn file_changed(_file_changed_hook: FileChangedHook) -> Result<()> {
-    Ok(())
-}
-
-pub async fn focused_window_data(
-    hook: FocusedWindowDataHook,
-    platform_state: &PlatformState,
-    proxy: &EventLoopProxy,
-) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    return crate::platform::integrations::from_hook(hook, platform_state, proxy);
-    #[cfg(not(target_os = "linux"))]
-    {
-        let (_hook, _platform_state, _proxy) = (hook, platform_state, proxy);
-        Ok(())
-    }
-}
-
+/// The popup listens to one event of those the WebView did.
 pub async fn event(hook: EventHook, proxy: &EventLoopProxy) -> Result<()> {
-    let window_event = WindowEvent::Event {
-        event_name: hook.event_name.into(),
-        payload: hook.payload.map(|s| s.into()),
-    };
-
-    if hook.apps.is_empty() {
-        proxy.send_event_async(Event::WindowEventAll { window_event }).await?;
-    } else {
-        for app in hook.apps {
-            proxy
-                .send_event_async(Event::WindowEvent {
-                    window_id: WindowId(app.into()),
-                    window_event: window_event.clone(),
-                })
-                .await?;
-        }
+    if hook.event_name == "clear-cache" && hook.apps.iter().any(|app| app == "autocomplete") {
+        clear_caches(proxy).await?;
     }
-
     Ok(())
 }
 
-pub async fn clear_autocomplete_cache(hook: ClearAutocompleteCacheHook, proxy: &EventLoopProxy) -> Result<()> {
+pub async fn clear_caches(proxy: &EventLoopProxy) -> Result<()> {
     proxy
         .send_event_async(Event::WindowEvent {
-            window_id: AUTOCOMPLETE_ID,
-            window_event: WindowEvent::Event {
-                event_name: "clear-cache".into(),
-                payload: Some(serde_json::to_string(&hook.clis)?.into()),
-            },
+            window_id: WindowId::Popup,
+            window_event: WindowEvent::ClearCaches,
         })
         .await?;
 

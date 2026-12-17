@@ -1,17 +1,14 @@
 //! Native permission checks used by the settings gate (replaces the dashboard WebView gate).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fastab_desktop_api::requests::install::install;
-use fastab_os_shim::{Context, ContextArcProvider, ContextProvider};
-use fastab_proto::fig::install_response::{InstallationStatus, Response};
-use fastab_proto::fig::result::Result as ProtoResultEnum;
-use fastab_proto::fig::server_originated_message::Submessage as ServerOriginatedSubMessage;
-use fastab_proto::fig::{InstallAction, InstallComponent, InstallRequest};
-use fastab_settings::State;
-use fastab_settings::settings::{Settings, SettingsProvider};
-use fastab_settings::state::StateProvider;
+use anstream::adapter::strip_str;
+use fastab_integrations::Integration;
+use fastab_integrations::input_method::InputMethod;
+use fastab_integrations::shell::ShellExt;
+use fastab_os_shim::Context;
+use fastab_util::Shell;
+use macos_utils::accessibility::{accessibility_guide_is_active, accessibility_is_enabled, begin_accessibility_guide};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -35,7 +32,6 @@ pub enum PermReady {
     Checking,
     Ready,
     Missing,
-    Error,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -71,117 +67,60 @@ impl PermissionSnapshot {
     }
 }
 
-struct InstallCtx {
-    settings: Settings,
-    state: State,
-    ctx: Arc<Context>,
-}
-
-impl SettingsProvider for InstallCtx {
-    fn settings(&self) -> &Settings {
-        &self.settings
-    }
-}
-
-impl StateProvider for InstallCtx {
-    fn state(&self) -> &State {
-        &self.state
-    }
-}
-
-impl ContextProvider for InstallCtx {
-    fn context(&self) -> &Context {
-        self.ctx.as_ref()
-    }
-}
-
-impl ContextArcProvider for InstallCtx {
-    fn context_arc(&self) -> Arc<Context> {
-        Arc::clone(&self.ctx)
-    }
-}
-
-fn install_ctx() -> InstallCtx {
-    InstallCtx {
-        settings: Settings::new(),
-        state: State::new(),
-        ctx: Context::new(),
-    }
-}
-
-fn component(id: PermId) -> InstallComponent {
-    match id {
-        PermId::Accessibility => InstallComponent::Accessibility,
-        PermId::Shell => InstallComponent::Dotfiles,
-        PermId::InputMethod => InstallComponent::InputMethod,
-    }
-}
-
-fn status_from_message(msg: ServerOriginatedSubMessage) -> Result<bool, String> {
-    match msg {
-        ServerOriginatedSubMessage::InstallResponse(response) => match response.response {
-            Some(Response::InstallationStatus(status)) => {
-                let installed: i32 = InstallationStatus::Installed.into();
-                Ok(status == installed)
+/// Runs `work` on every shell integration and gathers what went wrong.
+async fn shell_integrations(install: bool) -> Vec<String> {
+    let ctx = Context::new();
+    let mut errors = Vec::new();
+    for shell in Shell::all() {
+        let integrations = match shell.get_shell_integrations(ctx.env()) {
+            Ok(integrations) => integrations,
+            Err(err) => {
+                errors.push(format!("{shell}: {}", strip_str(&err.verbose_message().to_string())));
+                continue;
             },
-            Some(Response::Result(result)) => {
-                let ok: i32 = ProtoResultEnum::Ok.into();
-                if result.result == ok {
-                    Ok(true)
-                } else {
-                    Err(result.error.unwrap_or_else(|| "Install failed".into()))
-                }
-            },
-            None => Err("Empty install response".into()),
-        },
-        ServerOriginatedSubMessage::Error(err) => Err(err),
-        other => Err(format!("Unexpected install response: {other:?}")),
+        };
+        for integration in integrations {
+            let result = if install {
+                integration.install().await
+            } else {
+                integration.is_installed().await
+            };
+            if let Err(err) = result {
+                errors.push(format!(
+                    "{integration}: {}",
+                    strip_str(&err.verbose_message().to_string())
+                ));
+            }
+        }
     }
+    errors
 }
 
-async fn query(id: PermId, action: InstallAction) -> Result<bool, String> {
-    let ctx = install_ctx();
-    let request = InstallRequest {
-        component: component(id).into(),
-        action: action.into(),
+async fn check(id: PermId) -> PermReady {
+    let ready = match id {
+        PermId::Accessibility => accessibility_is_enabled(),
+        PermId::Shell => shell_integrations(false).await.is_empty(),
+        PermId::InputMethod => InputMethod::default().is_installed().await.is_ok(),
     };
-    match install(request, &ctx).await {
-        Ok(msg) => status_from_message(*msg),
-        Err(err) => Err(err.to_string()),
-    }
-}
-
-fn ready_from(result: Result<bool, String>) -> (PermReady, Option<String>) {
-    match result {
-        Ok(true) => (PermReady::Ready, None),
-        Ok(false) => (PermReady::Missing, None),
-        Err(err) => (PermReady::Error, Some(err)),
-    }
+    if ready { PermReady::Ready } else { PermReady::Missing }
 }
 
 async fn check_required() -> PermissionSnapshot {
-    let (ax, ax_err) = ready_from(query(PermId::Accessibility, InstallAction::Status).await);
-    let (shell, shell_err) = ready_from(query(PermId::Shell, InstallAction::Status).await);
     PermissionSnapshot {
-        accessibility: ax,
-        shell,
+        accessibility: check(PermId::Accessibility).await,
+        shell: check(PermId::Shell).await,
         input_method: PermReady::Checking,
-        error: ax_err.or(shell_err),
+        error: None,
         generation: 0,
         completes_repair: false,
     }
 }
 
 async fn with_input_method(mut snapshot: PermissionSnapshot) -> PermissionSnapshot {
-    let (ime, ime_err) = ready_from(query(PermId::InputMethod, InstallAction::Status).await);
-    snapshot.input_method = ime;
-    if snapshot.error.is_none() {
-        snapshot.error = ime_err;
-    }
+    snapshot.input_method = check(PermId::InputMethod).await;
     snapshot
 }
 
-#[cfg(target_os = "macos")]
 fn dashboard_language_zh() -> Option<bool> {
     match fastab_settings::settings::get_string_or("dashboard.language", "system".into()).as_str() {
         "zh-CN" | "zh" => Some(true),
@@ -190,40 +129,60 @@ fn dashboard_language_zh() -> Option<bool> {
     }
 }
 
-pub async fn repair(id: PermId) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    if id == PermId::Accessibility {
-        if macos_utils::accessibility::accessibility_is_enabled() {
-            return Ok(());
-        }
-        macos_utils::accessibility::begin_accessibility_guide(dashboard_language_zh());
-        let start_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            if macos_utils::accessibility::accessibility_is_enabled() {
-                return Ok(());
-            }
-            if macos_utils::accessibility::accessibility_guide_is_active() {
-                break;
-            }
-            if std::time::Instant::now() >= start_deadline {
-                return Ok(());
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-        while std::time::Instant::now() < deadline {
-            if macos_utils::accessibility::accessibility_is_enabled() {
-                return Ok(());
-            }
-            if !macos_utils::accessibility::accessibility_guide_is_active() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        }
-        return Ok(());
+/// Shows the Accessibility guide, unless the permission is there.
+pub fn request_accessibility() {
+    if !accessibility_is_enabled() {
+        begin_accessibility_guide(dashboard_language_zh());
     }
-    let _ = query(id, InstallAction::Install).await?;
-    Ok(())
+}
+
+pub async fn repair(id: PermId) -> Result<(), String> {
+    match id {
+        PermId::Accessibility => {
+            repair_accessibility().await;
+            Ok(())
+        },
+        PermId::Shell => match &shell_integrations(true).await[..] {
+            [] => Ok(()),
+            errors => Err(errors.join("\n\n")),
+        },
+        PermId::InputMethod => InputMethod::default()
+            .install()
+            .await
+            .map(|_| ())
+            .map_err(|err| format!("Could not install input method: {err}")),
+    }
+}
+
+/// Returns once the permission is granted or the guide is gone.
+async fn repair_accessibility() {
+    if accessibility_is_enabled() {
+        return;
+    }
+    begin_accessibility_guide(dashboard_language_zh());
+    let start_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        if accessibility_is_enabled() {
+            return;
+        }
+        if accessibility_guide_is_active() {
+            break;
+        }
+        if std::time::Instant::now() >= start_deadline {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::time::Instant::now() < deadline {
+        if accessibility_is_enabled() {
+            return;
+        }
+        if !accessibility_guide_is_active() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
 }
 
 pub async fn repair_all() -> Result<(), String> {
@@ -295,14 +254,7 @@ pub fn spawn_repair_all(proxy: &EventLoopProxy) -> u64 {
 }
 
 pub fn accessibility_is_missing() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        !macos_utils::accessibility::accessibility_is_enabled()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
+    !accessibility_is_enabled()
 }
 
 /// What a settings window keeps to merge the checks and repairs that report to it.
@@ -456,7 +408,7 @@ mod tests {
             .rsplit_once("mod tests {")
             .map(|(src, _)| src)
             .expect("production source");
-        let start = production.find("pub async fn repair(").expect("repair");
+        let start = production.find("async fn repair_accessibility(").expect("repair");
         let body = production[start..]
             .split("pub async fn repair_all")
             .next()
@@ -471,7 +423,7 @@ mod tests {
             .find("accessibility_guide_is_active()")
             .expect("wait until the guide has started");
         let treat_as_dismissed = after
-            .find("!macos_utils::accessibility::accessibility_guide_is_active()")
+            .find("!accessibility_guide_is_active()")
             .expect("dismissed only after start");
         assert!(
             wait_for_start < treat_as_dismissed,

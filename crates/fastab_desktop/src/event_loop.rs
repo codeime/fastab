@@ -518,7 +518,7 @@ mod tests {
 
     fn owned_payload_event(capacity: usize) -> Event {
         Event::WindowEvent {
-            window_id: crate::AUTOCOMPLETE_ID,
+            window_id: crate::event::WindowId::Popup,
             window_event: crate::event::WindowEvent::NavigateRelative {
                 path: String::with_capacity(capacity).into(),
             },
@@ -679,7 +679,7 @@ mod tests {
         proxy.send_event(focus_event()).unwrap();
         proxy
             .send_event(Event::WindowEvent {
-                window_id: crate::AUTOCOMPLETE_ID,
+                window_id: crate::event::WindowId::Popup,
                 window_event: crate::event::WindowEvent::CaretPositionHook {
                     position: crate::event::WindowPosition::Centered,
                     source: crate::event::CaretSource::default(),

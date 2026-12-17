@@ -8,22 +8,19 @@ use fastab_engine::{EngineClient, default_specs_dir};
 use fastab_integrations::input_method::InputMethod;
 use fastab_overlay::{App, Entity};
 use muda::MenuEvent;
-use tao::event_loop::ControlFlow;
 #[cfg(target_os = "macos")]
 use tracing::warn;
 use tracing::{debug, error, info, trace};
 use tray_icon::TrayIcon;
 
 use crate::EventLoopProxy;
-use crate::event::{Event, ShowMessageNotification, WindowEvent};
+use crate::event::{Event, ShowMessageNotification, WindowEvent, WindowId};
 use crate::event_loop::{InputSequence, OverlayInputDispatch, QueuedOverlayInput};
 use crate::overlay::OverlayController;
 use crate::platform::{PlatformBoundEvent, PlatformState};
 use crate::settings_process::{HostMessage, SettingsProcess};
 use crate::settings_session::SessionEvent;
-use crate::tray::{self, get_context_menu, get_icon};
-use crate::webview::{DASHBOARD_ID, FigIdMap, WindowId};
-use fastab_os_shim::Context;
+use crate::tray::{self, get_context_menu};
 use fastab_remote_ipc::figterm::FigtermState;
 
 #[cfg(target_os = "macos")]
@@ -117,11 +114,8 @@ pub(crate) fn dispatch_overlay_input(
 }
 
 pub struct DesktopHost {
-    pub fig_id_map: FigIdMap,
     pub figterm_state: Arc<FigtermState>,
     pub platform_state: Arc<PlatformState>,
-    #[allow(dead_code)]
-    pub context: Arc<Context>,
     /// The launch flow deferred its normal settings/dashboard open until the
     /// host exists (the modern Login Item path). `--no-dashboard` and
     /// `app.silentLaunch` clear this upstream; a missing Accessibility grant
@@ -150,21 +144,7 @@ impl DesktopHost {
                 window_id,
                 window_event,
             } => self.dispatch_window_event(window_id, window_event, sequence, cx),
-            Event::WindowEventAll { window_event } => {
-                if matches!(window_event, WindowEvent::SetTheme(_)) {
-                    self.overlay.apply_theme(cx);
-                }
-            },
-            Event::ControlFlow(ControlFlow::Exit) => cx.quit(),
-            Event::ControlFlow(_) => {},
-            Event::ReloadTray { is_logged_in } => {
-                self.tray
-                    .set_icon(Some(get_icon(is_logged_in)))
-                    .map_err(|err| error!(?err))
-                    .ok();
-                self.tray.set_icon_as_template(true);
-                self.tray.set_menu(Some(Box::new(get_context_menu(is_logged_in))));
-            },
+            Event::Quit => cx.quit(),
             Event::ReloadCredentials => {
                 self.notify_settings(SessionEvent::SettingsChanged);
                 let needs_completion = self
@@ -179,7 +159,7 @@ impl DesktopHost {
                 self.overlay.relayout_and_sync(cx);
             },
             Event::ReloadAccessibility => {
-                self.tray.set_menu(Some(Box::new(get_context_menu(true))));
+                self.tray.set_menu(Some(Box::new(get_context_menu())));
                 let autocomplete_enabled = autocomplete_should_run();
                 self.overlay.apply_theme(cx);
                 self.overlay.set_enabled(autocomplete_enabled, cx);
@@ -305,19 +285,17 @@ impl DesktopHost {
                         invalidate_overlay_input_focus(&self.proxy, &mut self.overlay, sequence, cx);
                     }
                 }
-                if let Err(err) = self.platform_state.handle(native_event, &self.fig_id_map) {
+                if let Err(err) = self.platform_state.handle(native_event) {
                     debug!(%err, "Failed to handle native event");
                 }
             },
             Event::ShowMessageNotification(ShowMessageNotification {
                 title,
                 body,
-                parent,
                 buttons,
                 buttons_result,
             }) => {
                 let dialog = rfd::AsyncMessageDialog::new().set_title(title).set_description(body);
-                let _ = parent;
                 let dialog = match (buttons, buttons_result.as_ref()) {
                     (Some(buttons), Some(_)) => dialog.set_buttons(buttons),
                     _ => dialog,
@@ -401,10 +379,9 @@ impl DesktopHost {
         cx: &mut App,
     ) {
         match window_id {
-            id if id == DASHBOARD_ID => self.dispatch_settings_event(window_event),
-            id if id == crate::webview::AUTOCOMPLETE_ID => match window_event {
-                WindowEvent::Hide | WindowEvent::Close => self.overlay.hide(cx),
-                WindowEvent::SetEnabled(enabled) => self.overlay.set_enabled(enabled, cx),
+            WindowId::Settings => self.dispatch_settings_event(window_event),
+            WindowId::Popup => match window_event {
+                WindowEvent::Hide => self.overlay.hide(cx),
                 #[cfg(target_os = "macos")]
                 WindowEvent::TerminalEnabled {
                     app,
@@ -472,16 +449,13 @@ impl DesktopHost {
                         self.overlay.clear_caret_position(cx);
                     }
                 },
-                WindowEvent::UpdateWindowGeometry { position, .. } => {
-                    if let Some(position) = position {
-                        self.overlay.apply_position(position, &self.platform_state, cx);
-                    }
-                },
+                WindowEvent::Caret(position) => self.overlay.apply_position(position, &self.platform_state, cx),
                 WindowEvent::Show => self.overlay.show(cx),
-                WindowEvent::Event { event_name, .. } if event_name == "clear-cache" => self.overlay.clear_caches(),
-                other => trace!(?other, "Ignoring settings-only event on the popup"),
+                WindowEvent::ClearCaches => self.overlay.clear_caches(),
+                other @ WindowEvent::NavigateRelative { .. } => {
+                    trace!(?other, "Ignoring settings-only event on the popup");
+                },
             },
-            other => trace!(%other, ?window_event, "Ignoring event for unknown window"),
         }
     }
 
@@ -493,19 +467,14 @@ impl DesktopHost {
 
     fn dispatch_settings_event(&mut self, window_event: WindowEvent) {
         match window_event {
-            WindowEvent::Show | WindowEvent::Devtools => self.show_settings(None),
-            WindowEvent::Hide | WindowEvent::Close => {
+            WindowEvent::Show => self.show_settings(None),
+            WindowEvent::Hide => {
                 if let Some(settings) = &self.settings {
                     settings.send(HostMessage::Close).ok();
                 }
             },
             WindowEvent::NavigateRelative { path } => self.show_settings(Some(path.into_owned())),
-            WindowEvent::Batch(events) => {
-                for event in events {
-                    self.dispatch_settings_event(event);
-                }
-            },
-            other => trace!(?other, "Ignoring webview-only event on native settings"),
+            other => trace!(?other, "Ignoring popup-only event on settings"),
         }
     }
 
@@ -534,14 +503,7 @@ fn autocomplete_should_run() -> bool {
     if fastab_settings::settings::get_bool_or("autocomplete.disable", false) {
         return false;
     }
-    #[cfg(target_os = "macos")]
-    {
-        macos_utils::accessibility::accessibility_is_enabled()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        PlatformState::accessibility_is_enabled().unwrap_or(true)
-    }
+    macos_utils::accessibility::accessibility_is_enabled()
 }
 
 pub fn run(host: Entity<DesktopHost>, event_rx: crate::event_loop::EventLoopReceiver, cx: &mut App) {
@@ -582,14 +544,11 @@ fn should_show_settings_after_launch(
 }
 
 /// Runs the UI loop, which only ends with the process.
-pub fn start_application(setup: Setup) {
-    let on_reopen = || {
-        let Some(proxy) = crate::webview::GLOBAL_PROXY.get() else {
-            return;
-        };
+pub fn start_application(setup: Setup, proxy: EventLoopProxy) {
+    let on_reopen = move || {
         proxy
             .send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID,
+                window_id: WindowId::Settings,
                 window_event: WindowEvent::Show,
             })
             .ok();
@@ -647,7 +606,7 @@ impl DesktopHost {
             if show_settings {
                 self.proxy
                     .send_event(Event::WindowEvent {
-                        window_id: DASHBOARD_ID,
+                        window_id: WindowId::Settings,
                         window_event: WindowEvent::Show,
                     })
                     .ok();
@@ -674,11 +633,11 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn ax_terminal_rejects_queued_ime_carets_but_preserves_top_left_hooks() {
+        use crate::geometry::{Point, Size};
         use fastab_proto::local::caret_position_hook::Origin;
-        use tao::dpi::{LogicalPosition, LogicalSize};
         let position = |origin| crate::event::WindowPosition::RelativeToCaret {
-            caret_position: LogicalPosition::new(100.0, 200.0).into(),
-            caret_size: LogicalSize::new(0.0, 18.0).into(),
+            caret_position: Point::new(100.0, 200.0),
+            caret_size: Size::new(0.0, 18.0),
             origin,
         };
         let accept = |origin, prefers_ax, ime_terminal| {

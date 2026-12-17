@@ -1,13 +1,18 @@
 use std::borrow::Cow;
 
 use fastab_proto::local::caret_position_hook::Origin;
-use tao::dpi::{LogicalSize, Position, Size};
-use tao::event_loop::ControlFlow;
-use tao::window::Theme;
-use tokio::sync::mpsc::UnboundedSender;
 
+use crate::geometry::{Point, Size};
 use crate::platform::PlatformBoundEvent;
-use crate::webview::WindowId;
+
+/// Which window an event is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowId {
+    /// The completion popup.
+    Popup,
+    /// The Settings app, which is another process.
+    Settings,
+}
 
 #[allow(clippy::enum_variant_names)]
 #[derive(Debug)]
@@ -16,12 +21,9 @@ pub enum Event {
         window_id: WindowId,
         window_event: WindowEvent,
     },
-    WindowEventAll {
-        window_event: WindowEvent,
-    },
-
     PlatformBoundEvent(PlatformBoundEvent),
-    ControlFlow(ControlFlow),
+    /// Ends the app.
+    Quit,
     SetTrayVisible(bool),
 
     ReloadCredentials,
@@ -34,9 +36,6 @@ pub enum Event {
     /// Someone asked for an update check. Sparkle lives in the desktop app, so
     /// the Settings process passes this on.
     CheckForUpdates,
-    ReloadTray {
-        is_logged_in: bool,
-    },
 
     /// Menu bar or tray item activated. Delivered by `muda::MenuEvent::set_event_handler`.
     MenuClicked(String),
@@ -118,11 +117,7 @@ impl Event {
     pub(crate) fn ingress_payload_bytes(&self) -> usize {
         let heap = match self {
             Self::OverlayInput(input) => return input.payload_bytes(),
-            Self::WindowEvent {
-                window_id,
-                window_event,
-            } => cow_capacity(&window_id.0).saturating_add(window_event.payload_bytes()),
-            Self::WindowEventAll { window_event } => window_event.payload_bytes(),
+            Self::WindowEvent { window_event, .. } => window_event.payload_bytes(),
             Self::AutocompleteAction { action, key, .. } => action
                 .capacity()
                 .saturating_add(key.as_ref().map_or(0, String::capacity)),
@@ -203,9 +198,9 @@ impl Event {
                 .map(String::capacity)
                 .sum::<usize>(),
             ),
-            Self::ShowMessageNotification(notification) => cow_capacity(&notification.title)
-                .saturating_add(cow_capacity(&notification.body))
-                .saturating_add(notification.parent.as_ref().map_or(0, |id| cow_capacity(&id.0))),
+            Self::ShowMessageNotification(notification) => {
+                cow_capacity(&notification.title).saturating_add(cow_capacity(&notification.body))
+            },
             _ => 0,
         };
         std::mem::size_of::<Self>().saturating_add(heap)
@@ -238,17 +233,16 @@ impl From<ShowMessageNotification> for Event {
 pub struct ShowMessageNotification {
     pub title: Cow<'static, str>,
     pub body: Cow<'static, str>,
-    pub parent: Option<WindowId>,
     pub buttons: Option<rfd::MessageButtons>,
     pub buttons_result: Option<tokio::sync::mpsc::Sender<rfd::MessageDialogResult>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPosition {
-    Absolute(Position),
+    Absolute(Point),
     Centered,
     RelativeToCaret {
-        caret_position: Position,
+        caret_position: Point,
         caret_size: Size,
         origin: Origin,
     },
@@ -262,20 +256,8 @@ pub struct CaretSource {
     pub window_id: Option<u32>,
 }
 
-pub struct WindowGeometryResult {
-    pub is_above: bool,
-    pub is_clipped: bool,
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum WindowEvent {
-    /// Sets the window to be enabled or disabled
-    ///
-    /// This will cause events to be ignored other than [`WindowEvent::Hide`] and
-    /// [`WindowEvent::SetEnabled(true)`]
-    SetEnabled(bool),
-    /// Sets the theme of the window (light, dark, or system if None)
-    SetTheme(Option<Theme>),
     /// A local caret hook, kept distinct from native AX geometry until consumed.
     CaretPositionHook {
         position: WindowPosition,
@@ -301,33 +283,16 @@ pub enum WindowEvent {
         /// The owning window was destroyed; a later caret must not resume its input.
         invalidate_input: bool,
     },
-    UpdateWindowGeometry {
-        position: Option<WindowPosition>,
-        size: Option<LogicalSize<f64>>,
-        anchor: Option<LogicalSize<f64>>,
-        dry_run: bool,
-        tx: Option<UnboundedSender<WindowGeometryResult>>,
-    },
-    /// Hides the window.
+    /// Native AX geometry of the caret.
+    Caret(WindowPosition),
     Hide,
-    /// Closes the window.
-    Close,
     Show,
+    /// Opens the window on a page.
     NavigateRelative {
         path: Cow<'static, str>,
     },
-
-    Event {
-        event_name: Cow<'static, str>,
-        payload: Option<Cow<'static, str>>,
-    },
-
-    Reload,
-
-    Devtools,
-    DebugMode(bool),
-
-    Batch(Vec<WindowEvent>),
+    /// Drops every loaded spec and generator result.
+    ClearCaches,
 }
 
 impl WindowEvent {
@@ -335,23 +300,9 @@ impl WindowEvent {
         match self {
             Self::NavigateRelative { path } => cow_capacity(path),
             Self::CaretPositionHook { source, .. } => source.bundle_id.as_ref().map_or(0, String::capacity),
-            Self::Event { event_name, payload } => {
-                cow_capacity(event_name).saturating_add(payload.as_ref().map_or(0, cow_capacity))
-            },
-            Self::Batch(events) => events
-                .capacity()
-                .saturating_mul(std::mem::size_of::<Self>())
-                .saturating_add(events.iter().map(Self::payload_bytes).sum::<usize>()),
             #[cfg(target_os = "macos")]
             Self::TerminalEnabled { app, .. } | Self::TerminalCaret { app, .. } => app.bundle_id.capacity(),
             _ => 0,
         }
-    }
-
-    pub fn is_allowed_while_disabled(&self) -> bool {
-        matches!(
-            self,
-            WindowEvent::Hide | WindowEvent::Close | WindowEvent::SetEnabled(_)
-        )
     }
 }

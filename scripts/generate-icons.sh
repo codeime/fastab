@@ -38,15 +38,6 @@ render_png() {
   fi
 }
 
-copy_if_changed() {
-  local source="$1"
-  local output="$2"
-
-  if [[ ! -f "$output" ]] || ! cmp -s "$source" "$output"; then
-    cp "$source" "$output"
-  fi
-}
-
 # The app icon is a picture, not an SVG: see assets/app-icon/render.html.
 python3 "${REPO_DIR}/scripts/make-app-icons.py"
 
@@ -55,9 +46,5 @@ render_png "$MENU_BAR_SVG" 512 "${REPO_DIR}/assets/menu-bar.png"
 # 1x displays and provide a native 36 px @2x asset for Retina displays.
 render_png "$MENU_BAR_SVG" 18 "${DESKTOP_ICONS}/icon-monochrome.png"
 render_png "$MENU_BAR_SVG" 36 "${DESKTOP_ICONS}/icon-monochrome@2x.png"
-copy_if_changed "${DESKTOP_ICONS}/icon-monochrome.png" "${DESKTOP_ICONS}/icon-monochrome-light.png"
-copy_if_changed "${DESKTOP_ICONS}/icon-monochrome.png" "${DESKTOP_ICONS}/not-logged-in.png"
-copy_if_changed "${DESKTOP_ICONS}/icon-monochrome@2x.png" "${DESKTOP_ICONS}/not-logged-in@2x.png"
-copy_if_changed "${DESKTOP_ICONS}/icon-monochrome.png" "${DESKTOP_ICONS}/not-logged-in-light.png"
 
 echo "Generated Fastab app and menu-bar icons."

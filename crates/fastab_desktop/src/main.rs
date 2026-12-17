@@ -1,30 +1,28 @@
+mod bootstrap;
 mod cli;
 mod event;
 mod event_loop;
+mod file_watcher;
+mod geometry;
 mod heap_trim;
 mod host;
 mod http;
 #[cfg(target_os = "macos")]
 mod ime_watch;
+mod install;
+mod local_ipc;
 mod overlay;
 #[cfg(test)]
 mod overlay_session;
 mod permissions;
+mod platform;
+mod remote_ipc;
 mod settings_process;
 mod settings_refresh;
 mod settings_session;
 mod settings_theme;
-// mod figterm;
-mod file_watcher;
-mod install;
-mod local_ipc;
-mod notification_bus;
-mod platform;
-mod remote_ipc;
 mod tray;
 mod update;
-mod utils;
-mod webview;
 
 use std::io::IsTerminal as _;
 #[cfg(target_os = "linux")]
@@ -46,14 +44,13 @@ use sysinfo::get_current_pid;
 use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 use tracing::{error, warn};
 use url::Url;
-use webview::WebviewManager;
-pub use webview::{AUTOCOMPLETE_ID, DASHBOARD_ID};
 
 pub use event_loop::{EventLoopClosed, EventLoopProxy};
 
 /// What the async prelude hands back so the UI loop can be started from plain `main`.
 struct Launch {
     setup: host::Setup,
+    proxy: EventLoopProxy,
     /// Flushes the log file on drop, so it has to outlive `NSApplication::run`.
     _log_guard: fastab_log::LogGuard,
 }
@@ -135,7 +132,11 @@ fn main() -> ExitCode {
     let launch = objc2::rc::autoreleasepool(|_| runtime.block_on(async_main(cli)));
     #[cfg(not(target_os = "macos"))]
     let launch = runtime.block_on(async_main(cli));
-    let Launch { setup, _log_guard } = match launch {
+    let Launch {
+        setup,
+        proxy,
+        _log_guard,
+    } = match launch {
         Ok(launch) => launch,
         Err(exit_code) => return exit_code,
     };
@@ -152,7 +153,7 @@ fn main() -> ExitCode {
     // desktop process at 100% CPU with the overlay frozen on `···`.
     let _runtime = runtime.enter();
     heap_trim::start();
-    host::start_application(setup);
+    host::start_application(setup, proxy);
     ExitCode::SUCCESS
 }
 
@@ -339,10 +340,12 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     #[cfg(not(target_os = "macos"))]
     let defer_dashboard_for_modern_login_item = false;
 
-    let webview_manager = WebviewManager::new(ctx, defer_dashboard_for_modern_login_item);
-    let setup = webview_manager.prepare().await.expect("desktop services");
+    let (setup, proxy) = bootstrap::prepare(defer_dashboard_for_modern_login_item)
+        .await
+        .expect("desktop services");
     Ok(Launch {
         setup,
+        proxy,
         _log_guard: log_guard,
     })
 }

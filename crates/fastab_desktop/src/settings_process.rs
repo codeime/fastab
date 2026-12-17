@@ -24,7 +24,6 @@ use std::time::Duration;
 
 use fastab_util::directories;
 use serde::{Deserialize, Serialize};
-use tao::event_loop::ControlFlow;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader as AsyncBufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream as AsyncUnixStream};
@@ -32,9 +31,9 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::EventLoopProxy;
+use crate::event::WindowId;
 use crate::event::{Event, WindowEvent};
 use crate::settings_session::{Session, SessionEvent};
-use crate::webview::DASHBOARD_ID;
 
 const SETTINGS_WINDOW_FLAG: &str = "--settings-window";
 
@@ -254,7 +253,7 @@ async fn serve_connection(
                         answered_before = true;
                         unanswered = None;
                     },
-                    Ok(HelperMessage::Quit) => send(Event::ControlFlow(ControlFlow::Exit)),
+                    Ok(HelperMessage::Quit) => send(Event::Quit),
                     Err(_) => match serde_json::from_str(&line) {
                         Ok(request) => session.handle(request),
                         Err(err) => warn!(%err, "Ignoring an unreadable request from the Settings window"),
@@ -276,7 +275,7 @@ async fn serve_connection(
     session.finish(session_inbox);
     if let Some(path) = unanswered.filter(|_| answered_before) {
         send(Event::WindowEvent {
-            window_id: DASHBOARD_ID,
+            window_id: WindowId::Settings,
             window_event: show_event(path),
         });
     }
@@ -321,13 +320,14 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use tao::event_loop::ControlFlow;
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader as AsyncBufReader, Lines};
     use tokio::net::UnixStream as AsyncUnixStream;
     use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
     use tokio::sync::mpsc;
 
-    use super::{DASHBOARD_ID, Event, HostMessage, SettingsProcess, WindowEvent, encode, serve_connection, show_event};
+    use super::{
+        Event, HostMessage, SettingsProcess, WindowEvent, WindowId::Settings, encode, serve_connection, show_event,
+    };
     use crate::event_loop::EventLoopReceiver;
 
     /// The next event that is not a result of the session's own checks.
@@ -488,10 +488,7 @@ mod tests {
     async fn quitting_from_the_window_quits_the_app() {
         let (_process, events, mut window) = serve_with(&[]);
         window.writer.write_all(b"not json\n\"Quit\"\n").await.unwrap();
-        assert!(matches!(
-            expect_event(&events).await,
-            Event::ControlFlow(ControlFlow::Exit)
-        ));
+        assert!(matches!(expect_event(&events).await, Event::Quit));
     }
 
     #[tokio::test]
@@ -531,7 +528,7 @@ mod tests {
         else {
             panic!("the show is repeated");
         };
-        assert!(window_id == DASHBOARD_ID);
+        assert!(window_id == WindowId::Settings);
         assert!(
             matches!(window_event, WindowEvent::NavigateRelative { path } if path == "/about"),
             "the repeat keeps its page"

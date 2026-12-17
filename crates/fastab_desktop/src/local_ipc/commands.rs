@@ -1,58 +1,23 @@
-use std::sync::Mutex;
 use std::time::Duration;
 
-use fastab_os_shim::{Context, ContextArcProvider, ContextProvider};
+use fastab_os_shim::Context;
 use fastab_proto::local::command_response::Response as CommandResponseTypes;
 use fastab_proto::local::dump_state_command::Type as DumpStateType;
 use fastab_proto::local::{
-    BundleMetadataResponse, DebugModeCommand, DiagnosticsCommand, DiagnosticsResponse, DumpStateCommand,
-    DumpStateResponse, LogLevelCommand, LogLevelResponse, OpenBrowserCommand, OpenUiElementCommand, QuitCommand,
-    UiElement,
+    BundleMetadataResponse, DiagnosticsCommand, DiagnosticsResponse, DumpStateCommand, DumpStateResponse,
+    LogLevelCommand, LogLevelResponse, OpenBrowserCommand, OpenUiElementCommand, QuitCommand, UiElement,
 };
 use fastab_remote_ipc::figterm::FigtermState;
-use fastab_settings::StateProvider;
-use fastab_settings::settings::SettingsProvider;
-use tao::event_loop::ControlFlow;
 use tracing::error;
 
 use super::{LocalResponse, LocalResult};
-use crate::event::{Event, WindowEvent};
+use crate::EventLoopProxy;
+use crate::event::{Event, WindowEvent, WindowId};
 use crate::platform::PlatformState;
-use crate::webview::DASHBOARD_SIZE;
-use crate::{AUTOCOMPLETE_ID, DASHBOARD_ID, EventLoopProxy, platform};
-
-pub async fn debug(command: DebugModeCommand, proxy: &EventLoopProxy) -> LocalResult {
-    static DEBUG_MODE: Mutex<bool> = Mutex::new(false);
-
-    let debug_mode = match command.set_debug_mode {
-        Some(b) => {
-            *DEBUG_MODE.lock().unwrap() = b;
-            b
-        },
-        None => match command.toggle_debug_mode {
-            Some(true) => {
-                let mut locked_debug = DEBUG_MODE.lock().unwrap();
-                *locked_debug = !*locked_debug;
-                *locked_debug
-            },
-            _ => *DEBUG_MODE.lock().unwrap(),
-        },
-    };
-
-    proxy
-        .send_event_async(Event::WindowEvent {
-            window_id: AUTOCOMPLETE_ID.clone(),
-            window_event: WindowEvent::DebugMode(debug_mode),
-        })
-        .await
-        .map_err(event_admission_error)?;
-
-    Ok(LocalResponse::Success(None))
-}
 
 pub async fn quit(_: QuitCommand, proxy: &EventLoopProxy) -> LocalResult {
     proxy
-        .send_event_async(Event::ControlFlow(ControlFlow::Exit))
+        .send_event_async(Event::Quit)
         .await
         .map(|_| LocalResponse::Success(None))
         .map_err(|_err| {
@@ -76,7 +41,7 @@ pub async fn diagnostic(_: DiagnosticsCommand, figterm_state: &FigtermState) -> 
     };
 
     let response = DiagnosticsResponse {
-        autocomplete_active: Some(platform::autocomplete_active()),
+        autocomplete_active: Some(true),
         #[cfg(target_os = "macos")]
         path_to_bundle: macos_utils::bundle::get_bundle_path()
             .and_then(|path| path.to_str().map(|s| s.to_owned()))
@@ -107,7 +72,7 @@ pub async fn open_ui_element(command: OpenUiElementCommand, proxy: &EventLoopPro
         UiElement::Settings => {
             proxy
                 .send_event_async(Event::WindowEvent {
-                    window_id: DASHBOARD_ID.clone(),
+                    window_id: WindowId::Settings,
                     window_event: WindowEvent::NavigateRelative {
                         path: "/preferences".into(),
                     },
@@ -123,7 +88,7 @@ pub async fn open_ui_element(command: OpenUiElementCommand, proxy: &EventLoopPro
 
             proxy
                 .send_event_async(Event::WindowEvent {
-                    window_id: DASHBOARD_ID.clone(),
+                    window_id: WindowId::Settings,
                     window_event,
                 })
                 .await
@@ -143,31 +108,15 @@ pub async fn open_browser(command: OpenBrowserCommand) -> LocalResult {
     Ok(LocalResponse::Success(None))
 }
 
-#[allow(unused_variables)]
-pub async fn prompt_for_accessibility_permission<Ctx>(ctx: &Ctx) -> LocalResult
-where
-    Ctx: SettingsProvider + StateProvider + ContextProvider + ContextArcProvider + Send + Sync,
-{
-    cfg_if::cfg_if! {
-        if #[cfg(target_os = "macos")] {
-            use fastab_desktop_api::requests::install::install;
-            use fastab_proto::fig::{InstallRequest, InstallComponent, InstallAction};
-
-            install(
-                InstallRequest {
-                    component: InstallComponent::Accessibility.into(),
-                    action: InstallAction::Install.into()
-                },
-                ctx
-            ).await.ok();
-            Ok(LocalResponse::Success(None))
-        } else {
-            Err(LocalResponse::Error {
-                code: None,
-                message: Some("Accessibility API not supported on this platform".to_owned()),
-            })
-        }
-    }
+pub async fn show_settings(proxy: &EventLoopProxy) -> LocalResult {
+    proxy
+        .send_event_async(Event::WindowEvent {
+            window_id: WindowId::Settings,
+            window_event: WindowEvent::Show,
+        })
+        .await
+        .map(|()| LocalResponse::Success(None))
+        .map_err(event_admission_error)
 }
 
 pub fn log_level(LogLevelCommand { level }: LogLevelCommand) -> LocalResult {
@@ -181,52 +130,6 @@ pub fn log_level(LogLevelCommand { level }: LogLevelCommand) -> LocalResult {
             old_level: Some(old_level),
         },
     ))))
-}
-
-pub async fn login(proxy: &EventLoopProxy) -> LocalResult {
-    proxy
-        .send_event_async(Event::WindowEvent {
-            window_id: DASHBOARD_ID,
-            window_event: WindowEvent::Batch(vec![
-                WindowEvent::UpdateWindowGeometry {
-                    size: Some(DASHBOARD_SIZE),
-                    position: None,
-                    anchor: None,
-                    tx: None,
-                    dry_run: false,
-                },
-                WindowEvent::Reload,
-                WindowEvent::Show,
-            ]),
-        })
-        .await
-        .map_err(event_admission_error)?;
-
-    proxy
-        .send_event_async(Event::ReloadTray { is_logged_in: true })
-        .await
-        .map_err(event_admission_error)?;
-
-    Ok(LocalResponse::Success(None))
-}
-
-pub async fn logout(proxy: &EventLoopProxy) -> LocalResult {
-    // fig_auth removed
-
-    proxy
-        .send_event_async(Event::WindowEvent {
-            window_id: DASHBOARD_ID,
-            window_event: WindowEvent::Batch(vec![WindowEvent::Reload, WindowEvent::Show]),
-        })
-        .await
-        .map_err(event_admission_error)?;
-
-    proxy
-        .send_event_async(Event::ReloadTray { is_logged_in: true })
-        .await
-        .map_err(event_admission_error)?;
-
-    Ok(LocalResponse::Success(None))
 }
 
 pub async fn dump_state(
@@ -290,29 +193,6 @@ fn engine_diagnostics_error(message: &str) -> LocalResponse {
     LocalResponse::Error {
         code: None,
         message: Some(message.to_owned()),
-    }
-}
-
-#[allow(unused_variables)]
-pub async fn connect_to_ibus(proxy: EventLoopProxy, platform_state: &PlatformState) -> LocalResult {
-    cfg_if::cfg_if! {
-        if #[cfg(target_os = "linux")] {
-            use crate::platform::ibus::launch_ibus_connection;
-            match launch_ibus_connection(proxy, platform_state.inner()).await {
-                Ok(_) => Ok(LocalResponse::Success(None)),
-                Err(err) => {
-                    Err(LocalResponse::Error {
-                        code: None,
-                        message: Some(format!("Failed connecting to ibus: {:?}", err)),
-                    })
-                },
-            }
-        } else {
-            Err(LocalResponse::Error {
-                code: None,
-                message: Some("Connecting to IBus is only supported on Linux".to_owned()),
-            })
-        }
     }
 }
 

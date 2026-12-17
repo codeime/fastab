@@ -243,7 +243,7 @@ fn hidden_payload_retires_then_show_requests_fresh_caret() {
         assert!(controller.handle.lock().unwrap().is_none());
         controller.handle_action("showAutocomplete", session, &figterm, cx);
         assert!(controller.wants_caret(cx));
-        let position = WindowPosition::Absolute(Position::Logical(LogicalPosition::new(100.0, 100.0)));
+        let position = WindowPosition::Absolute(Point::new(100.0, 100.0));
         controller.apply_position(position, &platform, cx);
         controller.apply_position(position, &platform, cx);
         assert!(!controller.state.read(cx).suppress_until_shown);
@@ -502,7 +502,7 @@ fn cold_tab_requests_current_rows_and_settles_without_stale_insertions() {
     let tab = |controller: &mut OverlayController, cx: &mut App| {
         controller.handle_action("showAutocompleteFromTab", session, &figterm, cx);
     };
-    let position = WindowPosition::Absolute(Position::Logical(LogicalPosition::new(100.0, 100.0)));
+    let position = WindowPosition::Absolute(Point::new(100.0, 100.0));
     cx.update(|cx| {
         for buffer in ["cold-tab-fixture c", "cold-tab-fixture ch", "cold-tab-fixture che"] {
             input(&mut controller, buffer, cx);

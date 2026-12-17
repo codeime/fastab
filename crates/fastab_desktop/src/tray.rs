@@ -1,52 +1,21 @@
-use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use cfg_if::cfg_if;
-use fastab_install::InstallComponents;
-use fastab_os_shim::Context;
-use fastab_remote_ipc::figterm::FigtermState;
 use fastab_util::consts::PRODUCT_NAME;
-use fastab_util::url::USER_MANUAL;
 use muda::accelerator::Accelerator;
-use muda::{IconMenuItem, Menu, MenuEvent, MenuId, PredefinedMenuItem, Submenu};
-use tao::event_loop::ControlFlow;
-use tracing::{error, trace};
+use muda::{IconMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tracing::trace;
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use crate::event::{Event, ShowMessageNotification, WindowEvent};
-use crate::{AUTOCOMPLETE_ID, DASHBOARD_ID, EventLoopProxy};
-
-// macro_rules! icon {
-//     ($icon:literal) => {{
-//         #[cfg(target_os = "macos")]
-//         {
-//             Some(include_bytes!(concat!(
-//                 env!("TRAY_ICONS_PROCESSED"),
-//                 "/",
-//                 $icon,
-//                 ".png"
-//             )))
-//         }
-//         #[cfg(not(target_os = "macos"))]
-//         {
-//             None
-//         }
-//     }};
-// }
+use crate::EventLoopProxy;
+use crate::event::{Event, ShowMessageNotification, WindowEvent, WindowId};
 
 const ACCESSIBILITY_MENU_ID: &str = "accessibility";
 
 /// Autocomplete is fully inert without Accessibility, so the tray is the one surface that can say
 /// so no matter how the app was launched — a silent launch never opens the dashboard, where the
 /// permission gate lives.
-#[cfg(target_os = "macos")]
 fn accessibility_is_missing() -> bool {
     !macos_utils::accessibility::accessibility_is_enabled()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn accessibility_is_missing() -> bool {
-    false
 }
 
 fn tray_update(proxy: &EventLoopProxy) {
@@ -64,63 +33,25 @@ fn tray_update(proxy: &EventLoopProxy) {
 
 pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
     match &*menu_event.id().0 {
-        "dashboard-devtools" => {
-            let _ = proxy.send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID,
-                window_event: WindowEvent::Devtools,
-            });
-        },
-        "autocomplete-devtools" => {
-            let _ = proxy.send_event(Event::WindowEvent {
-                window_id: AUTOCOMPLETE_ID,
-                window_event: WindowEvent::Devtools,
-            });
-        },
         "update" => {
             tray_update(proxy);
         },
         "quit" => {
-            let _ = proxy.send_event(Event::ControlFlow(ControlFlow::Exit));
-        },
-        "dashboard" => {
-            let _ = proxy.send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID.clone(),
-                window_event: WindowEvent::NavigateRelative { path: "/".into() },
-            });
+            let _ = proxy.send_event(Event::Quit);
         },
         "settings" => {
             let _ = proxy.send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID.clone(),
+                window_id: WindowId::Settings,
                 window_event: WindowEvent::NavigateRelative {
                     path: "/autocomplete".into(),
                 },
             });
         },
-        "not-working" => {
-            let _ = proxy.send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID.clone(),
-                window_event: WindowEvent::NavigateRelative { path: "/help".into() },
-            });
-        },
-        "uninstall" => {
-            tokio::runtime::Handle::current().spawn(async {
-                fastab_install::uninstall(InstallComponents::all(), Context::new())
-                    .await
-                    .ok();
-                #[allow(clippy::exit)]
-                std::process::exit(0);
-            });
-        },
         ACCESSIBILITY_MENU_ID => {
             let _ = proxy.send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID.clone(),
+                window_id: WindowId::Settings,
                 window_event: WindowEvent::Show,
             });
-        },
-        "user-manual" => {
-            if let Err(err) = fastab_util::open_url(USER_MANUAL) {
-                error!(%err, "Failed to open user manual url");
-            }
         },
         id => {
             trace!(?id, "Unhandled tray event");
@@ -128,65 +59,21 @@ pub fn handle_event(menu_event: &MenuEvent, proxy: &EventLoopProxy) {
     }
 }
 
-#[allow(dead_code)]
-#[cfg(target_os = "linux")]
-fn load_icon(path: impl AsRef<std::path::Path>) -> Option<Icon> {
-    let image = image::open(path).ok()?.into_rgba8();
-    let (width, height) = image.dimensions();
-    let rgba = image.into_raw();
-    Icon::from_rgba(rgba, width, height).ok()
-}
-
-pub async fn build_tray(_figterm_state: &FigtermState) -> tray_icon::Result<TrayIcon> {
-    let is_logged_in = true; // fig_auth removed
+pub fn build_tray() -> tray_icon::Result<TrayIcon> {
     TrayIconBuilder::new()
-        .with_icon(get_icon(is_logged_in))
+        .with_icon(icon())
         .with_icon_as_template(true)
-        .with_menu(Box::new(get_context_menu(is_logged_in)))
+        .with_menu(Box::new(get_context_menu()))
         .build()
 }
 
-pub fn get_icon(is_logged_in: bool) -> Icon {
-    fn decode(bytes: &[u8]) -> Icon {
-        let image = image::load_from_memory(bytes)
-            .expect("Failed to open icon path")
-            .into_rgba8();
-        let (width, height) = image.dimensions();
-        Icon::from_rgba(image.into_raw(), width, height).expect("Failed to open icon")
-    }
-
-    if is_logged_in {
-        static SIGNED_IN: OnceLock<Icon> = OnceLock::new();
-        return SIGNED_IN
-            .get_or_init(|| {
-                cfg_if! {
-                    if #[cfg(target_os = "linux")] {
-                        decode(include_bytes!("../icons/icon-monochrome-light.png"))
-                    } else if #[cfg(target_os = "macos")] {
-                        // tray-icon displays this at 18 pt; provide 36 px for Retina.
-                        decode(include_bytes!("../icons/icon-monochrome@2x.png"))
-                    } else {
-                        decode(include_bytes!("../icons/icon-monochrome.png"))
-                    }
-                }
-            })
-            .clone();
-    }
-
-    static SIGNED_OUT: OnceLock<Icon> = OnceLock::new();
-    SIGNED_OUT
-        .get_or_init(|| {
-            cfg_if! {
-                if #[cfg(target_os = "linux")] {
-                    decode(include_bytes!("../icons/icon-monochrome-light.png"))
-                } else if #[cfg(target_os = "macos")] {
-                    decode(include_bytes!("../icons/not-logged-in@2x.png"))
-                } else {
-                    decode(include_bytes!("../icons/not-logged-in.png"))
-                }
-            }
-        })
-        .clone()
+fn icon() -> Icon {
+    // tray-icon displays this at 18 pt; provide 36 px for Retina.
+    let image = image::load_from_memory(include_bytes!("../icons/icon-monochrome@2x.png"))
+        .expect("Failed to open icon path")
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Icon::from_rgba(image.into_raw(), width, height).expect("Failed to open icon")
 }
 
 fn warning_icon_rgba() -> (Vec<u8>, u32, u32) {
@@ -201,179 +88,75 @@ fn warning_icon_rgba() -> (Vec<u8>, u32, u32) {
     .clone()
 }
 
-pub fn get_context_menu(is_logged_in: bool) -> Menu {
-    let mut tray_menu = Menu::new();
-
-    let elements = menu(is_logged_in);
-    for elem in elements {
-        elem.add_to_menu(&mut tray_menu);
+pub fn get_context_menu() -> Menu {
+    let menu = Menu::new();
+    for element in elements() {
+        element.append_to(&menu);
     }
-
-    tray_menu
+    menu
 }
 
 enum MenuElement {
+    /// A line that only says something.
     Info {
-        image_icon: Option<muda::Icon>,
-        text: Cow<'static, str>,
+        icon: Option<muda::Icon>,
+        text: &'static str,
     },
     Entry {
-        emoji_icon: Option<Cow<'static, str>>,
-        image_icon: Option<muda::Icon>,
-        text: Cow<'static, str>,
-        id: Cow<'static, str>,
+        text: &'static str,
+        id: &'static str,
         accelerator: Option<Accelerator>,
     },
     Separator,
-    #[allow(dead_code)]
-    SubMenu {
-        title: Cow<'static, str>,
-        elements: Vec<MenuElement>,
-    },
 }
 
 impl MenuElement {
-    fn info(image_icon: Option<(Vec<u8>, u32, u32)>, text: impl Into<Cow<'static, str>>) -> Self {
-        Self::Info {
-            image_icon: image_icon.and_then(|(bytes, width, height)| muda::Icon::from_rgba(bytes, width, height).ok()),
-            text: text.into(),
-        }
-    }
-
-    fn entry(
-        emoji_icon: Option<Cow<'static, str>>,
-        image_icon: Option<(Vec<u8>, u32, u32)>,
-        text: impl Into<Cow<'static, str>>,
-        id: impl Into<Cow<'static, str>>,
-    ) -> Self {
+    fn entry(text: &'static str, id: &'static str) -> Self {
         Self::Entry {
-            emoji_icon,
-            image_icon: image_icon.and_then(|(bytes, width, height)| muda::Icon::from_rgba(bytes, width, height).ok()),
-            text: text.into(),
-            id: id.into(),
+            text,
+            id,
             accelerator: None,
         }
     }
 
     fn with_accelerator(mut self, accel: &str) -> Self {
-        if let Self::Entry {
-            ref mut accelerator, ..
-        } = self
-        {
-            *accelerator = accel.parse::<Accelerator>().ok();
+        if let Self::Entry { accelerator, .. } = &mut self {
+            *accelerator = accel.parse().ok();
         }
         self
     }
 
-    // fn sub_menu(title: impl Into<Cow<'static, str>>, elements: Vec<MenuElement>) -> Self {
-    //     Self::SubMenu {
-    //         title: title.into(),
-    //         elements,
-    //     }
-    // }
-
-    fn add_to_menu(&self, menu: &mut Menu) {
+    fn append_to(self, menu: &Menu) {
         match self {
-            MenuElement::Info { text, image_icon } => {
-                let menu_item = IconMenuItem::new(
-                    text,
-                    false,
-                    image_icon.clone(), // Some(muda::Icon::from_rgba(bytes, width, height).unwrap()),
-                    None,
-                );
-                menu.append(&menu_item).unwrap();
+            Self::Info { icon, text } => menu.append(&IconMenuItem::new(text, false, icon, None)),
+            Self::Entry { text, id, accelerator } => {
+                menu.append(&MenuItem::with_id(MenuId::new(id), text, true, accelerator))
             },
-            MenuElement::Entry {
-                emoji_icon,
-                image_icon,
-                text,
-                id,
-                accelerator,
-            } => {
-                let text = match (std::env::consts::OS, emoji_icon) {
-                    ("linux", Some(emoji_icon)) => format!("{emoji_icon} {text}"),
-                    _ => text.to_string(),
-                };
-                let menu_item = IconMenuItem::with_id(MenuId::new(id), text, true, image_icon.clone(), *accelerator);
-                menu.append(&menu_item).unwrap();
-            },
-            MenuElement::Separator => {
-                menu.append(&PredefinedMenuItem::separator()).unwrap();
-            },
-            MenuElement::SubMenu { title, elements } => {
-                let sub_menu = Submenu::new(title, true);
-                for element in elements {
-                    element.add_to_submenu(&sub_menu);
-                }
-
-                menu.append(&sub_menu).unwrap();
-            },
+            Self::Separator => menu.append(&PredefinedMenuItem::separator()),
         }
-    }
-
-    fn add_to_submenu(&self, submenu: &Submenu) {
-        match self {
-            MenuElement::Info { image_icon, text } => {
-                // menu.append(MenuItemAttributes::new(info).with_enabled(false));
-                let menu_item = IconMenuItem::new(
-                    text,
-                    false,
-                    image_icon.clone(), // Some(muda::Icon::from_rgba(bytes, width, height).unwrap()),
-                    None,
-                );
-                submenu.append(&menu_item).unwrap();
-            },
-            MenuElement::Entry {
-                emoji_icon,
-                text,
-                id,
-                accelerator,
-                ..
-            } => {
-                let text: String = match (std::env::consts::OS, emoji_icon) {
-                    ("linux", Some(emoji_icon)) => format!("{emoji_icon} {text}"),
-                    _ => text.to_string(),
-                };
-                let menu_item = muda::MenuItem::with_id(MenuId::new(id), text, true, *accelerator);
-                submenu.append(&menu_item).unwrap();
-            },
-            MenuElement::Separator => {
-                submenu.append(&PredefinedMenuItem::separator()).unwrap();
-            },
-            MenuElement::SubMenu { title, elements } => {
-                let sub_menu = Submenu::new(title, true);
-                for element in elements {
-                    element.add_to_submenu(&sub_menu);
-                }
-
-                submenu.append(&sub_menu).unwrap();
-            },
-        }
+        .unwrap();
     }
 }
 
-fn menu(_is_logged_in: bool) -> Vec<MenuElement> {
-    let quit = MenuElement::entry(None, None, "Quit", "quit").with_accelerator("super+KeyQ");
-    let settings = MenuElement::entry(None, None, "Settings", "settings").with_accelerator("super+Comma");
-    let check_for_updates = MenuElement::entry(None, None, "Check for Updates…", "update");
-
-    // Auth is gone. A leftover logout IPC must not flip the tray to
-    // "Get Started" / "Log back in" — those commands do not exist.
-    let mut menu = vec![settings, check_for_updates];
-
+fn elements() -> Vec<MenuElement> {
+    let mut menu = Vec::new();
     if accessibility_is_missing() {
-        let warning_img = warning_icon_rgba();
-        let mut warning = vec![
-            MenuElement::info(Some(warning_img), "Accessibility permission is missing"),
-            MenuElement::entry(None, None, "Enable Accessibility…", ACCESSIBILITY_MENU_ID),
+        let (rgba, width, height) = warning_icon_rgba();
+        menu.extend([
+            MenuElement::Info {
+                icon: muda::Icon::from_rgba(rgba, width, height).ok(),
+                text: "Accessibility permission is missing",
+            },
+            MenuElement::entry("Enable Accessibility…", ACCESSIBILITY_MENU_ID),
             MenuElement::Separator,
-        ];
-        warning.append(&mut menu);
-        menu = warning;
+        ]);
     }
-
-    menu.extend(vec![MenuElement::Separator, quit]);
-
+    menu.extend([
+        MenuElement::entry("Settings", "settings").with_accelerator("super+Comma"),
+        MenuElement::entry("Check for Updates…", "update"),
+        MenuElement::Separator,
+        MenuElement::entry("Quit", "quit").with_accelerator("super+KeyQ"),
+    ]);
     menu
 }
 
@@ -398,15 +181,13 @@ mod tests {
             "tray must not start the Accessibility guide"
         );
         assert!(production.contains("ACCESSIBILITY_MENU_ID"));
-        assert!(production.contains("DASHBOARD_ID"));
+        assert!(production.contains("WindowId::Settings"));
         assert!(production.contains("WindowEvent::Show"));
     }
 
     #[test]
-    fn tray_icon_decode_is_cached() {
-        let first = super::get_icon(true);
-        let second = super::get_icon(true);
-        let _ = (first, second);
+    fn tray_pictures_decode() {
+        let _ = super::icon();
         let warning = super::warning_icon_rgba();
         assert!(!warning.0.is_empty());
         assert_eq!(warning.0.len(), (warning.1 * warning.2 * 4) as usize);

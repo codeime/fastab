@@ -46,7 +46,6 @@ crossterm = { version = "0.29.0", features = ["event-stream", "events"] }
 dashmap = "6.0.1"
 dirs = "5.0.0"
 eyre = "0.6.8"
-fastab_desktop_api = { path = "crates/fastab_desktop_api" }
 fastab_diagnostic = { path = "crates/fastab_diagnostic" }
 fastab_install = { path = "crates/fastab_install" }
 fastab_integrations = { path = "crates/fastab_integrations" }

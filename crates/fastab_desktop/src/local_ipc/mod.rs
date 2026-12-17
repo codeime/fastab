@@ -10,7 +10,7 @@ use fastab_ipc::{BufferedUnixStream, RecvMessage, SendMessage};
 use fastab_os_shim::{Context as FigContext, ContextArcProvider, ContextProvider};
 use fastab_proto::local::command_response::Response as CommandResponseTypes;
 use fastab_proto::local::local_message::Type as LocalMessageType;
-use fastab_proto::local::{CommandResponse, ErrorResponse, LocalMessage, SuccessResponse};
+use fastab_proto::local::{CommandResponse, ErrorResponse, LocalMessage, SuccessResponse, devtools_command};
 use fastab_remote_ipc::figterm::FigtermState;
 use fastab_settings::settings::SettingsProvider;
 use fastab_settings::{Settings, State, StateProvider};
@@ -19,9 +19,8 @@ use tokio::net::UnixListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{debug, error, trace, warn};
 
-use crate::event::Event;
+use crate::EventLoopProxy;
 use crate::platform::PlatformState;
-use crate::{AUTOCOMPLETE_ID, DASHBOARD_ID, EventLoopProxy};
 
 const MAX_LOCAL_CONNECTIONS: usize = 64;
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -197,19 +196,21 @@ async fn handle_local_ipc<Ctx>(
                         };
 
                         match command {
-                            DebugMode(command) => commands::debug(command, &proxy).await,
+                            // It drew outlines in the WebView.
+                            DebugMode(_) => Ok(LocalResponse::Success(None)),
                             OpenUiElement(command) => commands::open_ui_element(command, &proxy).await,
                             Quit(command) => commands::quit(command, &proxy).await,
                             Diagnostics(command) => commands::diagnostic(command, &figterm_state).await,
                             OpenBrowser(command) => commands::open_browser(command).await,
-                            PromptAccessibility(_) => commands::prompt_for_accessibility_permission(&ctx).await,
+                            PromptAccessibility(_) => {
+                                crate::permissions::request_accessibility();
+                                Ok(LocalResponse::Success(None))
+                            },
                             LogLevel(command) => commands::log_level(command),
-                            Login(_) => commands::login(&proxy).await,
-                            Logout(_) => commands::logout(&proxy).await,
+                            Login(_) | Logout(_) => commands::show_settings(&proxy).await,
                             DumpState(command) => {
                                 commands::dump_state(command, &figterm_state, &platform_state, &proxy).await
                             },
-                            ConnectToIbus(_) => commands::connect_to_ibus(proxy.clone(), &platform_state).await,
                             BundleMetadata(_) => commands::bundle_metadata(&ctx.context_arc()).await,
                             Update(_) => {
                                 if crate::update::trigger_check(&proxy, true) {
@@ -221,25 +222,12 @@ async fn handle_local_ipc<Ctx>(
                                     })
                                 }
                             },
-                            Devtools(command) => {
-                                let window_id = match command.window() {
-                                    fastab_proto::local::devtools_command::Window::DevtoolsAutocomplete => {
-                                        AUTOCOMPLETE_ID
-                                    },
-                                    fastab_proto::local::devtools_command::Window::DevtoolsDashboard => DASHBOARD_ID,
-                                };
-
-                                proxy
-                                    .send_event_async(Event::WindowEvent {
-                                        window_id,
-                                        window_event: crate::event::WindowEvent::Devtools,
-                                    })
-                                    .await
-                                    .ok();
-
-                                Ok(LocalResponse::Success(None))
+                            Devtools(command) => match command.window() {
+                                devtools_command::Window::DevtoolsAutocomplete => Ok(LocalResponse::Success(None)),
+                                devtools_command::Window::DevtoolsDashboard => commands::show_settings(&proxy).await,
                             },
-                            TerminalIntegration(_)
+                            ConnectToIbus(_)
+                            | TerminalIntegration(_)
                             | ListTerminalIntegrations(_)
                             | Restart(_)
                             | ReportWindow(_)

@@ -10,7 +10,7 @@ use accessibility_sys::{
     AXError, AXIsProcessTrusted, AXUIElement, AXUIElementCreateSystemWide, AXUIElementSetMessagingTimeout, pid_t,
 };
 use anyhow::Context;
-use cocoa::base::{YES, id};
+use cocoa::base::id;
 use core_foundation::base::TCFType;
 use core_graphics::display::CGRect;
 use core_graphics::window::CGWindowID;
@@ -25,14 +25,12 @@ use objc::runtime::Class;
 use objc::{msg_send, sel, sel_impl};
 use objc2_foundation::{NSDictionary, NSOperationQueue, ns_string};
 use serde::Serialize;
-use tao::dpi::{LogicalPosition, LogicalSize, Position};
 use tracing::{debug, error, trace, warn};
 
-use super::{PlatformBoundEvent, PlatformWindow};
-use crate::event::{Event, WindowEvent, WindowPosition};
-use crate::utils::Rect;
-use crate::webview::{FigIdMap, WindowId};
-use crate::{AUTOCOMPLETE_ID, EventLoopProxy};
+use super::PlatformBoundEvent;
+use crate::EventLoopProxy;
+use crate::event::{Event, WindowEvent, WindowId, WindowPosition};
+use crate::geometry::{Point, Rect, Size};
 
 pub const DEFAULT_CARET_WIDTH: f64 = 10.0;
 
@@ -100,30 +98,6 @@ static UNMANAGED: Unmanaged = Unmanaged {
 };
 
 static ACCESSIBILITY_ENABLED: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(accessibility_is_enabled()));
-
-static MACOS_VERSION: LazyLock<semver::Version> = LazyLock::new(|| {
-    let version = macos_utils::os::OperatingSystemVersion::get();
-    semver::Version::new(version.major() as u64, version.minor() as u64, version.patch() as u64)
-});
-
-#[allow(dead_code)]
-pub fn activate_app() {
-    // LSUIElement/menu-bar apps can switch back from Accessory to Regular without
-    // AppKit automatically bringing the process forward. Explicit activation keeps
-    // dashboard opens from being treated like a wallpaper/desktop click on macOS.
-    unsafe {
-        let Some(application) = Class::get("NSApplication") else {
-            return;
-        };
-        let app: id = msg_send![application, sharedApplication];
-        let _: () = msg_send![app, activateIgnoringOtherApps: YES];
-    }
-}
-
-#[allow(dead_code)]
-pub fn is_ventura() -> bool {
-    MACOS_VERSION.major >= 13
-}
 
 /// Check the Apple Event that launched the app for the Login Item marker.
 ///
@@ -268,8 +242,8 @@ pub struct PlatformWindowImpl {
 impl From<CGRect> for Rect {
     fn from(cgr: CGRect) -> Rect {
         Rect {
-            position: LogicalPosition::new(cgr.origin.x, cgr.origin.y).into(),
-            size: LogicalSize::new(cgr.size.width, cgr.size.height).into(),
+            position: Point::new(cgr.origin.x, cgr.origin.y),
+            size: Size::new(cgr.size.width, cgr.size.height),
         }
     }
 }
@@ -411,7 +385,7 @@ fn x_term_cache_update_for_focused_element(
     }
 }
 
-fn apply_autocomplete_window_level(_window_map: &FigIdMap, terminal_level: Option<i64>) {
+fn apply_autocomplete_window_level(terminal_level: Option<i64>) {
     let above = match terminal_level {
         None | Some(0) => unsafe { CGWindowLevelForKey(kCGFloatingWindowLevelKey) as i64 },
         Some(level) => level,
@@ -444,7 +418,7 @@ impl PlatformStateImpl {
         }
     }
 
-    pub(super) fn handle(self: &Arc<Self>, event: PlatformBoundEvent, window_map: &FigIdMap) -> anyhow::Result<()> {
+    pub(super) fn handle(self: &Arc<Self>, event: PlatformBoundEvent) -> anyhow::Result<()> {
         match &event {
             PlatformBoundEvent::FocusedElementChanged { app, .. } => {
                 // UIElement's Debug implementation asks AX for its role and frame. Keep
@@ -514,7 +488,7 @@ impl PlatformStateImpl {
                             },
                             WindowServerEvent::ActiveSpaceChanged { .. } => {
                                 events.push(Event::WindowEvent {
-                                    window_id: AUTOCOMPLETE_ID.clone(),
+                                    window_id: WindowId::Popup,
                                     window_event: WindowEvent::Hide,
                                 });
                             },
@@ -533,12 +507,6 @@ impl PlatformStateImpl {
                     }
                 });
 
-                Ok(())
-            },
-            PlatformBoundEvent::InitializePostRun => {
-                // `fastab_overlay` registers the app delegate and owns reopen
-                // dispatch. The callback is installed in `host` once
-                // the desktop event proxy exists.
                 Ok(())
             },
             PlatformBoundEvent::EditBufferChanged => {
@@ -581,14 +549,7 @@ impl PlatformStateImpl {
                     *self.last_window_recovery_failure.lock().unwrap() = Some((app, Instant::now()));
                 }
 
-                apply_autocomplete_window_level(window_map, level);
-
-                Ok(())
-            },
-            PlatformBoundEvent::AutocompleteWindowLevelUpdateRequested => {
-                let window = self.focused_window.lock().unwrap().clone();
-                let level = window.as_ref().and_then(|window| window.get_level());
-                apply_autocomplete_window_level(window_map, level);
+                apply_autocomplete_window_level(level);
 
                 Ok(())
             },
@@ -807,7 +768,7 @@ impl PlatformStateImpl {
                 && !accessibility_missing;
             proxy
                 .send_event(Event::WindowEvent {
-                    window_id: AUTOCOMPLETE_ID,
+                    window_id: WindowId::Popup,
                     window_event: WindowEvent::TerminalEnabled {
                         app,
                         cache_identity,
@@ -995,7 +956,7 @@ impl PlatformStateImpl {
     ) {
         self.proxy
             .send_event(Event::WindowEvent {
-                window_id: AUTOCOMPLETE_ID,
+                window_id: WindowId::Popup,
                 window_event: WindowEvent::TerminalCaret {
                     app,
                     cache_identity,
@@ -1072,8 +1033,8 @@ impl PlatformStateImpl {
                     identity,
                     query.epoch,
                     Some(WindowPosition::RelativeToCaret {
-                        caret_position: LogicalPosition::new(caret.x, caret.y).into(),
-                        caret_size: LogicalSize::new(DEFAULT_CARET_WIDTH, caret.height).into(),
+                        caret_position: Point::new(caret.x, caret.y),
+                        caret_size: Size::new(DEFAULT_CARET_WIDTH, caret.height),
                         origin: Origin::TopLeft,
                     }),
                 )
@@ -1195,8 +1156,8 @@ impl PlatformStateImpl {
                 app,
                 query,
                 frame.map(|frame| WindowPosition::RelativeToCaret {
-                    caret_position: LogicalPosition::new(frame.origin.x, frame.origin.y).into(),
-                    caret_size: LogicalSize::new(frame.size.width, frame.size.height).into(),
+                    caret_position: Point::new(frame.origin.x, frame.origin.y),
+                    caret_size: Size::new(frame.size.width, frame.size.height),
                     origin: Origin::TopLeft,
                 }),
             );
@@ -1213,25 +1174,19 @@ impl PlatformStateImpl {
                 &NSDictionary::new(),
             );
         } else {
-            let caret = self.get_cursor_position();
+            let caret = Self::caret_bounds();
 
             let caret = caret.context("Failed to get cursor position")?;
             debug!("Sending caret update {:?}", caret);
 
             self.proxy
                 .send_event(Event::WindowEvent {
-                    window_id: AUTOCOMPLETE_ID,
-                    window_event: WindowEvent::UpdateWindowGeometry {
-                        position: Some(WindowPosition::RelativeToCaret {
-                            caret_position: caret.position,
-                            caret_size: caret.size,
-                            origin: Origin::TopLeft,
-                        }),
-                        size: None,
-                        anchor: None,
-                        tx: None,
-                        dry_run: false,
-                    },
+                    window_id: WindowId::Popup,
+                    window_event: WindowEvent::Caret(WindowPosition::RelativeToCaret {
+                        caret_position: caret.position,
+                        caret_size: caret.size,
+                        origin: Origin::TopLeft,
+                    }),
                 })
                 .ok();
         }
@@ -1239,41 +1194,28 @@ impl PlatformStateImpl {
         Ok(())
     }
 
-    #[allow(clippy::unused_self)]
-    pub(super) fn position_window(&self, _window_id: &WindowId, _position: Position) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    #[allow(clippy::unused_self)]
-    pub(super) fn get_cursor_position(&self) -> Option<Rect> {
+    fn caret_bounds() -> Option<Rect> {
         let caret: CaretPosition = unsafe { get_caret_position(true) };
 
         if caret.valid {
             Some(Rect {
-                position: LogicalPosition::new(caret.x, caret.y).into(),
-                size: LogicalSize::new(DEFAULT_CARET_WIDTH, caret.height).into(),
+                position: Point::new(caret.x, caret.y),
+                size: Size::new(DEFAULT_CARET_WIDTH, caret.height),
             })
         } else {
             None
         }
     }
 
-    /// Gets the currently active window on the platform
-    pub(super) fn get_active_window(&self) -> Option<PlatformWindow> {
-        let active_window = self.focused_window.lock().unwrap().as_ref()?.clone();
-        Some(PlatformWindow {
-            rect: active_window.get_bounds()?.into(),
-            inner: active_window,
-        })
+    pub(super) fn active_window_bounds(&self) -> Option<Rect> {
+        // Copied out first: asking AX must not hold the lock.
+        let window = self.focused_window.lock().unwrap().as_ref()?.clone();
+        window.get_bounds().map(Rect::from)
     }
 
-    pub(super) fn accessibility_is_enabled() -> Option<bool> {
-        Some(ACCESSIBILITY_ENABLED.load(Ordering::SeqCst))
+    pub(super) fn accessibility_is_enabled() -> bool {
+        ACCESSIBILITY_ENABLED.load(Ordering::SeqCst)
     }
-}
-
-pub const fn autocomplete_active() -> bool {
-    true
 }
 
 #[cfg(test)]

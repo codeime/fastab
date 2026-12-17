@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
-use cocoa::base::{BOOL, NO, YES, id, nil};
+use cocoa::base::{NO, YES, id, nil};
 use cocoa::foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
 use objc::rc::StrongPtr;
 use objc::{class, msg_send, sel, sel_impl};

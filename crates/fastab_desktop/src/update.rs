@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::EventLoopProxy;
+use crate::event::WindowId;
 use crate::event::{Event, WindowEvent};
-use crate::webview::DASHBOARD_ID;
 
 const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/codeime/fastab/releases?per_page=30";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -687,7 +687,7 @@ pub fn start_automatic_checks(proxy: EventLoopProxy) {
                         let skipped = skipped_version().is_some_and(|v| v == release.version);
                         if is_newer(&release.version, current_version()) && !skipped {
                             let _ = proxy.send_event(Event::WindowEvent {
-                                window_id: DASHBOARD_ID,
+                                window_id: WindowId::Settings,
                                 window_event: WindowEvent::NavigateRelative {
                                     path: "/updates?check=1".into(),
                                 },
@@ -713,7 +713,7 @@ pub fn trigger_check(proxy: &EventLoopProxy, interactive: bool) -> bool {
     if interactive {
         return proxy
             .send_event(Event::WindowEvent {
-                window_id: DASHBOARD_ID,
+                window_id: WindowId::Settings,
                 window_event: WindowEvent::NavigateRelative {
                     path: "/updates?check=1".into(),
                 },
@@ -727,7 +727,7 @@ pub fn trigger_check(proxy: &EventLoopProxy, interactive: bool) -> bool {
             let skipped = skipped_version().is_some_and(|v| v == release.version);
             if is_newer(&release.version, current_version()) && !skipped {
                 let _ = proxy.send_event(Event::WindowEvent {
-                    window_id: DASHBOARD_ID,
+                    window_id: WindowId::Settings,
                     window_event: WindowEvent::NavigateRelative {
                         path: "/updates?check=1".into(),
                     },

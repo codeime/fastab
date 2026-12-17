@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use fastab_settings::settings;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tao::event_loop::ControlFlow;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
@@ -537,7 +536,7 @@ impl Session {
                 if self.repairing.is_none() {
                     // In the order they are repaired; the window assumes the same.
                     self.repairing = Some(match (self.gate.accessibility, self.gate.shell) {
-                        (PermReady::Ready, PermReady::Missing | PermReady::Error) => PermId::Shell,
+                        (PermReady::Ready, PermReady::Missing) => PermId::Shell,
                         _ => PermId::Accessibility,
                     });
                     self.merge.active_repair_generation = Some(permissions::spawn_repair_all(&self.proxy));
@@ -791,7 +790,7 @@ impl Session {
         match update::spawn_swap_and_relaunch(&staged, &wait_for) {
             Ok(()) => {
                 info!(version = %release.version, "Update staged; quitting to swap and relaunch");
-                self.proxy.send_event(Event::ControlFlow(ControlFlow::Exit)).ok();
+                self.proxy.send_event(Event::Quit).ok();
                 false
             },
             Err(message) => {

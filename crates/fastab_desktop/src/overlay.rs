@@ -29,13 +29,13 @@ use fastab_proto::figterm::Action;
 use fastab_proto::local::caret_position_hook::Origin;
 use fastab_remote_ipc::figterm::{FigtermCommand, FigtermState, InterceptMode};
 use fastab_settings::keybindings::{KeyBinding, KeyBindings};
-use tao::dpi::{LogicalPosition, LogicalSize, Position};
 use tracing::{debug, error, warn};
 use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
 use crate::event::{Event, WindowPosition};
 use crate::event_loop::EventLoopProxy;
+use crate::geometry::{Point, Size};
 use crate::platform::PlatformState;
 
 const LAYOUT_RETRY_DELAYS_MS: [u64; 4] = [16, 32, 64, 128];
@@ -339,7 +339,7 @@ impl OverlayController {
         });
         let handle = Arc::new(Mutex::new(None));
         let configured_fuzzy_search = state.read(cx).fuzzy_search;
-        let accessibility_enabled = PlatformState::accessibility_is_enabled().unwrap_or(true);
+        let accessibility_enabled = PlatformState::accessibility_is_enabled();
         Ok(Self {
             state,
             handle,
@@ -2198,7 +2198,7 @@ fn overlay_metrics() -> OverlayMetrics {
     }
 }
 
-fn overlay_window_size_from(overlay: &OverlayState) -> LogicalSize<f64> {
+fn overlay_window_size_from(overlay: &OverlayState) -> Size {
     let (width, height) = overlay_content_size_with_context(
         overlay.items.len(),
         overlay.effective_row_height(),
@@ -2211,7 +2211,7 @@ fn overlay_window_size_from(overlay: &OverlayState) -> LogicalSize<f64> {
         overlay.current_arg_rows(),
         overlay.selected_item().map_or("", |item| item.args_hint.as_str()),
     );
-    LogicalSize::new(f64::from(width), f64::from(height))
+    Size::new(f64::from(width), f64::from(height))
 }
 
 pub fn resolve_overlay_theme() -> OverlayTheme {
@@ -3404,33 +3404,19 @@ fn merge_overlay_actions(defaults: &[(&str, &[&str])], user: KeyBindings) -> Vec
 
 fn overlay_bounds(
     position: WindowPosition,
-    overlay_size: LogicalSize<f64>,
+    overlay_size: Size,
     platform_state: &PlatformState,
     popout: bool,
     flip_height: f64,
-) -> (LogicalPosition<f64>, LogicalSize<f64>, bool, bool) {
+) -> (Point, Size, bool, bool) {
     match position {
-        WindowPosition::Absolute(pos) => {
-            let logical: LogicalPosition<f64> = match pos {
-                Position::Logical(p) => LogicalPosition::new(p.x, p.y),
-                Position::Physical(p) => p.to_logical(1.0),
-            };
-            (logical, overlay_size, false, false)
-        },
-        WindowPosition::Centered => (LogicalPosition::new(120.0, 120.0), overlay_size, false, false),
+        WindowPosition::Absolute(position) => (position, overlay_size, false, false),
+        WindowPosition::Centered => (Point::new(120.0, 120.0), overlay_size, false, false),
         WindowPosition::RelativeToCaret {
-            caret_position,
+            caret_position: mut caret,
             caret_size,
             origin,
         } => {
-            let mut caret: LogicalPosition<f64> = match caret_position {
-                Position::Logical(p) => LogicalPosition::new(p.x, p.y),
-                Position::Physical(p) => p.to_logical(1.0),
-            };
-            let caret_size: LogicalSize<f64> = match caret_size {
-                tao::dpi::Size::Logical(s) => LogicalSize::new(s.width, s.height),
-                tao::dpi::Size::Physical(s) => s.to_logical(1.0),
-            };
             let screens = screens_quartz();
             caret.y = caret_y_in_quartz_space(caret.y, caret_size.height, origin, screens.first().copied());
             let mut edges = screen_edges_containing(&screens, caret.x, caret.y);
@@ -3439,14 +3425,14 @@ fn overlay_bounds(
             // these separate matters: a caret near the bottom of a short terminal must
             // not drag the overlay upwards while there is still screen below it.
             let mut flip_bottom = edges.map(|(_, _, _, bottom)| bottom);
-            if let Some(active) = platform_state.get_active_window() {
-                let (_, _, _, window_bottom) = window_edges(&active.rect);
+            if let Some(active) = platform_state.active_window_bounds() {
+                let (_, _, _, window_bottom) = active.edges();
                 flip_bottom = Some(match flip_bottom {
                     Some(bottom) => bottom.min(window_bottom),
                     None => window_bottom,
                 });
                 if edges.is_none() {
-                    edges = Some(window_edges(&active.rect));
+                    edges = Some(active.edges());
                 }
             }
             let (x, y, on_left, is_above) = place_overlay_at_caret(
@@ -3460,7 +3446,7 @@ fn overlay_bounds(
                 flip_bottom,
                 popout,
             );
-            (LogicalPosition::new(x, y), overlay_size, on_left, is_above)
+            (Point::new(x, y), overlay_size, on_left, is_above)
         },
     }
 }
@@ -3528,24 +3514,6 @@ fn caret_y_in_quartz_space(
         },
         _ => caret_y,
     }
-}
-
-fn window_edges(rect: &crate::utils::Rect) -> (f64, f64, f64, f64) {
-    let pos = match rect.position {
-        Position::Logical(p) => (p.x, p.y),
-        Position::Physical(p) => {
-            let p = p.to_logical(1.0);
-            (p.x, p.y)
-        },
-    };
-    let size = match rect.size {
-        tao::dpi::Size::Logical(s) => (s.width, s.height),
-        tao::dpi::Size::Physical(s) => {
-            let s = s.to_logical(1.0);
-            (s.width, s.height)
-        },
-    };
-    (pos.0, pos.1, pos.0 + size.0, pos.1 + size.1)
 }
 
 fn screen_edges_containing(screens: &[(f64, f64, f64, f64)], x: f64, y: f64) -> Option<(f64, f64, f64, f64)> {
@@ -4040,11 +4008,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(overlay.handle.lock().unwrap().is_none());
-            overlay.apply_position(
-                WindowPosition::Absolute(Position::Logical(LogicalPosition::new(100.0, 100.0))),
-                &platform,
-                cx,
-            );
+            overlay.apply_position(WindowPosition::Absolute(Point::new(100.0, 100.0)), &platform, cx);
             assert!(!overlay.relayout(cx));
             assert!(overlay.handle.lock().unwrap().is_none());
             assert!(
@@ -4150,7 +4114,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
-        let position = WindowPosition::Absolute(Position::Logical(LogicalPosition::new(100.0, 100.0)));
+        let position = WindowPosition::Absolute(Point::new(100.0, 100.0));
 
         cx.update(|cx| complete_input(&mut overlay, cx));
         cx.update(|cx| {

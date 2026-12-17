@@ -104,11 +104,7 @@ fn pending_generator_finishes(cx: &mut fastab_overlay::TestApp, only_show_on_tab
             assert!(!overlay.wants_caret(cx));
             overlay.show(cx);
         }
-        overlay.apply_position(
-            WindowPosition::Absolute(Position::Logical(LogicalPosition::new(100.0, 100.0))),
-            &platform_state,
-            cx,
-        );
+        overlay.apply_position(WindowPosition::Absolute(Point::new(100.0, 100.0)), &platform_state, cx);
     });
 
     let (generation, first, first_session, first_cwd) = completion_event(cx, &engine, &events);
