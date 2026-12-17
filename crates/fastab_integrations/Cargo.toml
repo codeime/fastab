@@ -39,7 +39,8 @@ macos-utils = { path = "../macos-utils" }
 core-foundation = "0.10.0"
 fastab_hitoolbox = { path = "../fastab_hitoolbox" }
 plist = "1.7.1"
-objc.workspace = true
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSError", "NSString"] }
 
 [dev-dependencies]
 insta.workspace = true

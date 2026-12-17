@@ -1,7 +1,3 @@
-// This is needed for objc
-#![allow(unexpected_cfgs)]
-#![allow(deprecated)]
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -10,7 +6,6 @@ use accessibility_sys::{
     AXError, AXIsProcessTrusted, AXUIElement, AXUIElementCreateSystemWide, AXUIElementSetMessagingTimeout, pid_t,
 };
 use anyhow::Context;
-use cocoa::base::id;
 use core_foundation::base::TCFType;
 use core_graphics::display::CGRect;
 use core_graphics::window::CGWindowID;
@@ -21,8 +16,9 @@ use macos_utils::accessibility::accessibility_is_enabled;
 use macos_utils::caret_position::{CaretPosition, CaretQueryError, get_caret_position, get_terminal_caret_position};
 use macos_utils::window_server::{AX_MESSAGING_TIMEOUT_SECONDS, ApplicationSpecifier, CGWindowLevelForKey, UIElement};
 use macos_utils::{NotificationCenter, WindowServer, WindowServerEvent};
-use objc::runtime::Class;
-use objc::{msg_send, sel, sel_impl};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send_id};
 use objc2_foundation::{NSDictionary, NSOperationQueue, ns_string};
 use serde::Serialize;
 use tracing::{debug, error, trace, warn};
@@ -108,16 +104,13 @@ pub fn launched_as_login_item() -> bool {
     const KEY_AE_LAUNCHED_AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
 
     unsafe {
-        let Some(manager_class) = Class::get("NSAppleEventManager") else {
-            return false;
-        };
-        let manager: id = msg_send![manager_class, sharedAppleEventManager];
-        let event: id = msg_send![manager, currentAppleEvent];
-        if event.is_null() {
-            return false;
-        }
-        let attribute: id = msg_send![event, attributeDescriptorForKeyword: KEY_AE_LAUNCHED_AS_LOGIN_ITEM];
-        !attribute.is_null()
+        let manager: Retained<AnyObject> = msg_send_id![class!(NSAppleEventManager), sharedAppleEventManager];
+        let event: Option<Retained<AnyObject>> = msg_send_id![&*manager, currentAppleEvent];
+        event.is_some_and(|event| {
+            let marker: Option<Retained<AnyObject>> =
+                msg_send_id![&*event, attributeDescriptorForKeyword: KEY_AE_LAUNCHED_AS_LOGIN_ITEM];
+            marker.is_some()
+        })
     }
 }
 

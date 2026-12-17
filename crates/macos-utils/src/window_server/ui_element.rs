@@ -27,8 +27,6 @@ use core_graphics::window::{
 };
 use tracing::warn;
 
-use crate::util::NSStringRef;
-
 pub const AX_MESSAGING_TIMEOUT_SECONDS: f32 = 0.25;
 
 pub struct UIElement(AXUIElement);
@@ -215,15 +213,12 @@ impl UIElement {
 
     pub fn dom_class_list(&self) -> Result<Vec<String>> {
         let class_list = self.get_attr::<CFArray>(kAXDOMClassListAttribute)?;
-        let filtered: Vec<_> = class_list
+        let names = class_list
             .iter()
-            .filter_map(|attr| unsafe {
-                let x = NSStringRef::new(*attr as *mut objc::runtime::Object);
-                x.as_str().map(|x| x.to_owned())
-            })
+            .map(|name| unsafe { CFString::wrap_under_get_rule(*name as CFStringRef) }.to_string())
             .collect();
 
-        Ok(filtered)
+        Ok(names)
     }
 
     fn attribute_list(&self) -> Result<Vec<String>> {

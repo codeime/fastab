@@ -1,32 +1,32 @@
 //! Puts a [`Scene`] on the window with AppKit and Core Text.
 
-#![allow(unexpected_cfgs, non_upper_case_globals)]
+#![allow(non_upper_case_globals)]
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
-use cocoa::base::{NO, YES, id, nil};
-use cocoa::foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
-use objc::rc::StrongPtr;
-use objc::{class, msg_send, sel, sel_impl};
+use objc2::encode::{Encoding, RefEncode};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{ClassType, msg_send, msg_send_id};
+use objc2_app_kit::{
+    NSAttributedStringNSExtendedStringDrawing as _, NSBezierPath, NSBitmapImageRep, NSColor, NSColorSpace,
+    NSCompositingOperation, NSDeviceRGBColorSpace, NSFont, NSFontAttributeName, NSFontDescriptorSymbolicTraits,
+    NSFontManager, NSFontTraitMask, NSForegroundColorAttributeName, NSGraphicsContext, NSImage, NSImageInterpolation,
+    NSLineCapStyle, NSLineJoinStyle, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSShadow,
+    NSStringDrawingOptions,
+};
+use objc2_foundation::{NSData, NSMutableAttributedString, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 
 use crate::icons::{Icon, RowImage, named_bytes};
 use crate::list::{CARD_SHADOW_BLUR, marquee_duration, marquee_offset, marquee_rest};
 use crate::scene::{Card, Color, Item, Line, Measure, Rect, Scene, Style};
 
-const NS_COMPOSITING_OPERATION_SOURCE_OVER: usize = 2;
-const NS_IMAGE_INTERPOLATION_HIGH: usize = 3;
-const NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN: isize = 1;
-const NS_ITALIC_FONT_MASK: usize = 1 << 0;
-const NS_BOLD_FONT_MASK: usize = 1 << 1;
-const NS_FONT_DESCRIPTOR_TRAIT_ITALIC: u32 = 1 << 0;
-const NS_FONT_DESCRIPTOR_TRAIT_BOLD: u32 = 1 << 1;
 /// Every size step of the popup asks for fonts of its own.
 const MAX_FONTS: usize = 32;
 const NS_REGULAR_WEIGHT: isize = 5;
-const NS_LINE_CAP_ROUND: usize = 1;
 const CT_LINE_TRUNCATION_END: u32 = 1;
 
 #[repr(C)]
@@ -40,38 +40,56 @@ struct AffineTransform {
     ty: f64,
 }
 
+/// What AppKit's `CGContext` answers with.
+#[repr(C)]
+struct CGContext {
+    _opaque: [u8; 0],
+}
+
+/// What AppKit's `CGColor` answers with.
+#[repr(C)]
+struct CGColor {
+    _opaque: [u8; 0],
+}
+
+// SAFETY: both stand for the struct their reference points to.
+unsafe impl RefEncode for CGContext {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGContext", &[]));
+}
+// SAFETY: as above.
+unsafe impl RefEncode for CGColor {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
+}
+
+#[allow(improper_ctypes)]
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
-    static kCTFontAttributeName: id;
-    static kCTForegroundColorAttributeName: id;
+    static kCTFontAttributeName: &'static NSString;
+    static kCTForegroundColorAttributeName: &'static NSString;
 
-    fn CTLineCreateWithAttributedString(string: id) -> id;
-    fn CTLineCreateTruncatedLine(line: id, width: f64, truncation: u32, token: id) -> id;
-    fn CTLineGetTypographicBounds(line: id, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
-    fn CTLineGetOffsetForStringIndex(line: id, index: isize, secondary: *mut f64) -> f64;
-    fn CTLineDraw(line: id, context: *mut c_void);
+    fn CTLineCreateWithAttributedString(string: &NSMutableAttributedString) -> *mut NSObject;
+    fn CTLineCreateTruncatedLine(line: &NSObject, width: f64, truncation: u32, token: &NSObject) -> *mut NSObject;
+    fn CTLineGetTypographicBounds(line: &NSObject, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
+    fn CTLineGetOffsetForStringIndex(line: &NSObject, index: isize, secondary: *mut f64) -> f64;
+    fn CTLineDraw(line: &NSObject, context: *mut CGContext);
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGContextSetTextMatrix(context: *mut c_void, transform: AffineTransform);
-    fn CGContextSetTextPosition(context: *mut c_void, x: f64, y: f64);
+    fn CGContextSetTextMatrix(context: *mut CGContext, transform: AffineTransform);
+    fn CGContextSetTextPosition(context: *mut CGContext, x: f64, y: f64);
 }
 
-#[link(name = "AppKit", kind = "framework")]
-unsafe extern "C" {
-    static NSFontAttributeName: id;
-    static NSForegroundColorAttributeName: id;
-    static NSParagraphStyleAttributeName: id;
-}
+/// A `CTLine`, which is an object like any other Core Foundation type.
+type SetText = Retained<NSObject>;
 
 /// The fonts and pictures of one window. They go when it does.
 #[derive(Default)]
 pub(crate) struct Resources {
     /// By family, so that looking one up copies no name.
     fonts: RefCell<HashMap<String, HashMap<FontKey, Font>>>,
-    bundled: RefCell<HashMap<&'static str, StrongPtr>>,
-    images: RefCell<HashMap<u64, StrongPtr>>,
+    bundled: RefCell<HashMap<&'static str, Retained<NSImage>>>,
+    images: RefCell<HashMap<u64, Retained<NSImage>>>,
     /// The title that slides. It is drawn sixty times a second; every other line
     /// is drawn once for each scene.
     sliding: RefCell<Option<SetLine>>,
@@ -82,7 +100,7 @@ type FontKey = (u32, bool, bool, bool);
 
 #[derive(Clone)]
 struct Font {
-    object: StrongPtr,
+    object: Retained<NSFont>,
     /// Both positive.
     ascent: f64,
     descent: f64,
@@ -91,7 +109,7 @@ struct Font {
 /// A line ready to draw, whose positions count from its left edge.
 #[derive(Clone)]
 struct SetLine {
-    drawn: StrongPtr,
+    drawn: SetText,
     baseline: f64,
     /// From and to, for each of the line's marks.
     marks: Vec<(f32, f32)>,
@@ -118,26 +136,17 @@ impl Resources {
         font
     }
 
-    fn bundled(&self, name: &'static str) -> Option<StrongPtr> {
+    fn bundled(&self, name: &'static str) -> Option<Retained<NSImage>> {
         if let Some(image) = self.bundled.borrow().get(name) {
             return Some(image.clone());
         }
         let bytes = named_bytes(name)?;
-        let image = unsafe {
-            let data: id =
-                msg_send![class!(NSData), dataWithBytes: bytes.as_ptr().cast::<c_void>() length: bytes.len()];
-            let image: id = msg_send![class!(NSImage), alloc];
-            let image: id = msg_send![image, initWithData: data];
-            if image == nil {
-                return None;
-            }
-            StrongPtr::new(image)
-        };
+        let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
         self.bundled.borrow_mut().insert(name, image.clone());
         Some(image)
     }
 
-    fn image(&self, image: &RowImage) -> Option<StrongPtr> {
+    fn image(&self, image: &RowImage) -> Option<Retained<NSImage>> {
         if let Some(made) = self.images.borrow().get(&image.id) {
             return Some(made.clone());
         }
@@ -178,12 +187,15 @@ impl Measure for Resources {
         let font = self.font(family, style);
         let spacing = line_spacing(&font, style);
         let text = paragraph(text, &font, Color::rgb(0), spacing);
-        unsafe {
-            let area = NSSize::new(f64::from(width), 100_000.0);
-            let bounds: NSRect = msg_send![*text, boundingRectWithSize: area
-                options: NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN];
-            bounds.size.height.ceil() as f32 + spacing
-        }
+        let area = NSSize::new(f64::from(width), 100_000.0);
+        let bounds = unsafe {
+            text.boundingRectWithSize_options_context(
+                area,
+                NSStringDrawingOptions::NSStringDrawingUsesLineFragmentOrigin,
+                None,
+            )
+        };
+        bounds.size.height.ceil() as f32 + spacing
     }
 }
 
@@ -258,18 +270,16 @@ impl Brush<'_> {
         if let Some(color) = card.color {
             saved(|| unsafe {
                 if card.shadow {
-                    let shadow: id = msg_send![class!(NSShadow), new];
-                    let shadow = StrongPtr::new(shadow);
-                    let _: () = msg_send![*shadow, setShadowBlurRadius: CARD_SHADOW_BLUR];
-                    let _: () = msg_send![*shadow, setShadowColor: ns_color(Color::rgb(0x555555))];
-                    let _: () = msg_send![*shadow, set];
+                    let shadow = NSShadow::new();
+                    shadow.setShadowBlurRadius(CARD_SHADOW_BLUR);
+                    shadow.setShadowColor(Some(&ns_color(Color::rgb(0x555555))));
+                    shadow.set();
                 }
                 fill(card.rect, card.radius, color);
             });
         }
-        saved(|| unsafe {
-            let path = rounded(card.rect, card.radius);
-            let _: () = msg_send![path, addClip];
+        saved(|| {
+            unsafe { rounded(card.rect, card.radius).addClip() };
             for item in &card.items {
                 self.item(item);
             }
@@ -328,48 +338,52 @@ impl Brush<'_> {
 
     fn set_line(&self, line: &Line) -> SetLine {
         let font = self.resources.font(self.family, line.style);
-        unsafe {
-            let text = attributed(&line.text, &font, line.color);
-            for mark in &line.marks {
+        let mut text = attributed(&line.text, &font, line.color);
+        let spans: Vec<(usize, usize)> = line
+            .marks
+            .iter()
+            .map(|mark| {
                 let start = utf16_len(&line.text[..mark.range.start]);
-                let length = utf16_len(&line.text[mark.range.clone()]);
-                let color: id = msg_send![ns_color(mark.color), CGColor];
-                let _: () = msg_send![*text, addAttribute: kCTForegroundColorAttributeName
-                    value: color
-                    range: NSRange::new(start as u64, length as u64)];
-            }
-            let whole = make_line(&text);
-            let drawn = line
-                .truncate
-                .and_then(|width| {
-                    let ellipsis = make_line(&attributed("…", &font, line.color));
-                    let cut = CTLineCreateTruncatedLine(*whole, f64::from(width), CT_LINE_TRUNCATION_END, *ellipsis);
-                    (cut != nil).then(|| StrongPtr::new(cut))
-                })
-                .unwrap_or_else(|| whole.clone());
-            // A line cut short keeps the places of what is left of it. A mark
-            // ends where the ellipsis begins.
-            let end_of_text = if line.truncate.is_some() && *drawn != *whole {
-                width_of(&drawn) - width_of(&make_line(&attributed("…", &font, line.color)))
+                (start, utf16_len(&line.text[mark.range.clone()]))
+            })
+            .collect();
+        for (mark, (start, length)) in line.marks.iter().zip(&spans) {
+            set_text_color(&mut text, mark.color, NSRange::new(*start, *length));
+        }
+        let whole = make_line(&text);
+        let cut = line.truncate.and_then(|width| {
+            let ellipsis = make_line(&attributed("…", &font, line.color));
+            let cut = unsafe {
+                Retained::from_raw(CTLineCreateTruncatedLine(
+                    &whole,
+                    f64::from(width),
+                    CT_LINE_TRUNCATION_END,
+                    &ellipsis,
+                ))
+            }?;
+            // A line that fits after all is answered as it was.
+            let is_cut = Retained::as_ptr(&cut) != Retained::as_ptr(&whole);
+            // One cut short keeps the places of what is left of it. A mark ends
+            // where the ellipsis begins.
+            let end = if is_cut {
+                width_of(&cut) - width_of(&ellipsis)
             } else {
                 f32::INFINITY
             };
-            let offset =
-                |index: usize| CTLineGetOffsetForStringIndex(*whole, index as isize, std::ptr::null_mut()) as f32;
-            let marks = line
-                .marks
-                .iter()
-                .map(|mark| {
-                    let start = utf16_len(&line.text[..mark.range.start]);
-                    let end = start + utf16_len(&line.text[mark.range.clone()]);
-                    mark_extent(offset(start), offset(end), end_of_text)
-                })
-                .collect();
-            SetLine {
-                drawn,
-                baseline: baseline(&font, line.middle),
-                marks,
-            }
+            Some((cut, end))
+        });
+        let (drawn, end_of_text) = cut.unwrap_or_else(|| (whole.clone(), f32::INFINITY));
+        let offset = |index: usize| unsafe {
+            CTLineGetOffsetForStringIndex(&whole, index as isize, std::ptr::null_mut()) as f32
+        };
+        let marks = spans
+            .iter()
+            .map(|(start, length)| mark_extent(offset(*start), offset(start + length), end_of_text))
+            .collect();
+        SetLine {
+            drawn,
+            baseline: baseline(&font, line.middle),
+            marks,
         }
     }
 
@@ -379,8 +393,11 @@ impl Brush<'_> {
         let text = paragraph(text, &font, color, spacing);
         let area = Rect::new(rect.x, rect.y + spacing / 2.0, rect.width, rect.height);
         unsafe {
-            let _: () = msg_send![*text, drawWithRect: ns_rect(area)
-                options: NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN];
+            text.drawWithRect_options_context(
+                ns_rect(area),
+                NSStringDrawingOptions::NSStringDrawingUsesLineFragmentOrigin,
+                None,
+            );
         }
     }
 
@@ -450,153 +467,139 @@ fn mark_extent(start: f32, end: f32, limit: f32) -> (f32, f32) {
 }
 
 /// The system's interface font, which no family name stands for.
-fn system_font(style: Style) -> StrongPtr {
+fn system_font(style: Style) -> Retained<NSFont> {
     let size = f64::from(style.size);
+    let mut traits = NSFontDescriptorSymbolicTraits::empty();
+    if style.bold {
+        traits |= NSFontDescriptorSymbolicTraits::NSFontDescriptorTraitBold;
+    }
+    if style.italic {
+        traits |= NSFontDescriptorSymbolicTraits::NSFontDescriptorTraitItalic;
+    }
     unsafe {
-        let font: id = msg_send![class!(NSFont), systemFontOfSize: size];
-        let mut traits = 0u32;
-        if style.bold {
-            traits |= NS_FONT_DESCRIPTOR_TRAIT_BOLD;
-        }
-        if style.italic {
-            traits |= NS_FONT_DESCRIPTOR_TRAIT_ITALIC;
-        }
-        let descriptor: id = msg_send![font, fontDescriptor];
-        let descriptor: id = msg_send![descriptor, fontDescriptorWithSymbolicTraits: traits];
-        let styled: id = msg_send![class!(NSFont), fontWithDescriptor: descriptor size: size];
-        StrongPtr::retain(if styled == nil { font } else { styled })
+        let font = NSFont::systemFontOfSize(size);
+        let descriptor = font.fontDescriptor().fontDescriptorWithSymbolicTraits(traits);
+        NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(font)
     }
 }
 
-fn make_font(family: &str, style: Style) -> StrongPtr {
+fn make_font(family: &str, style: Style) -> Retained<NSFont> {
     if style.system {
         return system_font(style);
     }
-    let mut traits = 0;
+    let mut traits = NSFontTraitMask::empty();
     if style.bold {
-        traits |= NS_BOLD_FONT_MASK;
+        traits |= NSFontTraitMask::NSBoldFontMask;
     }
     if style.italic {
-        traits |= NS_ITALIC_FONT_MASK;
+        traits |= NSFontTraitMask::NSItalicFontMask;
     }
     let size = f64::from(style.size);
+    let name = NSString::from_str(family);
     unsafe {
-        let manager: id = msg_send![class!(NSFontManager), sharedFontManager];
-        let name = ns_string(family);
+        // The binding asks for the main thread, which a lookup does not need.
+        let manager: Retained<NSFontManager> = msg_send_id![NSFontManager::class(), sharedFontManager];
+        let face = |traits| manager.fontWithFamily_traits_weight_size(&name, traits, NS_REGULAR_WEIGHT, size);
         // A family without an italic or a bold face answers with its nearest.
-        let mut font: id = msg_send![manager, fontWithFamily: *name
-            traits: traits
-            weight: NS_REGULAR_WEIGHT
-            size: size];
-        if font == nil {
-            font = msg_send![manager, fontWithFamily: *name traits: 0usize weight: NS_REGULAR_WEIGHT size: size];
-        }
-        if font == nil {
+        face(traits)
+            .or_else(|| face(NSFontTraitMask::empty()))
             // The setting may hold the name of one face.
-            font = msg_send![class!(NSFont), fontWithName: *name size: size];
-        }
-        if font == nil {
-            font = msg_send![class!(NSFont), userFixedPitchFontOfSize: size];
-        }
-        if font == nil {
-            font = msg_send![class!(NSFont), systemFontOfSize: size];
-        }
-        StrongPtr::retain(font)
+            .or_else(|| NSFont::fontWithName_size(&name, size))
+            .or_else(|| NSFont::userFixedPitchFontOfSize(size))
+            .unwrap_or_else(|| NSFont::systemFontOfSize(size))
     }
 }
 
-fn make_image(image: &RowImage) -> Option<StrongPtr> {
-    let row = image.width as usize * 4;
-    if image.pixels.len() != row * image.height as usize {
+/// A bitmap that allocates its own pixels: four bytes each, without padding.
+fn make_bitmap(width: isize, height: isize) -> Option<Retained<NSBitmapImageRep>> {
+    unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            width,
+            height,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            width * 4,
+            32,
+        )
+    }
+}
+
+fn make_image(image: &RowImage) -> Option<Retained<NSImage>> {
+    let (width, height) = (image.width as isize, image.height as isize);
+    if image.pixels.len() != image.width as usize * 4 * image.height as usize {
         return None;
     }
-    let (width, height) = (image.width as isize, image.height as isize);
+    let bitmap = make_bitmap(width, height)?;
     unsafe {
-        let space = ns_string("NSDeviceRGBColorSpace");
-        let bitmap: id = msg_send![class!(NSBitmapImageRep), alloc];
-        // Without planes it allocates its own, which the pixels are copied to.
-        let bitmap: id = msg_send![bitmap,
-            initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>()
-            pixelsWide: width
-            pixelsHigh: height
-            bitsPerSample: 8isize
-            samplesPerPixel: 4isize
-            hasAlpha: YES
-            isPlanar: NO
-            colorSpaceName: *space
-            bytesPerRow: row as isize
-            bitsPerPixel: 32isize];
-        if bitmap == nil {
-            return None;
-        }
-        let bitmap = StrongPtr::new(bitmap);
-        let data: *mut u8 = msg_send![*bitmap, bitmapData];
+        let data = bitmap.bitmapData();
         if data.is_null() {
             return None;
         }
         std::ptr::copy_nonoverlapping(image.pixels.as_ptr(), data, image.pixels.len());
         // The pixels are sRGB. Left in the device's space, a wide screen shows
         // them too vivid.
-        let space: id = msg_send![class!(NSColorSpace), sRGBColorSpace];
-        let tagged: id = msg_send![*bitmap, bitmapImageRepByRetaggingWithColorSpace: space];
-        let tagged = if tagged == nil { *bitmap } else { tagged };
-        let made: id = msg_send![class!(NSImage), alloc];
-        let made: id = msg_send![made, initWithSize: NSSize::new(width as f64, height as f64)];
-        if made == nil {
-            return None;
-        }
-        let made = StrongPtr::new(made);
-        let _: () = msg_send![*made, addRepresentation: tagged];
+        let tagged = bitmap
+            .bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())
+            .unwrap_or(bitmap);
+        let made = NSImage::initWithSize(NSImage::alloc(), NSSize::new(width as f64, height as f64));
+        made.addRepresentation(&tagged);
         Some(made)
     }
 }
 
 /// `text` with one font and color, to which a line adds its marks.
-fn attributed(text: &str, font: &Font, color: Color) -> StrongPtr {
+fn attributed(text: &str, font: &Font, color: Color) -> Retained<NSMutableAttributedString> {
+    let mut string =
+        NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &NSString::from_str(text));
+    let all = NSRange::new(0, utf16_len(text));
+    unsafe { string.addAttribute_value_range(kCTFontAttributeName, &font.object, all) };
+    set_text_color(&mut string, color, all);
+    string
+}
+
+/// For Core Text, which takes a `CGColor` where AppKit takes its own.
+fn set_text_color(text: &mut NSMutableAttributedString, color: Color, range: NSRange) {
+    let color = ns_color(color);
     unsafe {
-        let string: id = msg_send![class!(NSMutableAttributedString), alloc];
-        let string: id = msg_send![string, initWithString: *ns_string(text)];
-        let string = StrongPtr::new(string);
-        let all = NSRange::new(0, utf16_len(text) as u64);
-        let color: id = msg_send![ns_color(color), CGColor];
-        let _: () = msg_send![*string, addAttribute: kCTFontAttributeName value: *font.object range: all];
-        let _: () = msg_send![*string, addAttribute: kCTForegroundColorAttributeName value: color range: all];
-        string
+        let color: *const CGColor = msg_send![&*color, CGColor];
+        text.addAttribute_value_range(kCTForegroundColorAttributeName, &*color.cast::<AnyObject>(), range);
     }
 }
 
-fn paragraph(text: &str, font: &Font, color: Color, spacing: f32) -> StrongPtr {
+fn paragraph(text: &str, font: &Font, color: Color, spacing: f32) -> Retained<NSMutableAttributedString> {
+    let mut string =
+        NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &NSString::from_str(text));
+    let all = NSRange::new(0, utf16_len(text));
     unsafe {
-        let string: id = msg_send![class!(NSMutableAttributedString), alloc];
-        let string: id = msg_send![string, initWithString: *ns_string(text)];
-        let string = StrongPtr::new(string);
-        let layout: id = msg_send![class!(NSMutableParagraphStyle), new];
-        let layout = StrongPtr::new(layout);
-        let _: () = msg_send![*layout, setLineSpacing: f64::from(spacing)];
-        let all = NSRange::new(0, utf16_len(text) as u64);
-        let _: () = msg_send![*string, addAttribute: NSFontAttributeName value: *font.object range: all];
-        let _: () = msg_send![*string, addAttribute: NSForegroundColorAttributeName value: ns_color(color) range: all];
-        let _: () = msg_send![*string, addAttribute: NSParagraphStyleAttributeName value: *layout range: all];
-        string
+        let layout = NSMutableParagraphStyle::new();
+        layout.setLineSpacing(f64::from(spacing));
+        string.addAttribute_value_range(NSFontAttributeName, &font.object, all);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &ns_color(color), all);
+        string.addAttribute_value_range(NSParagraphStyleAttributeName, &layout, all);
     }
+    string
 }
 
-fn make_line(text: &StrongPtr) -> StrongPtr {
-    unsafe { StrongPtr::new(CTLineCreateWithAttributedString(**text)) }
+fn make_line(text: &NSMutableAttributedString) -> SetText {
+    unsafe { Retained::from_raw(CTLineCreateWithAttributedString(text)) }.expect("Core Text makes a line of any text")
 }
 
-fn width_of(line: &StrongPtr) -> f32 {
+fn width_of(line: &NSObject) -> f32 {
     let (mut ascent, mut descent, mut leading) = (0.0, 0.0, 0.0);
-    unsafe { CTLineGetTypographicBounds(**line, &mut ascent, &mut descent, &mut leading) as f32 }
+    unsafe { CTLineGetTypographicBounds(line, &mut ascent, &mut descent, &mut leading) as f32 }
 }
 
-fn draw_line(line: &StrongPtr, x: f64, baseline: f64) {
+fn draw_line(line: &NSObject, x: f64, baseline: f64) {
     unsafe {
-        let context: id = msg_send![class!(NSGraphicsContext), currentContext];
-        let context: *mut c_void = msg_send![context, CGContext];
-        if context.is_null() {
+        let Some(context) = NSGraphicsContext::currentContext() else {
             return;
-        }
+        };
+        let context: *mut CGContext = msg_send![&*context, CGContext];
         // Core Text draws upwards; this view counts downwards.
         CGContextSetTextMatrix(
             context,
@@ -610,17 +613,13 @@ fn draw_line(line: &StrongPtr, x: f64, baseline: f64) {
             },
         );
         CGContextSetTextPosition(context, x, baseline);
-        CTLineDraw(**line, context);
+        CTLineDraw(line, context);
     }
 }
 
 /// `(ascent, descent)`, both positive.
-fn font_extent(font: &StrongPtr) -> (f64, f64) {
-    unsafe {
-        let ascender: f64 = msg_send![**font, ascender];
-        let descender: f64 = msg_send![**font, descender];
-        (ascender, -descender)
-    }
+fn font_extent(font: &NSFont) -> (f64, f64) {
+    unsafe { (font.ascender(), -font.descender()) }
 }
 
 /// Where a line whose letters are centered on `middle` stands, on a half point
@@ -637,77 +636,79 @@ fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-pub(crate) fn ns_string(text: &str) -> StrongPtr {
-    unsafe { StrongPtr::new(NSString::alloc(nil).init_str(text)) }
-}
-
-/// Autoreleased.
-fn ns_color(color: Color) -> id {
+fn ns_color(color: Color) -> Retained<NSColor> {
     unsafe {
-        msg_send![class!(NSColor), colorWithSRGBRed: f64::from(color.red)
-            green: f64::from(color.green)
-            blue: f64::from(color.blue)
-            alpha: f64::from(color.alpha)]
+        NSColor::colorWithSRGBRed_green_blue_alpha(
+            f64::from(color.red),
+            f64::from(color.green),
+            f64::from(color.blue),
+            f64::from(color.alpha),
+        )
     }
 }
 
 fn ns_rect(rect: Rect) -> NSRect {
-    NSRect::new(
-        NSPoint::new(f64::from(rect.x), f64::from(rect.y)),
-        NSSize::new(f64::from(rect.width), f64::from(rect.height)),
-    )
+    NSRect {
+        origin: NSPoint {
+            x: f64::from(rect.x),
+            y: f64::from(rect.y),
+        },
+        size: NSSize {
+            width: f64::from(rect.width),
+            height: f64::from(rect.height),
+        },
+    }
 }
 
 /// Undoes the clip, the shadow and the colors `work` sets.
 fn saved(work: impl FnOnce()) {
-    unsafe {
-        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
-        work();
-        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
-    }
+    unsafe { NSGraphicsContext::saveGraphicsState_class() };
+    work();
+    unsafe { NSGraphicsContext::restoreGraphicsState_class() };
 }
 
-fn rounded(rect: Rect, radius: f32) -> id {
+fn rounded(rect: Rect, radius: f32) -> Retained<NSBezierPath> {
     let radius = f64::from(radius);
-    unsafe { msg_send![class!(NSBezierPath), bezierPathWithRoundedRect: ns_rect(rect) xRadius: radius yRadius: radius] }
+    unsafe { NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(ns_rect(rect), radius, radius) }
 }
 
 fn fill(rect: Rect, radius: f32, color: Color) {
     unsafe {
-        let _: () = msg_send![ns_color(color), setFill];
-        let _: () = msg_send![rounded(rect, radius), fill];
+        ns_color(color).setFill();
+        rounded(rect, radius).fill();
     }
 }
 
 fn clip(rect: Rect) {
-    unsafe {
-        let _: () = msg_send![rounded(rect, 0.0), addClip];
-    }
+    unsafe { rounded(rect, 0.0).addClip() };
 }
 
 /// As large as fits in `rect` without changing its shape.
-fn draw_image(image: &StrongPtr, rect: Rect) {
+fn draw_image(image: &NSImage, rect: Rect) {
+    let size = unsafe { image.size() };
+    if size.width <= 0.0 || size.height <= 0.0 {
+        return;
+    }
+    let scale = (f64::from(rect.width) / size.width).min(f64::from(rect.height) / size.height);
+    let (width, height) = ((size.width * scale) as f32, (size.height * scale) as f32);
+    let target = Rect::new(
+        rect.middle_x() - width / 2.0,
+        rect.middle() - height / 2.0,
+        width,
+        height,
+    );
     unsafe {
-        let size: NSSize = msg_send![**image, size];
-        if size.width <= 0.0 || size.height <= 0.0 {
-            return;
+        if let Some(context) = NSGraphicsContext::currentContext() {
+            context.setImageInterpolation(NSImageInterpolation::High);
         }
-        let scale = (f64::from(rect.width) / size.width).min(f64::from(rect.height) / size.height);
-        let (width, height) = ((size.width * scale) as f32, (size.height * scale) as f32);
-        let target = Rect::new(
-            rect.middle_x() - width / 2.0,
-            rect.middle() - height / 2.0,
-            width,
-            height,
+        image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
+            ns_rect(target),
+            ns_rect(Rect::default()),
+            NSCompositingOperation::SourceOver,
+            1.0,
+            true,
+            None,
         );
-        let context: id = msg_send![class!(NSGraphicsContext), currentContext];
-        let _: () = msg_send![context, setImageInterpolation: NS_IMAGE_INTERPOLATION_HIGH];
-        let _: () = msg_send![**image, drawInRect: ns_rect(target)
-            fromRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0))
-            operation: NS_COMPOSITING_OPERATION_SOURCE_OVER
-            fraction: 1.0f64
-            respectFlipped: YES
-            hints: nil];
     }
 }
 
@@ -725,36 +726,38 @@ fn draw_history(rect: Rect) {
     const SHARE: f32 = 0.74;
     let at = |x, y| drawing_point(rect, SHARE, x, y);
     unsafe {
-        let path: id = msg_send![class!(NSBezierPath), bezierPath];
+        let path = NSBezierPath::bezierPath();
         // From the left, under and around to the arrow's tail.
-        let _: () = msg_send![path, moveToPoint: at(3.0, 12.0)];
+        path.moveToPoint(at(3.0, 12.0));
         for step in 1..=45 {
             let angle = (180.0 - step as f32 * 7.0).to_radians();
             let point = at(12.0 + 9.0 * angle.cos(), 12.0 + 9.0 * angle.sin());
-            let _: () = msg_send![path, lineToPoint: point];
+            path.lineToPoint(point);
         }
-        let _: () = msg_send![path, lineToPoint: at(3.0, 8.0)];
+        path.lineToPoint(at(3.0, 8.0));
         for stroke in [
             [(3.0, 3.0), (3.0, 8.0), (8.0, 8.0)],
             [(12.0, 7.0), (12.0, 12.0), (16.0, 14.0)],
         ] {
-            let _: () = msg_send![path, moveToPoint: at(stroke[0].0, stroke[0].1)];
+            path.moveToPoint(at(stroke[0].0, stroke[0].1));
             for (x, y) in &stroke[1..] {
-                let _: () = msg_send![path, lineToPoint: at(*x, *y)];
+                path.lineToPoint(at(*x, *y));
             }
         }
         let width = f64::from(2.5 * rect.width * SHARE / 24.0);
-        let _: () = msg_send![path, setLineWidth: width];
-        let _: () = msg_send![path, setLineCapStyle: NS_LINE_CAP_ROUND];
-        let _: () = msg_send![path, setLineJoinStyle: NS_LINE_CAP_ROUND];
-        let _: () = msg_send![ns_color(Color::rgb(0xffffff)), setStroke];
-        let _: () = msg_send![path, stroke];
+        path.setLineWidth(width);
+        path.setLineCapStyle(NSLineCapStyle::Round);
+        path.setLineJoinStyle(NSLineJoinStyle::Round);
+        ns_color(Color::rgb(0xffffff)).setStroke();
+        path.stroke();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use objc::rc::autoreleasepool;
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSBitmapImageFileType;
+    use objc2_foundation::{NSAffineTransform, NSDictionary};
 
     use super::*;
     use crate::{OverlayState, SuggestionItem};
@@ -774,42 +777,29 @@ mod tests {
         });
         let (wide, high) = ((width * 2.0).ceil() as isize, (height * 2.0).ceil() as isize);
         unsafe {
-            let bitmap: id = msg_send![class!(NSBitmapImageRep), alloc];
-            let bitmap: id = msg_send![bitmap,
-                initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>()
-                pixelsWide: wide
-                pixelsHigh: high
-                bitsPerSample: 8isize
-                samplesPerPixel: 4isize
-                hasAlpha: YES
-                isPlanar: NO
-                colorSpaceName: *ns_string("NSDeviceRGBColorSpace")
-                bytesPerRow: wide * 4
-                bitsPerPixel: 32isize];
-            let bitmap = StrongPtr::new(bitmap);
-            let context: id = msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: *bitmap];
-            let cg: *mut c_void = msg_send![context, CGContext];
-            let flipped: id = msg_send![class!(NSGraphicsContext), graphicsContextWithCGContext: cg flipped: YES];
-            let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
-            let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: flipped];
-            let transform: id = msg_send![class!(NSAffineTransform), transform];
-            let _: () = msg_send![transform, translateXBy: 0.0f64 yBy: high as f64];
-            let _: () = msg_send![transform, scaleXBy: 2.0f64 yBy: -2.0f64];
-            let _: () = msg_send![transform, concat];
+            let bitmap = make_bitmap(wide, high).expect("a bitmap");
+            let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).expect("a context");
+            let cg: *mut CGContext = msg_send![&*context, CGContext];
+            let flipped: Retained<NSGraphicsContext> =
+                msg_send_id![NSGraphicsContext::class(), graphicsContextWithCGContext: cg, flipped: true];
+            NSGraphicsContext::saveGraphicsState_class();
+            NSGraphicsContext::setCurrentContext(Some(&flipped));
+            let transform = NSAffineTransform::transform();
+            transform.translateXBy_yBy(0.0, high as f64);
+            transform.scaleXBy_yBy(2.0, -2.0);
+            let _: () = msg_send![&*transform, concat];
             draw(&scene, &resources, &clock, Rect::new(0.0, 0.0, width, height));
-            let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+            NSGraphicsContext::restoreGraphicsState_class();
 
-            let data: *const u8 = msg_send![*bitmap, bitmapData];
-            let pixels = std::slice::from_raw_parts(data, (wide * high * 4) as usize).to_vec();
+            let pixels = std::slice::from_raw_parts(bitmap.bitmapData(), (wide * high * 4) as usize).to_vec();
             if let Some(dir) = std::env::var_os("POPUP_SNAPSHOT_DIR") {
                 static DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 let name = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let empty: id = msg_send![class!(NSDictionary), dictionary];
-                let png: id = msg_send![*bitmap, representationUsingType: 4usize properties: empty];
+                let png = bitmap
+                    .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+                    .expect("a picture");
                 let path = std::path::Path::new(&dir).join(format!("popup-{name}.png"));
-                let path = ns_string(path.to_str().expect("a text path"));
-                let written: cocoa::base::BOOL = msg_send![png, writeToFile: *path atomically: YES];
-                assert!(written == YES);
+                std::fs::write(path, png.bytes()).expect("the picture is written");
             }
             (wide as usize, pixels)
         }
@@ -846,7 +836,7 @@ mod tests {
 
     #[test]
     fn the_card_the_selection_and_the_text_are_drawn_where_they_belong() {
-        autoreleasepool(|| {
+        autoreleasepool(|_| {
             let overlay = sample();
             let picture = render(&overlay);
             let near = |color: [u8; 4], wanted: u32| {
@@ -871,7 +861,7 @@ mod tests {
 
     #[test]
     fn every_state_of_the_popup_can_be_drawn() {
-        autoreleasepool(|| {
+        autoreleasepool(|_| {
             let mut overlay = sample();
             overlay.description_popout = true;
             overlay.items[0].description = "A description that takes more than one line. ".repeat(4);
@@ -897,7 +887,7 @@ mod tests {
 
     #[test]
     fn measured_widths_grow_with_the_text_and_never_count_bytes() {
-        autoreleasepool(|| {
+        autoreleasepool(|_| {
             let resources = Resources::default();
             let style = Style {
                 size: 12.8,
@@ -925,7 +915,7 @@ mod tests {
 
     #[test]
     fn marks_of_a_title_cut_short_end_before_its_ellipsis() {
-        autoreleasepool(|| {
+        autoreleasepool(|_| {
             let mut overlay = sample();
             overlay.items[1].name = "ch-a-very-long-branch-name-that-cannot-possibly-fit-in-the-row-ch".into();
             let resources = Resources::default();
@@ -966,7 +956,7 @@ mod tests {
 
     #[test]
     fn a_hidden_popup_keeps_no_picture() {
-        autoreleasepool(|| {
+        autoreleasepool(|_| {
             let resources = Resources::default();
             let image = RowImage {
                 id: 7,

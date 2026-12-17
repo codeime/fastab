@@ -63,12 +63,10 @@ sysinfo.workspace = true
 [target.'cfg(target_os="macos")'.dependencies]
 accessibility-sys = { path = "../macos-utils/accessibility-master/accessibility-sys", version = "0.1.3" }
 block2.workspace = true
-cocoa.workspace = true
 core-foundation.workspace = true
 core-graphics.workspace = true
 libc.workspace = true
 macos-utils = { path = "../macos-utils" }
-objc.workspace = true
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = [
     "block2",

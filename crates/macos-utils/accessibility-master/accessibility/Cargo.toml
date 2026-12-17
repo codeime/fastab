@@ -10,9 +10,7 @@ description = "Bindings for macOS Accessibility services"
 publish = false
 
 [target.'cfg(target_os = "macos")'.dependencies]
-cocoa.workspace = true
 core-foundation.workspace = true
-objc.workspace = true
 thiserror.workspace = true
 
 accessibility-sys = { path = "../accessibility-sys", version = "0.1.3" }

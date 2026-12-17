@@ -17,9 +17,47 @@ test-support = []
 [dependencies]
 anyhow.workspace = true
 async-task = "4.7"
-cocoa.workspace = true
 dispatch = "0.2.0"
-objc.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+    "NSAppearance",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSColorSpace",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSFontManager",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSPanel",
+    "NSParagraphStyle",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSShadow",
+    "NSStringDrawing",
+    "NSView",
+    "NSWindow",
+] }
+objc2-foundation = { workspace = true, features = [
+    "NSAffineTransform",
+    "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSNotification",
+    "NSRange",
+    "NSString",
+    "NSThread",
+] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

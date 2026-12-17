@@ -1,19 +1,15 @@
 //! The process's `NSApplication`.
 
-#![allow(unexpected_cfgs)]
-
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use cocoa::base::{BOOL, YES, id, nil};
-use objc::declare::ClassDecl;
-use objc::rc::{StrongPtr, autoreleasepool};
-use objc::runtime::{Object, Sel};
-use objc::{class, msg_send, sel, sel_impl};
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::ProtocolObject;
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 
 use crate::runtime::{App, enter, try_enter};
-
-const NS_APPLICATION_ACTIVATION_POLICY_ACCESSORY: isize = 1;
 
 type Start = Box<dyn FnOnce(&mut App)>;
 
@@ -28,22 +24,20 @@ thread_local! {
 /// `on_start` runs once AppKit has finished launching; `on_reopen` when the user
 /// opens the app again while it runs. The app has no Dock icon and no menu.
 pub fn run_application(on_start: impl FnOnce(&mut App) + 'static, on_reopen: impl Fn() + 'static) {
+    let mtm = MainThreadMarker::new().expect("AppKit runs on the main thread");
     let app = App::on_main_queue();
     APP.with(|slot| *slot.borrow_mut() = Rc::downgrade(&app));
     START.with(|slot| *slot.borrow_mut() = Some(Box::new(on_start)));
     REOPEN.with(|slot| *slot.borrow_mut() = Some(Rc::new(on_reopen)));
-    unsafe {
-        let application: id = msg_send![class!(NSApplication), sharedApplication];
-        let delegate: id = msg_send![delegate_class(), new];
-        // The application does not retain its delegate.
-        let delegate = StrongPtr::new(delegate);
-        autoreleasepool(|| {
-            let _: BOOL = msg_send![application, setActivationPolicy: NS_APPLICATION_ACTIVATION_POLICY_ACCESSORY];
-            let _: () = msg_send![application, setDelegate: *delegate];
-        });
-        let _: () = msg_send![application, run];
-        drop(delegate);
-    }
+    let application = NSApplication::sharedApplication(mtm);
+    // The application does not retain its delegate.
+    let delegate = Delegate::new(mtm);
+    autoreleasepool(|_| {
+        application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        application.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    });
+    unsafe { application.run() };
+    drop(delegate);
 }
 
 /// Runs `work` from an AppKit callback. False if the app is in use already.
@@ -54,49 +48,55 @@ pub(crate) fn with_app(work: impl FnOnce(&mut App)) -> bool {
 
 /// `terminate:` exits the process, which runs its `atexit` handlers.
 pub(crate) fn terminate() {
-    dispatch::Queue::main().exec_async(|| unsafe {
-        let application: id = msg_send![class!(NSApplication), sharedApplication];
-        let _: () = msg_send![application, terminate: nil];
+    dispatch::Queue::main().exec_async(|| {
+        let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+        unsafe { NSApplication::sharedApplication(mtm).terminate(None) };
     });
 }
 
-fn delegate_class() -> &'static objc::runtime::Class {
-    if let Some(mut delegate) = ClassDecl::new("FastabAppDelegate", class!(NSObject)) {
-        unsafe {
-            delegate.add_method(
-                sel!(applicationDidFinishLaunching:),
-                did_finish_launching as extern "C" fn(&Object, Sel, id),
-            );
-            delegate.add_method(
-                sel!(applicationShouldHandleReopen:hasVisibleWindows:),
-                should_handle_reopen as extern "C" fn(&Object, Sel, id, BOOL) -> BOOL,
-            );
-            delegate.add_method(
-                sel!(applicationSupportsSecureRestorableState:),
-                supports_secure_state as extern "C" fn(&Object, Sel, id) -> BOOL,
-            );
+declare_class!(
+    struct Delegate;
+
+    // SAFETY: NSObject has no subclassing requirements, and this has no `Drop`.
+    unsafe impl ClassType for Delegate {
+        type Super = NSObject;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "FastabAppDelegate";
+    }
+
+    impl DeclaredClass for Delegate {}
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl NSApplicationDelegate for Delegate {
+        #[method(applicationDidFinishLaunching:)]
+        fn did_finish_launching(&self, _notification: &NSNotification) {
+            let start = START.with(|slot| slot.borrow_mut().take());
+            let app = APP.with(|slot| slot.borrow().upgrade());
+            if let (Some(start), Some(app)) = (start, app) {
+                enter(&app, start);
+            }
         }
-        return delegate.register();
-    }
-    class!(FastabAppDelegate)
-}
 
-extern "C" fn did_finish_launching(_delegate: &Object, _: Sel, _notification: id) {
-    let start = START.with(|slot| slot.borrow_mut().take());
-    let app = APP.with(|slot| slot.borrow().upgrade());
-    if let (Some(start), Some(app)) = (start, app) {
-        enter(&app, start);
-    }
-}
+        #[method(applicationShouldHandleReopen:hasVisibleWindows:)]
+        fn should_handle_reopen(&self, _application: &NSApplication, _has_windows: bool) -> bool {
+            let reopen = REOPEN.with(|slot| slot.borrow().clone());
+            if let Some(reopen) = reopen {
+                reopen();
+            }
+            true
+        }
 
-extern "C" fn should_handle_reopen(_delegate: &Object, _: Sel, _application: id, _has_windows: BOOL) -> BOOL {
-    let reopen = REOPEN.with(|slot| slot.borrow().clone());
-    if let Some(reopen) = reopen {
-        reopen();
+        #[method(applicationSupportsSecureRestorableState:)]
+        fn supports_secure_state(&self, _application: &NSApplication) -> bool {
+            true
+        }
     }
-    YES
-}
+);
 
-extern "C" fn supports_secure_state(_delegate: &Object, _: Sel, _application: id) -> BOOL {
-    YES
+impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc().set_ivars(());
+        unsafe { msg_send_id![super(this), init] }
+    }
 }

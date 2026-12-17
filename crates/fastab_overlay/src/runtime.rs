@@ -283,7 +283,7 @@ impl Dispatch for MainQueue {
         // AppKit drains its own pool per event, and a block is not one: what it
         // autoreleases would stay until the user next touched the app.
         dispatch::Queue::main().exec_async(move || {
-            objc::rc::autoreleasepool(|| {
+            objc2::rc::autoreleasepool(|_| {
                 task.run();
             });
         });
