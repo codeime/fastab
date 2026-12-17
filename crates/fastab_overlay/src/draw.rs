@@ -917,7 +917,7 @@ mod tests {
     fn marks_of_a_title_cut_short_end_before_its_ellipsis() {
         autoreleasepool(|_| {
             let mut overlay = sample();
-            overlay.items[1].name = "ch-a-very-long-branch-name-that-cannot-possibly-fit-in-the-row-ch".into();
+            overlay.items[2].name = "ch-a-very-long-branch-name-that-cannot-possibly-fit-in-the-row-ch".into();
             let resources = Resources::default();
             let scene = crate::scene::View::default()
                 .lay_out(&overlay, &resources)
