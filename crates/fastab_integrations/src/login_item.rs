@@ -100,19 +100,25 @@ fn set_sm_app_service_enabled(enabled: bool) -> Result<()> {
         return Ok(());
     }
 
-    let done: std::result::Result<(), Retained<NSError>> = unsafe {
+    // Not objc2's `_`, which panics when a refusal comes without an error.
+    let mut error: *mut NSError = std::ptr::null_mut();
+    let done: bool = unsafe {
         if enabled {
-            msg_send![&*service, registerAndReturnError: _]
+            msg_send![&*service, registerAndReturnError: &mut error]
         } else {
-            msg_send![&*service, unregisterAndReturnError: _]
+            msg_send![&*service, unregisterAndReturnError: &mut error]
         }
     };
+    if done {
+        return Ok(());
+    }
 
-    done.map_err(|error| {
-        let action = if enabled { "register" } else { "unregister" };
-        let reason = error.localizedDescription();
-        Error::Custom(format!("Failed to {action} the Fastab login item: {reason}").into())
-    })
+    let action = if enabled { "register" } else { "unregister" };
+    let reason =
+        unsafe { error.as_ref() }.map_or_else(String::new, |error| format!(": {}", error.localizedDescription()));
+    Err(Error::Custom(
+        format!("Failed to {action} the Fastab login item{reason}").into(),
+    ))
 }
 
 fn set_legacy_launch_agent_enabled(enabled: bool) -> Result<()> {

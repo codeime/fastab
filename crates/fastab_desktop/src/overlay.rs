@@ -2382,6 +2382,9 @@ fn ensure_overlay_window(
     if let Some(handle) = *slot.lock().unwrap_or_else(|err| err.into_inner()) {
         return Some(handle);
     }
+    // macOS may have gone from light to dark since the settings were last read,
+    // which the "system" theme follows.
+    state.update(cx, |overlay, _| overlay.theme = resolve_overlay_theme());
     match open_overlay_window(cx, state.clone()) {
         Ok(handle) => {
             *slot.lock().unwrap_or_else(|err| err.into_inner()) = Some(handle);
