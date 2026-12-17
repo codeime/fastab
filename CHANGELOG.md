@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.0-beta.7
+
+- feat: Fastab runs on Intel Macs. Each release now has three downloads: Apple silicon, Intel, and a universal one that runs on both.
+- feat: updates fetch the package for your Mac. A universal install stays universal, and an Intel build running on Apple silicon moves to the native one.
+- fix: an update built for another kind of Mac is refused before it replaces the app.
+- note: the Intel build has not been tried on a real Intel Mac yet. Reports are welcome.
+
 ## v2.0.0-beta.6
 
 - feat: the card that shows how to grant Accessibility is drawn by the Settings app. Once the permission is there, the card closes and Settings comes back.
