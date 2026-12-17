@@ -67,7 +67,7 @@ export function TerminalGuidePage({ guide }: { guide: TerminalGuide }) {
           <code className="font-mono">{guide.processNames.join(" · ")}</code>
         </FactRow>
         <FactRow label="Requirements">
-          macOS 12 or later, Apple Silicon (ARM64)
+          macOS 13 or later, Apple silicon or Intel
         </FactRow>
       </div>
 

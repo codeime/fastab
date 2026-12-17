@@ -12,7 +12,7 @@ import { SeoJsonLd, guideSchema, pageHead } from "../seo.tsx";
 
 const TITLE = "Open-Source Fig Alternative for macOS — Fastab";
 const DESCRIPTION =
-  "Fastab is a free, open-source, fully local Fig-style terminal autocomplete app for zsh, bash, and fish on Apple Silicon Macs.";
+  "Fastab is a free, open-source, fully local Fig-style terminal autocomplete app for zsh, bash, and fish on the Mac.";
 const ALTERNATES = [
   { locale: "en" as const, path: "/fig-alternative" },
   { locale: "zh-CN" as const, path: "/zh/fig-alternative" },
@@ -91,7 +91,7 @@ function FigAlternativePage() {
                 ["Cloud account", "Not required"],
                 ["AI or cloud completions", "None"],
                 ["Source code", "Open source"],
-                ["Published build", "Apple Silicon / ARM64"],
+                ["Published build", "Apple silicon, Intel, and universal"],
                 ["License", "MIT"],
               ].map(([label, value]) => (
                 <tr
@@ -111,7 +111,7 @@ function FigAlternativePage() {
         <h2 className={GUIDE_HEADING}>Who it is for</h2>
         <p className={GUIDE_PARAGRAPH}>
           Fastab is a good fit if you want structured command
-          suggestions, prefer local software, use an Apple Silicon Mac, and do
+          suggestions, prefer local software, and do
           not need a terminal chat assistant bundled with autocomplete.
         </p>
         <p>

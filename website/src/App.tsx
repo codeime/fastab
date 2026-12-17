@@ -1,7 +1,11 @@
 import { OverlayPreview } from "./components/OverlayPreview.tsx";
 import { SiteFooter, SiteHeader, type LocaleHrefs } from "./components/SiteChrome.tsx";
 import { AppleIcon, GitHubIcon } from "./components/icons.tsx";
-import { DOWNLOAD_URL } from "./download.ts";
+import {
+  DOWNLOAD_URL,
+  INTEL_DOWNLOAD_URL,
+  UNIVERSAL_DOWNLOAD_URL,
+} from "./download.ts";
 import {
   AX_SETTINGS_PANE_EN,
   AX_SETTINGS_PANE_EN_LEGACY,
@@ -21,6 +25,10 @@ const PAGE: Record<
     install: string;
     installLead: string;
     stepDownload: string;
+    appleSilicon: string;
+    intel: string;
+    universal: string;
+    otherMacs: string;
     stepQuarantine: string;
     stepLaunch: string;
     stepAccess: string;
@@ -38,8 +46,12 @@ const PAGE: Record<
   en: {
     install: "Install",
     installLead:
-      "macOS 12+ · Apple Silicon. Unsigned builds need the quarantine command once.",
-    stepDownload: "Download the DMG and drag Fastab.app into /Applications.",
+      "macOS 13+ · Apple silicon or Intel. Unsigned builds need the quarantine command once.",
+    appleSilicon: "Apple silicon",
+    intel: "Intel",
+    universal: "Universal",
+    otherMacs: "The button is for Apple silicon. Other DMGs:",
+    stepDownload: "Download the DMG for your Mac and drag Fastab.app into /Applications.",
     stepQuarantine: "Clear Gatekeeper quarantine (required while unsigned):",
     stepLaunch:
       "Open Fastab from Applications, then Grant Accessibility in Settings. Fastab can sit beside Easy Complete — grant Fastab itself; do not run both completion apps in the same terminal.",
@@ -58,8 +70,12 @@ const PAGE: Record<
   },
   "zh-CN": {
     install: "安装",
-    installLead: "macOS 12+ · Apple Silicon。未签名构建需要先清一次隔离属性。",
-    stepDownload: "下载 DMG，把 Fastab.app 拖进 /Applications。",
+    installLead: "macOS 13+ · Apple 芯片或 Intel。未签名构建需要先清一次隔离属性。",
+    appleSilicon: "Apple 芯片",
+    intel: "Intel",
+    universal: "通用版",
+    otherMacs: "按钮下载的是 Apple 芯片版，其他版本：",
+    stepDownload: "下载适合你的 Mac 的 DMG，把 Fastab.app 拖进 /Applications。",
     stepQuarantine: "清除 Gatekeeper 隔离（未签名时必须做一次）：",
     stepLaunch: "从应用程序打开 Fastab，在设置里授予辅助功能。可以和 Easy Complete 并排安装；请单独给 Fastab 授权，不要在同一终端里同时跑两套补全。",
     stepAccess: "辅助功能位置：",
@@ -82,6 +98,17 @@ function Code({ children }: { children: string }) {
     <pre className="mb-4 overflow-x-auto rounded-lg border border-(--border) bg-(--code-bg) p-3.5 font-mono text-[13px] leading-[1.7]">
       {children}
     </pre>
+  );
+}
+
+function DownloadLink({ href, children }: { href: string; children: string }) {
+  return (
+    <a
+      href={href}
+      className="text-(--accent) underline-offset-4 hover:underline"
+    >
+      {children}
+    </a>
   );
 }
 
@@ -156,6 +183,14 @@ export function App({
               <p className="m-0 mt-4 text-[13px] text-(--muted)">
                 {copy.ctaFootnote}
               </p>
+              <p className="m-0 mt-1.5 text-[13px] text-(--muted)">
+                {t.otherMacs}{" "}
+                <DownloadLink href={INTEL_DOWNLOAD_URL}>{t.intel}</DownloadLink>
+                {" · "}
+                <DownloadLink href={UNIVERSAL_DOWNLOAD_URL}>
+                  {t.universal}
+                </DownloadLink>
+              </p>
             </div>
             <OverlayPreview />
           </div>
@@ -191,12 +226,13 @@ export function App({
             <ol className="m-0 list-decimal space-y-5 pl-5 text-[15px] leading-[1.65]">
               <li>
                 {t.stepDownload}{" "}
-                <a
-                  href={DOWNLOAD_URL}
-                  className="text-(--accent) underline-offset-4 hover:underline"
-                >
-                  Fastab-arm64.dmg
-                </a>
+                <DownloadLink href={DOWNLOAD_URL}>{t.appleSilicon}</DownloadLink>
+                {" · "}
+                <DownloadLink href={INTEL_DOWNLOAD_URL}>{t.intel}</DownloadLink>
+                {" · "}
+                <DownloadLink href={UNIVERSAL_DOWNLOAD_URL}>
+                  {t.universal}
+                </DownloadLink>
               </li>
               <li>
                 {t.stepQuarantine}

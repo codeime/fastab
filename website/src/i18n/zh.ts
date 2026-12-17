@@ -102,7 +102,7 @@ const faqsZh: Faq[] = [
   {
     question: "如何安装 Fastab?",
     answer:
-      "从 GitHub Releases 下载 ARM64 DMG，然后按首页的安装步骤操作。",
+      "从 GitHub Releases 下载适合你的 Mac 的 DMG，然后按首页的安装步骤操作。",
   },
   {
     question: "装 Fastab 前要先卸 Easy Complete 吗?",
@@ -263,7 +263,7 @@ export const homeCopyZh: HomeCopy = {
 
   ctaHeading: "别再背参数了",
   ctaSubheading: "让终端替你记住",
-  ctaFootnote: "需要 macOS 12+ · Apple Silicon(ARM64) · MIT",
+  ctaFootnote: "需要 macOS 13+ · Apple 芯片或 Intel · MIT",
   ctaTagline: "Fastab · 本地终端自动补全",
   features: featuresZh,
   reasons: reasonsZh,
@@ -277,11 +277,11 @@ export const docsCopyZh: DocsCopy = {
   eyebrow: "文档",
   heading: "装好它,接上终端,让它一直好用",
   intro:
-    "Fastab 需要你做的事都在这一页:Native ARM64 DMG、一项 macOS 权限,以及一份支持列表,让你知道自己的终端走的是哪条路径",
+    "Fastab 需要你做的事都在这一页:原生 DMG、一项 macOS 权限,以及一份支持列表,让你知道自己的终端走的是哪条路径",
   quickStart: "快速开始",
   installGuideCta: "完整安装指南",
   downloadCta: "下载 DMG",
-  requirements: "macOS 12+ · Apple Silicon(ARM64)",
+  requirements: "macOS 13+ · Apple 芯片或 Intel",
   terminalColumn: "终端",
   trackingColumn: "光标跟踪",
   notesColumn: "说明",

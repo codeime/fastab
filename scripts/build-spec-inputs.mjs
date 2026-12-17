@@ -51,6 +51,9 @@ const EXPECTED_BINARIES = new Map([
   ],
 ]);
 
+const BUILD_USAGE =
+  "usage: build-spec-inputs.mjs --profile <cargo-profile> --snapshot <empty-path> [--target <triple>]";
+
 export function parseArguments(argv) {
   if (argv[0] === "--verify-snapshot") {
     if (argv.length !== 2) {
@@ -69,19 +72,15 @@ export function parseArguments(argv) {
     if (
       !name ||
       value === undefined ||
-      !["--profile", "--snapshot"].includes(name)
+      !["--profile", "--snapshot", "--target"].includes(name)
     ) {
-      throw new Error(
-        "usage: build-spec-inputs.mjs --profile <cargo-profile> --snapshot <empty-path>",
-      );
+      throw new Error(BUILD_USAGE);
     }
     if (values.has(name)) throw new Error(`duplicate option ${name}`);
     values.set(name, value);
   }
-  if (values.size !== 2) {
-    throw new Error(
-      "usage: build-spec-inputs.mjs --profile <cargo-profile> --snapshot <empty-path>",
-    );
+  if (!values.has("--profile") || !values.has("--snapshot")) {
+    throw new Error(BUILD_USAGE);
   }
   const profile = values.get("--profile");
   const snapshot = values.get("--snapshot");
@@ -91,7 +90,15 @@ export function parseArguments(argv) {
   if (!isAbsolute(snapshot) || snapshot.includes("\0")) {
     throw new Error("snapshot must be an absolute path without NUL");
   }
-  return { profile, snapshot: resolve(snapshot) };
+  const target = values.get("--target");
+  if (target !== undefined && !/^[a-z0-9_]+(-[a-z0-9_]+){2,3}$/.test(target)) {
+    throw new Error("cargo target is not a target triple");
+  }
+  return {
+    profile,
+    snapshot: resolve(snapshot),
+    ...(target === undefined ? {} : { target }),
+  };
 }
 
 function isWithin(root, target) {
@@ -399,12 +406,13 @@ function collectCargoMessage(state, line) {
   state.artifacts.set(message.target.name, executable);
 }
 
-async function runCargo(profile) {
+async function runCargo(profile, target) {
   const args = [
     "build",
     "--locked",
     "--profile",
     profile,
+    ...(target === undefined ? [] : ["--target", target]),
     "--message-format=json-render-diagnostics",
     "-p",
     "fastab_desktop",
@@ -900,7 +908,7 @@ async function main() {
     await verifySnapshotForAssembly(parsed.verifySnapshot);
     return;
   }
-  const { profile, snapshot } = parsed;
+  const { profile, snapshot, target } = parsed;
   const binaries = join(dirname(snapshot), "bin");
   await validateSnapshotDestination(snapshot);
   const buildRootIdentity = directoryIdentity(await lstat(buildRoot));
@@ -925,7 +933,7 @@ async function main() {
           throw new Error("spec source/IR generation changed during pre-build audit");
         }
 
-        const artifacts = await runCargo(profile);
+        const artifacts = await runCargo(profile, target);
 
         const afterBuild = await verifyPair({ sourceRoot, irRoot });
         if (afterBuild.pairSha256 !== before.pairSha256) {

@@ -155,7 +155,7 @@ export function homeSchema(locale: Locale = "en") {
         "@id": `${origin}/#software`,
         name: SITE_NAME,
         applicationCategory: "DeveloperApplication",
-        operatingSystem: "macOS 12 or later on Apple Silicon",
+        operatingSystem: "macOS 13 or later",
         description: HOME_DESCRIPTION,
         url: absoluteUrl(homePath),
         image: `${origin}/og-image.png`,
@@ -165,7 +165,7 @@ export function homeSchema(locale: Locale = "en") {
           "https://github.com/codeime/fastab/blob/main/CHANGELOG.md",
         downloadUrl: DOWNLOAD_URL,
         codeRepository: "https://github.com/codeime/fastab",
-        softwareRequirements: "macOS 12 or later; Apple Silicon (ARM64)",
+        softwareRequirements: "macOS 13 or later; Apple silicon or Intel",
         license: "https://opensource.org/license/mit",
         publisher: { "@id": PUBLISHER_ID },
         offers: {

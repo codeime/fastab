@@ -11,14 +11,15 @@ set -euo pipefail
 #   bundle/dmg/background@2x.png — 2× (Retina)
 # To regenerate them: swift scripts/make-dmg-background.swift
 #
-# Usage: scripts/make-dmg.sh [output.dmg]
-#   Default output: dist/Fastab.dmg
+# Usage: scripts/make-dmg.sh [output.dmg] [arm64|x86_64|universal] [app]
+#   Defaults: dist/Fastab.dmg, this Mac's CPU, build/Fastab.app
 
 APP_BUNDLE_NAME="Fastab.app"
 VOL_NAME="Fastab"
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${REPO_DIR}/build/${APP_BUNDLE_NAME}"
+ARCH="${2:-$(uname -m)}"
+APP="${3:-${REPO_DIR}/build/${APP_BUNDLE_NAME}}"
 OUT="${1:-${REPO_DIR}/dist/Fastab.dmg}"
 BG="${REPO_DIR}/bundle/dmg/background.png"
 
@@ -33,15 +34,7 @@ swift "${REPO_DIR}/scripts/make-dmg-background.swift"
 
 "${REPO_DIR}/scripts/verify-license-bundle.sh" "$APP"
 
-while IFS= read -r -d '' binary; do
-  if file -b "$binary" | grep -q "Mach-O"; then
-    archs="$(lipo -archs "$binary")"
-    if [ "$archs" != "arm64" ]; then
-      echo "error: refusing to package non-ARM64 binary: $binary ($archs)" >&2
-      exit 1
-    fi
-  fi
-done < <(find "$APP" -type f -print0)
+"${REPO_DIR}/scripts/verify-app-arch.sh" "$APP" "$ARCH"
 
 command -v create-dmg >/dev/null 2>&1 \
   || { echo "error: create-dmg not found — run: brew install create-dmg" >&2; exit 1; }

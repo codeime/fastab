@@ -9,6 +9,10 @@ set -euo pipefail
 # of truth for how the .app is put together, shared by install.sh and CI.
 #
 # Output: build/Fastab.app  (ad-hoc code-signed)
+#
+# FASTAB_ARCH=arm64|x86_64 picks the CPU to build for, this Mac's by default.
+# The other one is cross-compiled and needs its Rust target installed. The
+# universal app is the two builds merged by merge-universal-app.sh.
 
 APP_NAME="fastab"          # binary / process name (no spaces)
 APP_DISPLAY="Fastab"       # localized, human-readable product name
@@ -30,7 +34,19 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # identity of an older process that stayed mapped across an upgrade.
 export FASTAB_BUILD_HASH="${FASTAB_BUILD_HASH:-$(git -C "$REPO_DIR" rev-parse HEAD)}"
 export FASTAB_BUILD_DATETIME="${FASTAB_BUILD_DATETIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-export FASTAB_BUILD_TARGET_TRIPLE="aarch64-apple-darwin"
+HOST_ARCH="$(uname -m)"
+FASTAB_ARCH="${FASTAB_ARCH:-$HOST_ARCH}"
+case "$FASTAB_ARCH" in
+  arm64) FASTAB_BUILD_TARGET_TRIPLE="aarch64-apple-darwin" ;;
+  x86_64) FASTAB_BUILD_TARGET_TRIPLE="x86_64-apple-darwin" ;;
+  *) echo "error: FASTAB_ARCH must be arm64 or x86_64, not ${FASTAB_ARCH}" >&2; exit 1 ;;
+esac
+export FASTAB_BUILD_TARGET_TRIPLE
+# A native build keeps Cargo's plain target/<profile>, which CI's cache holds.
+CARGO_TARGET_ARGS=()
+if [ "$FASTAB_ARCH" != "$HOST_ARCH" ]; then
+  CARGO_TARGET_ARGS=(--target "$FASTAB_BUILD_TARGET_TRIPLE")
+fi
 export FASTAB_BUILD_RUN_ID="${FASTAB_BUILD_RUN_ID:-${GITHUB_RUN_ID:-local}}"
 
 # Rust embeds the icons from the repository bundle and the IR compiler below
@@ -52,8 +68,8 @@ if [ -n "${EC_SPECS_IR:-}" ] && [ "$EC_SPECS_IR" != "$CANONICAL_SPECS_IR" ]; the
   exit 1
 fi
 
-if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
-  echo "error: Fastab release bundles must be built on Apple Silicon macOS" >&2
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "error: Fastab must be built on macOS" >&2
   exit 1
 fi
 
@@ -212,9 +228,10 @@ fi
 # the bundle pick up an old path.
 CARGO_PROFILE="${CARGO_PROFILE:-dist}"
 
-info "Auditing and building Rust binaries from one locked spec generation (profile: ${CARGO_PROFILE})..."
+info "Auditing and building Rust binaries from one locked spec generation (profile: ${CARGO_PROFILE}, ${FASTAB_ARCH})..."
 node "${REPO_DIR}/scripts/build-spec-inputs.mjs" \
   --profile "$CARGO_PROFILE" \
+  ${CARGO_TARGET_ARGS[@]+"${CARGO_TARGET_ARGS[@]}"} \
   --snapshot "$SPECS_IR_BUILD_SNAPSHOT" &
 BUILD_HELPER_PID=$!
 set +e
@@ -249,12 +266,12 @@ fi
 mkdir -p "$FRAMEWORKS_DIR"
 cp -R "$SPARKLE_FRAMEWORK" "$FRAMEWORKS_DIR/"
 
-# Sparkle ships as a universal framework. The application is ARM64-only, so
-# remove Intel slices before signing and packaging the bundle.
+# Sparkle ships as a universal framework. This bundle is for one CPU, so remove
+# the other slice before signing and packaging it.
 while IFS= read -r -d '' binary; do
   if file -b "$binary" | grep -q "Mach-O universal binary"; then
-    thinned="${binary}.arm64"
-    lipo "$binary" -thin arm64 -output "$thinned"
+    thinned="${binary}.${FASTAB_ARCH}"
+    lipo "$binary" -thin "$FASTAB_ARCH" -output "$thinned"
     chmod "$(stat -f '%Lp' "$binary")" "$thinned"
     mv "$thinned" "$binary"
   fi
@@ -344,14 +361,14 @@ node "${REPO_DIR}/scripts/build-spec-inputs.mjs" \
 # it does not count as a second `app.fastab`.
 info "Building the settings app..."
 swift_build=(env -u MACOSX_DEPLOYMENT_TARGET xcrun swift build
-  --package-path "${REPO_DIR}/macos" --configuration release --arch arm64 --product FastabSettings)
+  --package-path "${REPO_DIR}/macos" --configuration release --arch "$FASTAB_ARCH" --product FastabSettings)
 "${swift_build[@]}"
 SETTINGS_BIN="$("${swift_build[@]}" --show-bin-path)/FastabSettings"
 SETTINGS_APP="${STAGING_BUNDLE}/Contents/Helpers/FastabSettings.app"
 mkdir -p "${SETTINGS_APP}/Contents/MacOS" "${SETTINGS_APP}/Contents/Resources"
 # Where collect-dsyms.sh looks.
 mkdir -p "${REPO_DIR}/target"
-dsymutil "$SETTINGS_BIN" -o "${REPO_DIR}/target/FastabSettings.dSYM"
+dsymutil "$SETTINGS_BIN" -o "${REPO_DIR}/target/FastabSettings-${FASTAB_ARCH}.dSYM"
 strip -o "${SETTINGS_APP}/Contents/MacOS/FastabSettings" "$SETTINGS_BIN"
 # The helpers' icon, which leaves out the pictures above 256 pixels.
 cp "${REPO_DIR}/crates/fastab_input_method/resources/product_icon.icns" "${SETTINGS_APP}/Contents/Resources/icon.icns"
@@ -402,15 +419,7 @@ cat > "${SETTINGS_APP}/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-while IFS= read -r -d '' binary; do
-  if file -b "$binary" | grep -q "Mach-O"; then
-    archs="$(lipo -archs "$binary")"
-    if [ "$archs" != "arm64" ]; then
-      echo "error: non-ARM64 binary in app bundle: $binary ($archs)" >&2
-      exit 1
-    fi
-  fi
-done < <(find "$STAGING_BUNDLE" -type f -print0)
+"${REPO_DIR}/scripts/verify-app-arch.sh" "$STAGING_BUNDLE" "$FASTAB_ARCH"
 
 # The Dock icon is icon.icns, made from assets/app-icon. A layered
 # icon catalog would replace that file on macOS 26 and was showing only
@@ -498,10 +507,7 @@ cp "${REPO_DIR}/crates/fastab_desktop/icons/icon.icns" "${RESOURCES_DIR}/icon.ic
 # ── 3. Ad-hoc code sign ───────────────────────────────────────────────────────
 # Release builds replace this with Developer ID signing in CI.
 info "Ad-hoc code signing..."
-codesign --force --deep --sign - "${FRAMEWORKS_DIR}/Sparkle.framework" 2>/dev/null || true
-codesign --force --deep --sign - "${IM_APP}" 2>/dev/null || true
-codesign --force --sign - "${SETTINGS_APP}" 2>/dev/null || true
-codesign --force --deep --sign - "${STAGING_BUNDLE}" 2>/dev/null || true
+"${REPO_DIR}/scripts/adhoc-sign-app.sh" "$STAGING_BUNDLE"
 
 ATOMIC_SWAP_HELPER="${BUILD_WORK_ROOT}/atomic-swap-darwin"
 /usr/bin/xcrun clang \

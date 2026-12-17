@@ -1,6 +1,10 @@
-name: Build ARM DMG
+name: Build DMGs
 
+# A tag publishes a release with one DMG each for Apple Silicon, Intel and both.
+# A manual run builds and packages the same three from any branch and keeps them
+# as an artifact of the run, without releasing anything.
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
@@ -12,10 +16,13 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   SPARKLE_VERSION: 2.9.3
+  # Asset names the updater looks for: Fastab-<version>-<arch>.dmg, then
+  # Fastab-<arch>.dmg (crates/fastab_desktop/src/update.rs).
+  RELEASE_ARCHS: arm64 x86_64 universal
 
 jobs:
-  build-arm-dmg:
-    name: Build ARM DMG
+  build-dmgs:
+    name: Build DMGs
     # The app icon is the committed icon.icns. This runner stays on macOS 26
     # so the rest of the app build matches the current Xcode.
     runs-on: macos-26
@@ -135,7 +142,7 @@ jobs:
       - name: Set up Rust
         run: |
           rustup show
-          rustup target add aarch64-apple-darwin
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -186,7 +193,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
-      - name: Build app bundle
+      - name: Build app bundles
         env:
           SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
           SPARKLE_CAPABLE: ${{ steps.caps.outputs.sparkle }}
@@ -199,35 +206,36 @@ jobs:
           else
             export SPARKLE_AUTOMATIC_CHECKS=false
           fi
-          ./scripts/build-app.sh
-          ./scripts/assert-no-runtime-js.sh "build/Fastab.app/Contents/Resources"
+          rm -rf build/release
+          for arch in arm64 x86_64; do
+            FASTAB_ARCH="$arch" ./scripts/build-app.sh
+            mkdir -p "build/release/$arch"
+            mv build/Fastab.app "build/release/$arch/Fastab.app"
+            # The second build ships the spec IR the first one compiled.
+            export FASTAB_REUSE_SPECS_IR=1
+          done
+          ./scripts/merge-universal-app.sh \
+            build/release/arm64/Fastab.app \
+            build/release/x86_64/Fastab.app \
+            build/release/universal/Fastab.app
 
-      - name: Verify built app version and display name
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Verify built apps
         run: |
           set -euo pipefail
-          plist="build/Fastab.app/Contents/Info.plist"
-          tag_version="${GITHUB_REF_NAME#v}"
-          short_version="$(plutil -extract CFBundleShortVersionString raw -o - "$plist")"
-          bundle_version="$(plutil -extract CFBundleVersion raw -o - "$plist")"
-          if [ "$short_version" != "$tag_version" ] || [ "$bundle_version" != "$tag_version" ]; then
-            echo "Built app version ($short_version, $bundle_version) does not match release tag $GITHUB_REF_NAME." >&2
-            exit 1
+          version="$(awk -F '"' '/^\[workspace\.package\]$/{in_workspace=1;next} /^\[/{in_workspace=0} in_workspace && /^version = "/{print $2;exit}' Cargo.toml)"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          for arch in $RELEASE_ARCHS; do
+            ./scripts/verify-release-app.sh "build/release/$arch/Fastab.app" "$version" "$arch"
+          done
+          # The Intel code has only been compiled here, so at least start it.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            for arch in x86_64 universal; do
+              arch -x86_64 "build/release/$arch/Fastab.app/Contents/MacOS/ftab" --version
+            done
+          else
+            echo "::warning::No Rosetta on this runner; the Intel binaries were not started."
           fi
-          test "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = "app.fastab"
-          test "$(plutil -extract CFBundleExecutable raw -o - "$plist")" = "fastab"
-          test "$(plutil -extract LSEnvironment.MallocSpaceEfficient raw -o - "$plist")" = "1"
-          test "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" = "13.0"
-          settings="build/Fastab.app/Contents/Helpers/FastabSettings.app"
-          test -x "$settings/Contents/MacOS/FastabSettings"
-          test "$(plutil -extract CFBundleIdentifier raw -o - "$settings/Contents/Info.plist")" = "app.fastab.settings"
-          test "$(plutil -extract CFBundleShortVersionString raw -o - "$settings/Contents/Info.plist")" = "$tag_version"
-          test "$(plutil -extract CFBundleName raw -o - "$plist")" = "Fastab"
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" = "Fastab"
-          test "$(plutil -extract CFBundleDevelopmentRegion raw -o - "$plist")" = "en"
-          names="build/Fastab.app/Contents/Resources/en.lproj/InfoPlist.strings"
-          test "$(plutil -extract CFBundleName raw -o - "$names")" = "Fastab"
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$names")" = "Fastab"
+          "build/release/universal/Fastab.app/Contents/MacOS/ftab" --version
 
       - name: Collect dSYMs
         if: startsWith(github.ref, 'refs/tags/')
@@ -235,16 +243,20 @@ jobs:
           set -euo pipefail
           # Symbols are worth having, not worth blocking a release for: a
           # missing dSYM is reported and the run keeps none.
-          # Signing does not change the UUIDs these are matched by.
-          if ! ./scripts/collect-dsyms.sh dist/dSYMs \
-            build/Fastab.app/Contents/MacOS/fastab \
-            build/Fastab.app/Contents/MacOS/ftab \
-            build/Fastab.app/Contents/MacOS/fterm \
-            build/Fastab.app/Contents/Helpers/FastabSettings.app/Contents/MacOS/FastabSettings \
-            build/Fastab.app/Contents/Helpers/FastabInputMethod.app/Contents/MacOS/fastab_input_method; then
-            rm -rf dist/dSYMs
-            echo "::warning::No dSYMs for this release; see the error above."
-          fi
+          # Signing does not change the UUIDs these are matched by, and the
+          # universal app holds the same two builds.
+          for arch in arm64 x86_64; do
+            app="build/release/$arch/Fastab.app/Contents"
+            if ! ./scripts/collect-dsyms.sh "dist/dSYMs/$arch" \
+              "$app/MacOS/fastab" \
+              "$app/MacOS/ftab" \
+              "$app/MacOS/fterm" \
+              "$app/Helpers/FastabSettings.app/Contents/MacOS/FastabSettings" \
+              "$app/Helpers/FastabInputMethod.app/Contents/MacOS/fastab_input_method"; then
+              rm -rf "dist/dSYMs/$arch"
+              echo "::warning::No $arch dSYMs for this release; see the error above."
+            fi
+          done
 
       # Debug symbols are for us, not for users: they stay a workflow artifact
       # of this run and never become a release asset. Download them from the
@@ -253,34 +265,40 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v7
         with:
-          name: Fastab-${{ github.ref_name }}-arm64-dSYMs
+          name: Fastab-${{ github.ref_name }}-dSYMs
           path: dist/dSYMs/
           retention-days: 90
           if-no-files-found: warn
 
-      - name: Sign app bundle
+      - name: Sign app bundles
         if: startsWith(github.ref, 'refs/tags/') && steps.caps.outputs.signing == 'true'
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: ./scripts/sign-macos-app.sh
+        run: |
+          for arch in $RELEASE_ARCHS; do
+            ./scripts/sign-macos-app.sh "build/release/$arch/Fastab.app"
+          done
 
-      - name: Package ARM DMG
-        if: startsWith(github.ref, 'refs/tags/')
-        run: ./scripts/make-dmg.sh dist/Fastab-arm64.dmg
+      - name: Package DMGs
+        run: |
+          for arch in $RELEASE_ARCHS; do
+            ./scripts/make-dmg.sh "dist/Fastab-$arch.dmg" "$arch" "build/release/$arch/Fastab.app"
+          done
 
-      - name: Verify bundled license payload
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Verify packaged apps
         run: |
           set -euo pipefail
-          MOUNT_DIR="$(mktemp -d)"
-          hdiutil attach dist/Fastab-arm64.dmg -readonly -nobrowse -mountpoint "$MOUNT_DIR" >/dev/null
-          trap 'hdiutil detach "$MOUNT_DIR" >/dev/null || true' EXIT
-          ./scripts/verify-license-bundle.sh "$MOUNT_DIR/Fastab.app"
-          names="$MOUNT_DIR/Fastab.app/Contents/Resources/en.lproj/InfoPlist.strings"
-          test "$(plutil -extract CFBundleDisplayName raw -o - "$names")" = "Fastab"
-          test ! -e "$MOUNT_DIR/Licenses"
+          for arch in $RELEASE_ARCHS; do
+            MOUNT_DIR="$(mktemp -d)"
+            hdiutil attach "dist/Fastab-$arch.dmg" -readonly -nobrowse -mountpoint "$MOUNT_DIR" >/dev/null
+            trap 'hdiutil detach "$MOUNT_DIR" >/dev/null || true' EXIT
+            ./scripts/verify-release-app.sh "$MOUNT_DIR/Fastab.app" "$APP_VERSION" "$arch"
+            test ! -e "$MOUNT_DIR/Licenses"
+            hdiutil detach "$MOUNT_DIR" >/dev/null
+            trap - EXIT
+          done
 
-      - name: Notarize DMG
+      - name: Notarize DMGs
         if: startsWith(github.ref, 'refs/tags/') && steps.caps.outputs.notarize == 'true'
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -291,14 +309,17 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: ./scripts/notarize-dmg.sh dist/Fastab-arm64.dmg
+        run: |
+          for arch in $RELEASE_ARCHS; do
+            ./scripts/notarize-dmg.sh "dist/Fastab-$arch.dmg"
+          done
 
-      - name: Copy versioned DMG
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Copy versioned DMGs
         run: |
           set -euo pipefail
-          APP_VERSION="${GITHUB_REF_NAME#v}"
-          cp dist/Fastab-arm64.dmg "dist/Fastab-${APP_VERSION}-arm64.dmg"
+          for arch in $RELEASE_ARCHS; do
+            cp "dist/Fastab-$arch.dmg" "dist/Fastab-${APP_VERSION}-$arch.dmg"
+          done
 
       - name: Prepare Sparkle archives
         if: startsWith(github.ref, 'refs/tags/') && steps.caps.outputs.sparkle == 'true'
@@ -413,8 +434,10 @@ jobs:
         run: |
           set -euo pipefail
           APP_VERSION="${GITHUB_REF_NAME#v}"
-          test -f dist/Fastab-arm64.dmg
-          test -f "dist/Fastab-${APP_VERSION}-arm64.dmg"
+          for arch in $RELEASE_ARCHS; do
+            test -f "dist/Fastab-$arch.dmg"
+            test -f "dist/Fastab-${APP_VERSION}-$arch.dmg"
+          done
 
           if [ "$SPARKLE_ENABLED" != "true" ]; then
             echo "Sparkle secrets are absent; skipping appcast verification."
@@ -477,7 +500,7 @@ jobs:
             printf '\n### What'\''s new\n\n'
             cat dist/changelog-notes.md
             printf '\n---\n\n### 安装说明\n\n'
-            printf '%s\n' "1. 下载 \`Fastab-arm64.dmg\`，打开后将 **Fastab** 拖入「应用程序」文件夹。"
+            printf '%s\n' "1. 下载适合你的 Mac 的 DMG：Apple 芯片用 \`Fastab-arm64.dmg\`，Intel 用 \`Fastab-x86_64.dmg\`；\`Fastab-universal.dmg\` 两种都能用，体积更大。打开后将 **Fastab** 拖入「应用程序」文件夹。"
             if [ "$SIGNING" = "true" ]; then
               cat <<'EOF'
           2. 启动 **Fastab**，打开设置并点击**授予权限**。按引导在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制与数据访问」）中完成授权。输入法集成为可选项，可在设置的「权限」页按需启用。
@@ -497,15 +520,15 @@ jobs:
             fi
             printf '\n'
             if [ "$SIGNING" = "true" ] && [ "$NOTARIZE" = "true" ]; then
-              printf '%s\n' "此 DMG 已通过 Developer ID 签名并完成 Apple 公证。"
+              printf '%s\n' "这些 DMG 已通过 Developer ID 签名并完成 Apple 公证。"
             elif [ "$SIGNING" = "true" ]; then
-              printf '%s\n' "此 DMG 已使用 Developer ID 签名（未配置公证密钥）。"
+              printf '%s\n' "这些 DMG 已使用 Developer ID 签名（未配置公证密钥）。"
             else
-              printf '%s\n' "此 DMG 为 ad-hoc 签名且未公证，需先清除隔离属性后打开。"
+              printf '%s\n' "这些 DMG 为 ad-hoc 签名且未公证，需先清除隔离属性后打开。"
             fi
 
             printf '\n### Install\n\n'
-            printf '%s\n' "1. Download \`Fastab-arm64.dmg\`, open it, and drag **Fastab** to Applications."
+            printf '%s\n' "1. Download the DMG for your Mac: \`Fastab-arm64.dmg\` for Apple silicon, \`Fastab-x86_64.dmg\` for Intel, or the larger \`Fastab-universal.dmg\`, which runs on both. Open it and drag **Fastab** to Applications."
             if [ "$SIGNING" = "true" ]; then
               cat <<'EOF'
           2. Launch **Fastab**, open Fastab Settings, and click **Grant**. Follow the guide in System Settings -> Privacy & Security -> Device Control and Data Access (named Accessibility on macOS 26 and earlier). The input method is optional and can be enabled in Settings -> Permissions.
@@ -525,23 +548,22 @@ jobs:
             fi
             printf '\n'
             if [ "$SIGNING" = "true" ] && [ "$NOTARIZE" = "true" ]; then
-              printf '%s\n' "This DMG is Developer ID signed and notarized."
+              printf '%s\n' "These DMGs are Developer ID signed and notarized."
             elif [ "$SIGNING" = "true" ]; then
-              printf '%s\n' "This DMG is Developer ID signed, but notarization secrets were not configured."
+              printf '%s\n' "These DMGs are Developer ID signed, but notarization secrets were not configured."
             else
-              printf '%s\n' "This DMG is ad-hoc signed and is not notarized. Gatekeeper will block it until the quarantine flag is cleared."
+              printf '%s\n' "These DMGs are ad-hoc signed and not notarized. Gatekeeper will block the app until the quarantine flag is cleared."
             fi
           } > dist/release-notes.md
 
       - name: Stage release assets
-        if: startsWith(github.ref, 'refs/tags/')
         run: |
           set -euo pipefail
-          APP_VERSION="${GITHUB_REF_NAME#v}"
           rm -rf dist/upload
           mkdir -p dist/upload
-          cp dist/Fastab-arm64.dmg dist/upload/
-          cp "dist/Fastab-${APP_VERSION}-arm64.dmg" dist/upload/
+          for arch in $RELEASE_ARCHS; do
+            cp "dist/Fastab-$arch.dmg" "dist/Fastab-${APP_VERSION}-$arch.dmg" dist/upload/
+          done
           if [ -f dist/sparkle/appcast.xml ]; then
             cp dist/sparkle/appcast.xml dist/upload/
           fi
@@ -550,14 +572,14 @@ jobs:
           fi
 
       - name: Upload build artifact
-        if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v7
         with:
-          name: Fastab-arm64
+          name: Fastab-dmgs
           path: dist/upload/*
           if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
-      - name: Attach DMG to GitHub Release
+      - name: Attach DMGs to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
@@ -567,7 +589,7 @@ jobs:
           body_path: dist/release-notes.md
 
       - name: Send Telegram notification
-        if: always() && env.TELEGRAM_BOT_TOKEN != ''
+        if: always() && startsWith(github.ref, 'refs/tags/') && env.TELEGRAM_BOT_TOKEN != ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

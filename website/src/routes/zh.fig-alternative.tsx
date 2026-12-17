@@ -12,7 +12,7 @@ import { SeoJsonLd, guideSchema, pageHead } from "../seo.tsx";
 
 const TITLE = "开源、本地运行的 macOS Fig 替代方案 — Fastab";
 const DESCRIPTION =
-  "Fastab 是免费、开源、完全本地运行的 Fig 风格终端自动补全工具，支持 Apple Silicon Mac 上的 zsh、bash 和 fish。";
+  "Fastab 是免费、开源、完全本地运行的 Fig 风格终端自动补全工具，支持 Mac 上的 zsh、bash 和 fish。";
 const ALTERNATES = [
   { locale: "en" as const, path: "/fig-alternative" },
   { locale: "zh-CN" as const, path: "/zh/fig-alternative" },
@@ -89,7 +89,7 @@ function ZhFigAlternativePage() {
                 ["云端账号", "不需要"],
                 ["AI 或云端补全", "无"],
                 ["源代码", "开源"],
-                ["发布版本", "Apple Silicon / ARM64"],
+                ["发布版本", "Apple 芯片、Intel、通用版"],
                 ["许可证", "MIT"],
               ].map(([label, value]) => (
                 <tr
@@ -108,8 +108,7 @@ function ZhFigAlternativePage() {
 
         <h2 className={GUIDE_HEADING}>适合哪些人</h2>
         <p className={GUIDE_PARAGRAPH}>
-          如果你需要结构化命令建议，偏好本地软件，使用 Apple Silicon
-          Mac，且不想把终端聊天助手与自动补全捆绑在一起，Fastab
+          如果你需要结构化命令建议，偏好本地软件，且不想把终端聊天助手与自动补全捆绑在一起，Fastab
           会很合适。
         </p>
         <p>

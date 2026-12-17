@@ -367,7 +367,7 @@ jobs:
     name: Release smoke & perf
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
 
@@ -380,7 +380,9 @@ jobs:
         run: brew install protobuf
 
       - name: Set up Rust
-        run: rustup show
+        run: |
+          rustup show
+          rustup target add x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -418,6 +420,16 @@ jobs:
       # example probes below reuse the same `fastab_util` / `fastab_engine` rlibs.
       - name: Build release binaries (dist profile)
         run: cargo build --locked --profile dist -p fastab_desktop -p fastab_term -p fastab_cli -p fastab_input_method
+
+      # The Intel half of a release is cross-compiled by release.yml. Building it
+      # here too keeps it in the cache that workflow restores.
+      - name: Build Intel release binaries (dist profile)
+        run: cargo build --locked --profile dist --target x86_64-apple-darwin -p fastab_desktop -p fastab_term -p fastab_cli -p fastab_input_method
+
+      # Objective-C passes structs differently on Intel, and no runner of ours
+      # has that CPU. Rosetta runs the crates that make those calls.
+      - name: Test the AppKit crates as Intel code
+        run: cargo test --locked --target x86_64-apple-darwin -p fastab_overlay -p macos-utils -p fastab_hitoolbox
 
       # This is the shipped configuration (strip = "symbols", all four packages
       # in one build), so check here that it still leaves a dSYM per binary

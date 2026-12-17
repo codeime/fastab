@@ -78,6 +78,26 @@ test("parseArguments rejects duplicate and unsafe profile/snapshot options", () 
     parseArguments(["--snapshot", snapshot, "--profile", "dist"]),
     { profile: "dist", snapshot: resolve(snapshot) },
   );
+  assert.deepEqual(
+    parseArguments([
+      "--profile",
+      "dist",
+      "--snapshot",
+      snapshot,
+      "--target",
+      "x86_64-apple-darwin",
+    ]),
+    { profile: "dist", snapshot: resolve(snapshot), target: "x86_64-apple-darwin" },
+  );
+  assert.throws(
+    () =>
+      parseArguments(["--profile", "dist", "--snapshot", snapshot, "--target", "--release"]),
+    /cargo target is not a target triple/,
+  );
+  assert.throws(
+    () => parseArguments(["--profile", "dist", "--target", "x86_64-apple-darwin"]),
+    /usage: build-spec-inputs.mjs --profile/,
+  );
   assert.throws(
     () =>
       parseArguments([

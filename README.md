@@ -43,7 +43,7 @@ nothing.** See the [Privacy page](https://fastab.app/privacy-policy).
   <img src="./.github/media/screenshot.png" alt="Fastab autocomplete in action">
 </p>
 
-> **Platform:** macOS only. The published DMG is Apple Silicon / ARM64 only.
+> **Platform:** macOS only. DMGs are published for Apple silicon, Intel, and both in one.
 
 ## Native
 
@@ -70,14 +70,19 @@ a named Rust adapter at build time too.
 
 ### Download the DMG
 
-Native builds are the Apple Silicon DMGs from this repository:
+Pick the one for your Mac. They need macOS 13 or later:
 
-[Download latest DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-arm64.dmg) ·
-[All releases](https://github.com/codeime/fastab/releases)
+| Mac | DMG |
+| --- | --- |
+| Apple silicon (M1 and later) | [Fastab-arm64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-arm64.dmg) |
+| Intel | [Fastab-x86_64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-x86_64.dmg) |
+| Either one, about twice the size | [Fastab-universal.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-universal.dmg) |
+
+Updates from inside the app fetch the same kind again. See [all releases](https://github.com/codeime/fastab/releases).
 
 Then:
 
-1. Open `Fastab-arm64.dmg`.
+1. Open the DMG.
 2. Drag **Fastab.app** into `/Applications`.
 3. **Current builds are not Developer ID signed.** After copying the app, clear Gatekeeper quarantine once, or macOS will block launch:
 

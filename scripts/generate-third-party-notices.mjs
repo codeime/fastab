@@ -144,7 +144,7 @@ function componentFromPackage(packageDir, overrides = {}) {
   };
 }
 
-function rustComponents() {
+function rustRuntimePackages(target) {
   const metadata = JSON.parse(
     command("cargo", [
       "metadata",
@@ -152,7 +152,7 @@ function rustComponents() {
       "--format-version",
       "1",
       "--filter-platform",
-      "aarch64-apple-darwin",
+      target,
     ]),
   );
   const packages = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
@@ -175,8 +175,18 @@ function rustComponents() {
     }
   }
 
-  return [...visited]
-    .map((id) => packages.get(id))
+  return [...visited].map((id) => packages.get(id));
+}
+
+function rustComponents() {
+  // Releases come for both CPUs, so cover what either one links.
+  const components = new Map(
+    ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+      .flatMap(rustRuntimePackages)
+      .map((pkg) => [pkg.id, pkg]),
+  );
+
+  return [...components.values()]
     .filter(
       (pkg) =>
         pkg && (pkg.source !== null || localThirdPartyCrates.has(pkg.name)),

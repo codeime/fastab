@@ -56,7 +56,7 @@ export const homeCopyEn: HomeCopy = {
 
   ctaHeading: "Stop memorizing flags",
   ctaSubheading: "Let your terminal remember them for you",
-  ctaFootnote: "Requires macOS 12+ · Apple Silicon (ARM64) · MIT",
+  ctaFootnote: "Requires macOS 13+ · Apple silicon or Intel · MIT",
   ctaTagline: "Fastab · local terminal autocomplete",
 
   features,
@@ -71,11 +71,11 @@ export const docsCopyEn: DocsCopy = {
   eyebrow: "Documentation",
   heading: "Install it, wire up your terminal, keep it working.",
   intro:
-    "Everything Fastab needs from you is on this page — the Native ARM64 DMG, one macOS permission, and a support list so you know which path your terminal takes.",
+    "Everything Fastab needs from you is on this page — the native DMG, one macOS permission, and a support list so you know which path your terminal takes.",
   quickStart: "Quick start",
   installGuideCta: "Full install guide",
   downloadCta: "Download DMG",
-  requirements: "macOS 12+ · Apple Silicon (ARM64)",
+  requirements: "macOS 13+ · Apple silicon or Intel",
   terminalColumn: "Terminal",
   trackingColumn: "Cursor tracking",
   notesColumn: "Notes",

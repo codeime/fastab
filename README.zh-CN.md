@@ -41,7 +41,7 @@ Mac。**本 fork 已关闭全部遥测，不采集任何数据。** 详见[隐�
   <img src="./.github/media/screenshot.png" alt="Fastab 自动补全效果">
 </p>
 
-> **平台：** 仅支持 macOS。当前发布的 DMG 仅支持 Apple Silicon / ARM64。
+> **平台：** 仅支持 macOS。DMG 分为 Apple 芯片版、Intel 版和通用版。
 
 ## Native
 
@@ -67,14 +67,19 @@ spec hook（`postProcess`、`script`、`custom`、`generateSpec`）同样在构�
 
 ### 下载 DMG
 
-Native 构建是本仓库的 Apple Silicon DMG：
+按你的 Mac 选择，需要 macOS 13 或更高版本：
 
-[下载最新版 DMG](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-arm64.dmg) ·
-[所有 Releases](https://github.com/codeime/fastab/releases)
+| Mac | DMG |
+| --- | --- |
+| Apple 芯片（M1 及以后） | [Fastab-arm64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-arm64.dmg) |
+| Intel | [Fastab-x86_64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-x86_64.dmg) |
+| 两种都能用，体积约为两倍 | [Fastab-universal.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.6/Fastab-universal.dmg) |
+
+之后在应用内更新，会继续下载同一种安装包。另见[所有 Releases](https://github.com/codeime/fastab/releases)。
 
 然后：
 
-1. 打开 `Fastab-arm64.dmg`。
+1. 打开 DMG。
 2. 把 **Fastab.app** 拖到 `/Applications`。
 3. **当前构建未做 Developer ID 签名。** 拷贝完成后先清一次隔离属性，否则 macOS 会拦截启动：
 

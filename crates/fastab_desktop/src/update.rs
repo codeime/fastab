@@ -2,8 +2,8 @@
 //!
 //! Queries the GitHub Releases API for `codeime/fastab`, selects the
 //! highest published version (including prereleases when the running build is
-//! itself a prerelease), downloads the ARM64 DMG with streaming progress,
-//! verifies its bundle ID, version, and code signature, strips quarantine,
+//! itself a prerelease), downloads the DMG for this Mac's CPU with streaming
+//! progress, verifies its bundle ID, version, CPU, and code signature, strips quarantine,
 //! preserves a live IME helper when its `FastabCodeDigest` is unchanged, and
 //! atomically swaps the `.app` bundle after the app exits.
 
@@ -80,6 +80,113 @@ impl StagedApp {
     pub fn cleanup(&self) {
         let _ = std::fs::remove_dir_all(&self.staging_dir);
     }
+}
+
+/// Which CPUs a Fastab package is for. Each release carries one DMG per value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageArch {
+    Arm64,
+    X86_64,
+    Universal,
+}
+
+impl PackageArch {
+    /// The spelling in asset names, set by `RELEASE_ARCHS` in `release.yml`.
+    fn asset_suffix(self) -> &'static str {
+        match self {
+            Self::Arm64 => "arm64",
+            Self::X86_64 => "x86_64",
+            Self::Universal => "universal",
+        }
+    }
+}
+
+/// The packages this install may update to, best first. A universal install
+/// stays universal; any other follows the CPU of the Mac, so an Intel build
+/// that runs under Rosetta moves to the native one. The second choice covers a
+/// release that lacks the first. A package this CPU cannot run is never listed.
+fn package_preference(host_is_arm64: bool, installed_is_universal: bool) -> [PackageArch; 2] {
+    let native = if host_is_arm64 {
+        PackageArch::Arm64
+    } else {
+        PackageArch::X86_64
+    };
+    if installed_is_universal {
+        [PackageArch::Universal, native]
+    } else {
+        [native, PackageArch::Universal]
+    }
+}
+
+/// Whether this Mac has Apple silicon, also when asked by an Intel build that
+/// runs under Rosetta.
+fn host_is_arm64() -> bool {
+    cfg!(target_arch = "aarch64") || runs_under_rosetta()
+}
+
+#[cfg(target_os = "macos")]
+fn runs_under_rosetta() -> bool {
+    let mut translated: libc::c_int = 0;
+    let mut size = std::mem::size_of_val(&translated);
+    // SAFETY: the name is NUL-terminated, and `translated` and `size` describe
+    // a writable buffer of that size. An Intel Mac has no such name and fails.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            (&raw mut translated).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    status == 0 && translated == 1
+}
+
+#[cfg(not(target_os = "macos"))]
+fn runs_under_rosetta() -> bool {
+    false
+}
+
+/// The CPUs an executable holds code for, as `(arm64, x86_64)`.
+fn executable_archs(path: &std::path::Path) -> std::io::Result<(bool, bool)> {
+    use std::io::Read as _;
+
+    let mut header = Vec::new();
+    std::fs::File::open(path)?.take(4096).read_to_end(&mut header)?;
+    Ok(mach_o_archs(&header))
+}
+
+/// Reads the CPU types off the start of a Mach-O file. `lipo` would tell, but
+/// it only exists on a Mac with the developer tools.
+fn mach_o_archs(header: &[u8]) -> (bool, bool) {
+    const FAT_MAGIC: [u8; 4] = 0xcafe_babe_u32.to_be_bytes();
+    const MAGIC_64: [u8; 4] = 0xfeed_facf_u32.to_le_bytes();
+    const FAT_ARCH_SIZE: usize = 20;
+    const CPU_ARM64: u32 = 0x0100_000c;
+    const CPU_X86_64: u32 = 0x0100_0007;
+
+    let word = |offset: usize| -> Option<[u8; 4]> { header.get(offset..offset + 4)?.try_into().ok() };
+    let cpus: Vec<u32> = match word(0) {
+        Some(MAGIC_64) => word(4).map(u32::from_le_bytes).into_iter().collect(),
+        Some(FAT_MAGIC) => {
+            let count = word(4).map_or(0, u32::from_be_bytes) as usize;
+            (0..count)
+                .map_while(|index| word(8 + index * FAT_ARCH_SIZE))
+                .map(u32::from_be_bytes)
+                .collect()
+        },
+        _ => Vec::new(),
+    };
+    (cpus.contains(&CPU_ARM64), cpus.contains(&CPU_X86_64))
+}
+
+/// What the running install may update to; see [`package_preference`].
+fn current_package_preference() -> [PackageArch; 2] {
+    let installed_is_universal = fastab_util::current_exe_origin()
+        .ok()
+        .and_then(|exe| executable_archs(&exe).ok())
+        == Some((true, true));
+    package_preference(host_is_arm64(), installed_is_universal)
 }
 
 /// Version string of the running build (e.g. `"0.0.27"` or `"0.0.27-beta.4"`).
@@ -189,8 +296,12 @@ pub fn is_check_due() -> bool {
 }
 
 /// Picks the highest published release from GitHub's `/releases` JSON array
-/// that has a downloadable macOS ARM64 asset (`.dmg` or `.zip`).
-pub fn select_highest_release(releases: &[serde_json::Value], include_prereleases: bool) -> Option<ReleaseInfo> {
+/// that has a DMG for one of `packages`.
+pub fn select_highest_release(
+    releases: &[serde_json::Value],
+    include_prereleases: bool,
+    packages: &[PackageArch],
+) -> Option<ReleaseInfo> {
     let mut best: Option<ReleaseInfo> = None;
 
     for item in releases {
@@ -215,7 +326,7 @@ pub fn select_highest_release(releases: &[serde_json::Value], include_prerelease
             continue;
         };
 
-        let Some((asset_name, download_url, size)) = pick_macos_asset(assets, version) else {
+        let Some((asset_name, download_url, size)) = pick_macos_asset(assets, version, packages) else {
             continue;
         };
 
@@ -243,45 +354,26 @@ pub fn select_highest_release(releases: &[serde_json::Value], include_prerelease
     best
 }
 
-fn pick_macos_asset(assets: &[serde_json::Value], version: &str) -> Option<(String, String, u64)> {
-    let versioned_dmg = format!("Fastab-{version}-arm64.dmg");
-    let extract = |asset: &serde_json::Value| -> Option<(String, String, u64)> {
-        let name = asset.get("name")?.as_str()?;
-        let url = asset.get("browser_download_url")?.as_str()?;
-        let size = asset.get("size").and_then(serde_json::Value::as_u64).unwrap_or(0);
-        Some((name.to_string(), url.to_string(), size))
-    };
-
-    // 1. Prefer versioned ARM64 DMG
-    if let Some(found) = assets
+/// The first of `packages` the release has, by its versioned name or by the
+/// stable one. Only exact names count: the repository also holds Easy Complete's
+/// v3.0.0 betas, which are another product with a higher version.
+fn pick_macos_asset(
+    assets: &[serde_json::Value],
+    version: &str,
+    packages: &[PackageArch],
+) -> Option<(String, String, u64)> {
+    packages
         .iter()
-        .find(|a| a.get("name").and_then(serde_json::Value::as_str) == Some(versioned_dmg.as_str()))
-        .and_then(extract)
-    {
-        return Some(found);
-    }
-    // 2. Fallback to unversioned ARM64 DMG
-    if let Some(found) = assets
-        .iter()
-        .find(|a| a.get("name").and_then(serde_json::Value::as_str) == Some("Fastab-arm64.dmg"))
-        .and_then(extract)
-    {
-        return Some(found);
-    }
-    // 3. Fallback to any other Fastab macOS / arm64 .dmg or .zip. The repository also holds
-    //    Easy Complete's v3.0.0 betas, which are another product with a higher version.
-    assets
-        .iter()
-        .find(|a| {
-            let Some(name) = a.get("name").and_then(serde_json::Value::as_str) else {
-                return false;
-            };
-            let lower = name.to_ascii_lowercase();
-            lower.starts_with("fastab")
-                && (lower.ends_with(".dmg") || lower.ends_with(".zip"))
-                && (lower.contains("arm64") || lower.contains("macos"))
+        .map(|package| package.asset_suffix())
+        .flat_map(|arch| [format!("Fastab-{version}-{arch}.dmg"), format!("Fastab-{arch}.dmg")])
+        .find_map(|name| {
+            let asset = assets
+                .iter()
+                .find(|asset| asset.get("name").and_then(serde_json::Value::as_str) == Some(name.as_str()))?;
+            let url = asset.get("browser_download_url")?.as_str()?.to_string();
+            let size = asset.get("size").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            Some((name, url, size))
         })
-        .and_then(extract)
 }
 
 /// Extracts concise bullet points from a GitHub Release body.
@@ -353,7 +445,7 @@ pub async fn fetch_latest_release() -> Result<ReleaseInfo, String> {
     .map_err(|err| err.to_string())??;
     let list: Vec<serde_json::Value> = serde_json::from_slice(&body).map_err(|err| err.to_string())?;
     let include_pre = current_is_prerelease();
-    select_highest_release(&list, include_pre)
+    select_highest_release(&list, include_pre, &current_package_preference())
         .ok_or_else(|| format!("No downloadable macOS release found for {GITHUB_REPO_NAME}"))
 }
 
@@ -389,7 +481,7 @@ pub fn can_replace_current_app() -> Option<PathBuf> {
     None
 }
 
-/// Downloads `release`, unpacks it (DMG or ZIP), verifies bundle ID, version,
+/// Downloads `release`, unpacks it, verifies bundle ID, version, CPU,
 /// and code signature, clears quarantine, and checks whether the bundled IME
 /// code digest changed.
 #[cfg(target_os = "macos")]
@@ -465,59 +557,37 @@ fn unpack_and_verify(
     expected_version: &str,
 ) -> Result<StagedApp, String> {
     let staged_app = staging_dir.join("Fastab.app");
-    let lower = archive
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    if lower.ends_with(".dmg") {
-        let mount_dir = staging_dir.join("mount");
-        std::fs::create_dir_all(&mount_dir).map_err(|e| format!("Failed to create mount point: {e}"))?;
-        let attach_ok = run_tool(
-            "/usr/bin/hdiutil",
-            &[
-                "attach",
-                archive.to_string_lossy().as_ref(),
-                "-readonly",
-                "-nobrowse",
-                "-mountpoint",
-                mount_dir.to_string_lossy().as_ref(),
-            ],
-        );
-        if !attach_ok {
-            return Err("Failed to mount update disk image".to_string());
-        }
-        let mounted_app = mount_dir.join("Fastab.app");
-        let copy_ok = mounted_app.is_dir()
-            && run_tool(
-                "/usr/bin/ditto",
-                &[
-                    mounted_app.to_string_lossy().as_ref(),
-                    staged_app.to_string_lossy().as_ref(),
-                ],
-            );
-        let _ = run_tool(
-            "/usr/bin/hdiutil",
-            &["detach", mount_dir.to_string_lossy().as_ref(), "-force"],
-        );
-        if !copy_ok {
-            return Err("Failed to extract Fastab.app from disk image".to_string());
-        }
-    } else if lower.ends_with(".zip") {
-        if !run_tool(
+    let mount_dir = staging_dir.join("mount");
+    std::fs::create_dir_all(&mount_dir).map_err(|e| format!("Failed to create mount point: {e}"))?;
+    let attach_ok = run_tool(
+        "/usr/bin/hdiutil",
+        &[
+            "attach",
+            archive.to_string_lossy().as_ref(),
+            "-readonly",
+            "-nobrowse",
+            "-mountpoint",
+            mount_dir.to_string_lossy().as_ref(),
+        ],
+    );
+    if !attach_ok {
+        return Err("Failed to mount update disk image".to_string());
+    }
+    let mounted_app = mount_dir.join("Fastab.app");
+    let copy_ok = mounted_app.is_dir()
+        && run_tool(
             "/usr/bin/ditto",
             &[
-                "-x",
-                "-k",
-                archive.to_string_lossy().as_ref(),
-                staging_dir.to_string_lossy().as_ref(),
+                mounted_app.to_string_lossy().as_ref(),
+                staged_app.to_string_lossy().as_ref(),
             ],
-        ) {
-            return Err("Failed to extract update archive".to_string());
-        }
-    } else {
-        return Err("Unsupported update archive format".to_string());
+        );
+    let _ = run_tool(
+        "/usr/bin/hdiutil",
+        &["detach", mount_dir.to_string_lossy().as_ref(), "-force"],
+    );
+    if !copy_ok {
+        return Err("Failed to extract Fastab.app from disk image".to_string());
     }
 
     let _ = std::fs::remove_file(archive);
@@ -541,6 +611,15 @@ fn unpack_and_verify(
         if !meets_minimum_os(&minimum, os.major() as i64, os.minor() as i64) {
             return Err(format!("This version needs macOS {minimum} or later"));
         }
+    }
+
+    // The asset name says which CPU it is for; make sure before the app that
+    // runs is replaced by one that cannot.
+    let (arm64, x86_64) = executable_archs(&staged_app.join("Contents/MacOS/fastab"))
+        .map_err(|err| format!("Could not read the downloaded app: {err}"))?;
+    let runs_here = if host_is_arm64() { arm64 } else { x86_64 };
+    if !runs_here {
+        return Err("Downloaded app was built for another kind of Mac".to_string());
     }
 
     // Verify code signature (passes for both Developer ID and ad-hoc signed builds).
@@ -796,11 +875,11 @@ mod tests {
             }),
         ];
 
-        let stable = select_highest_release(&list, false).expect("stable release");
+        let stable = select_highest_release(&list, false, &[PackageArch::Arm64]).expect("stable release");
         assert_eq!(stable.version, "0.0.27");
         assert_eq!(stable.asset_name, "Fastab-arm64.dmg");
 
-        let beta = select_highest_release(&list, true).expect("beta release");
+        let beta = select_highest_release(&list, true, &[PackageArch::Arm64]).expect("beta release");
         assert_eq!(beta.version, "0.0.28-beta.1");
         assert_eq!(beta.asset_name, "Fastab-0.0.28-beta.1-arm64.dmg");
     }
@@ -820,8 +899,85 @@ mod tests {
             release("v3.0.0-beta.15", "Easy-Complete-3.0.0-beta.15-arm64.dmg"),
             release("v2.0.0-beta.1", "Fastab-2.0.0-beta.1-arm64.dmg"),
         ];
-        let best = select_highest_release(&list, true).expect("a Fastab release");
+        let best = select_highest_release(&list, true, &[PackageArch::Arm64]).expect("a Fastab release");
         assert_eq!(best.version, "2.0.0-beta.1");
+    }
+
+    fn release_with(tag: &str, assets: &[&str]) -> serde_json::Value {
+        let assets: Vec<_> = assets
+            .iter()
+            .map(|name| json!({ "name": name, "browser_download_url": format!("https://example.com/{name}"), "size": 1 }))
+            .collect();
+        json!({ "tag_name": tag, "draft": false, "prerelease": false, "html_url": "https://example.com", "assets": assets })
+    }
+
+    #[test]
+    fn each_install_updates_to_the_package_for_its_mac() {
+        let list = [release_with(
+            "v2.1.0",
+            &[
+                "Fastab-2.1.0-arm64.dmg",
+                "Fastab-2.1.0-universal.dmg",
+                "Fastab-2.1.0-x86_64.dmg",
+                "Fastab-arm64.dmg",
+                "Fastab-universal.dmg",
+                "Fastab-x86_64.dmg",
+            ],
+        )];
+        for (host_is_arm64, installed_is_universal, expected) in [
+            (true, false, "Fastab-2.1.0-arm64.dmg"),
+            (false, false, "Fastab-2.1.0-x86_64.dmg"),
+            (true, true, "Fastab-2.1.0-universal.dmg"),
+            (false, true, "Fastab-2.1.0-universal.dmg"),
+        ] {
+            let packages = package_preference(host_is_arm64, installed_is_universal);
+            let release = select_highest_release(&list, false, &packages).expect("a package for this Mac");
+            assert_eq!(release.asset_name, expected);
+        }
+    }
+
+    #[test]
+    fn a_missing_package_falls_back_to_one_this_mac_can_run() {
+        let arm_only = release_with("v2.2.0", &["Fastab-2.2.0-arm64.dmg", "Fastab-arm64.dmg"]);
+        let no_intel = release_with("v2.1.0", &["Fastab-2.1.0-arm64.dmg", "Fastab-universal.dmg"]);
+        let list = [arm_only, no_intel];
+        let pick = |host_is_arm64, installed_is_universal| {
+            select_highest_release(&list, false, &package_preference(host_is_arm64, installed_is_universal))
+                .map(|release| release.asset_name)
+        };
+        // An arm64-only release is no update for an Intel Mac, however new.
+        assert_eq!(pick(false, false).as_deref(), Some("Fastab-universal.dmg"));
+        assert_eq!(pick(false, true).as_deref(), Some("Fastab-universal.dmg"));
+        assert_eq!(pick(true, true).as_deref(), Some("Fastab-2.2.0-arm64.dmg"));
+        assert_eq!(
+            select_highest_release(&list[..1], false, &package_preference(false, false)),
+            None
+        );
+    }
+
+    #[test]
+    fn mach_o_headers_name_their_cpus() {
+        let thin = |cpu: u32| [0xfeed_facf_u32.to_le_bytes(), cpu.to_le_bytes()].concat();
+        assert_eq!(mach_o_archs(&thin(0x0100_000c)), (true, false));
+        assert_eq!(mach_o_archs(&thin(0x0100_0007)), (false, true));
+
+        let mut fat = [0xcafe_babe_u32.to_be_bytes(), 2_u32.to_be_bytes()].concat();
+        for cpu in [0x0100_0007_u32, 0x0100_000c] {
+            fat.extend(cpu.to_be_bytes());
+            fat.extend([0; 16]);
+        }
+        assert_eq!(mach_o_archs(&fat), (true, true));
+        assert_eq!(mach_o_archs(&fat[..28]), (false, true));
+        assert_eq!(mach_o_archs(b"#!/bin/sh\n"), (false, false));
+        assert_eq!(mach_o_archs(b""), (false, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_test_binary_is_built_for_the_cpu_it_runs_on() {
+        let exe = std::env::current_exe().expect("test binary");
+        let archs = executable_archs(&exe).expect("Mach-O header");
+        assert_eq!(archs, (cfg!(target_arch = "aarch64"), cfg!(target_arch = "x86_64")));
     }
 
     #[test]

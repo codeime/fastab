@@ -31,13 +31,15 @@ grep -qxF "export const APP_VERSION = \"$VERSION\";" "$REPO_DIR/website/src/down
   || { echo "Failed to update website/src/download.ts" >&2; exit 1; }
 
 # GitHub's /releases/latest excludes prereleases. Link the current release tag
-# directly, and advance both README links with each version bump.
+# directly, and advance the README links with each version bump.
 for readme in "$REPO_DIR/README.md" "$REPO_DIR/README.zh-CN.md"; do
   sed -i '' -E \
-    "s#https://github.com/codeime/fastab/releases/(latest/download|download/v[^/]+)/Fastab-arm64\\.dmg#https://github.com/codeime/fastab/releases/download/v${VERSION}/Fastab-arm64.dmg#g" \
+    "s#https://github.com/codeime/fastab/releases/(latest/download|download/v[^/]+)/Fastab-(arm64|x86_64|universal)\\.dmg#https://github.com/codeime/fastab/releases/download/v${VERSION}/Fastab-\\2.dmg#g" \
     "$readme"
-  grep -Fq "https://github.com/codeime/fastab/releases/download/v${VERSION}/Fastab-arm64.dmg" "$readme" \
-    || { echo "Failed to update $readme download link" >&2; exit 1; }
+  for arch in arm64 x86_64 universal; do
+    grep -Fq "https://github.com/codeime/fastab/releases/download/v${VERSION}/Fastab-${arch}.dmg" "$readme" \
+      || { echo "Failed to update the $arch download link in $readme" >&2; exit 1; }
+  done
 done
 
 # Refresh Cargo.lock so the bumped workspace versions are reflected there too.

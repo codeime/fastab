@@ -220,7 +220,7 @@ export const faqs: Faq[] = [
   {
     question: "How do I install Fastab?",
     answer:
-      "Download the ARM64 DMG from GitHub Releases, then follow the Install section on the homepage.",
+      "Download the DMG for your Mac from GitHub Releases, then follow the Install section on the homepage.",
   },
   {
     question: "Do I need to uninstall Easy Complete first?",
