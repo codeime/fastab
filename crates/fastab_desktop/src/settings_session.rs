@@ -23,14 +23,14 @@ use tracing::{error, info, warn};
 use crate::EventLoopProxy;
 use crate::event::Event;
 use crate::permissions::{
-    self, PermId, PermReady, PermissionMergeState, PermissionSnapshot, merge_permission_snapshot,
+    self, Guide, GuideKind, PermId, PermReady, PermissionMergeState, PermissionSnapshot, merge_permission_snapshot,
 };
 use crate::settings_theme::{THEMES, ThemeAppearance};
 use crate::update::{self, ReleaseInfo, StagedApp, UpdateState};
 
 /// Raised when a message changes in a way an older window could not read. Both
 /// ends ship in one bundle, so a mismatch means a half-replaced install.
-const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_VERSION: u32 = 2;
 
 /// A setting the window may read and write, with the value it has when unset.
 enum Kind {
@@ -179,6 +179,10 @@ pub(crate) enum Request {
         permission: PermId,
     },
     RepairAll,
+    /// The card beside System Settings was closed, or System Settings was.
+    CloseGuide,
+    /// Have macOS ask for Accessibility once more.
+    PromptAgain,
     CheckUpdate,
     InstallUpdate,
     CancelUpdate,
@@ -256,6 +260,8 @@ struct Permissions {
     input_method: PermReady,
     error: Option<String>,
     repairing: Option<PermId>,
+    /// Set while the window should show the card beside System Settings.
+    guide: Option<GuideKind>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -405,6 +411,7 @@ fn accessibility_hint() -> Localized {
 /// What reaches a session from the rest of the desktop app and its own tasks.
 pub(crate) enum SessionEvent {
     Permissions(PermissionSnapshot),
+    Guide(Option<GuideKind>),
     /// `settings.json` changed, here or in another process.
     SettingsChanged,
     LoginItem {
@@ -430,6 +437,8 @@ pub(crate) struct Session {
     events: mpsc::UnboundedSender<SessionEvent>,
     gate: PermissionSnapshot,
     repairing: Option<PermId>,
+    guide: Guide,
+    guide_shown: Option<GuideKind>,
     merge: PermissionMergeState,
     login_item: LoginItem,
     update: UpdateState,
@@ -449,6 +458,8 @@ impl Session {
     pub(crate) fn start(proxy: EventLoopProxy, events: mpsc::UnboundedSender<SessionEvent>) -> Self {
         let session = Self {
             proxy,
+            guide: Guide::new(events.clone()),
+            guide_shown: None,
             events,
             // Cheap to ask, and it tells the window which size to open at. The
             // check still decides which page it shows.
@@ -504,6 +515,7 @@ impl Session {
                 input_method: self.gate.input_method,
                 error: self.gate.error.clone(),
                 repairing: self.repairing,
+                guide: self.guide_shown,
             },
             login_item: self.login_item.clone(),
             update: Update::of(&self.update, update::last_update_check()),
@@ -529,7 +541,8 @@ impl Session {
                 if self.repairing.is_none() {
                     self.repairing = Some(permission);
                     self.gate.error = None;
-                    self.merge.active_repair_generation = Some(permissions::spawn_repair(&self.proxy, permission));
+                    self.merge.active_repair_generation =
+                        Some(permissions::spawn_repair(&self.proxy, permission, &self.guide));
                 }
             },
             Request::RepairAll => {
@@ -539,7 +552,13 @@ impl Session {
                         (PermReady::Ready, PermReady::Missing) => PermId::Shell,
                         _ => PermId::Accessibility,
                     });
-                    self.merge.active_repair_generation = Some(permissions::spawn_repair_all(&self.proxy));
+                    self.merge.active_repair_generation = Some(permissions::spawn_repair_all(&self.proxy, &self.guide));
+                }
+            },
+            Request::CloseGuide => self.guide.close(),
+            Request::PromptAgain => {
+                if self.guide_shown.is_some() {
+                    permissions::prompt_again();
                 }
             },
             Request::CheckUpdate => self.check_update(),
@@ -565,6 +584,7 @@ impl Session {
                     self.raise_window = true;
                 }
             },
+            SessionEvent::Guide(kind) => self.guide_shown = kind,
             SessionEvent::SettingsChanged => {},
             SessionEvent::LoginItem { enabled, change } => {
                 self.login_item.enabled = enabled;
@@ -908,6 +928,8 @@ mod tests {
         let (events, inbox) = mpsc::unbounded_channel();
         let session = Session {
             proxy,
+            guide: Guide::new(events.clone()),
+            guide_shown: None,
             events,
             gate: PermissionSnapshot::checking(),
             repairing: None,
@@ -988,6 +1010,7 @@ mod tests {
                 input_method: PermReady::Checking,
                 error: Some("refused".into()),
                 repairing: Some(PermId::InputMethod),
+                guide: Some(GuideKind::Toggle),
             },
             login_item: LoginItem {
                 enabled: true,
@@ -1032,6 +1055,8 @@ mod tests {
                     permission: PermId::InputMethod,
                 },
                 Request::RepairAll,
+                Request::CloseGuide,
+                Request::PromptAgain,
                 Request::CheckUpdate,
                 Request::InstallUpdate,
                 Request::CancelUpdate,

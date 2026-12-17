@@ -139,4 +139,28 @@ final class WindowTests: XCTestCase {
             XCTAssertNil(controller.window)
         }
     }
+
+    func testTheGuideCardIsDrawnBesideTheWindow() throws {
+        for kind in [GuideKind.drag, .toggle] {
+            let model = try model(language: "zh-CN") { $0.permissions.guide = kind }
+            let guide = GuideController(model: model)
+            guide.refresh()
+            // There is no System Settings window to wait for.
+            XCTAssertNil(guide.panel)
+            let place = GuidePlace(
+                settings: CGRect(x: 100, y: 400, width: 720, height: 300),
+                screen: CGRect(x: 0, y: 0, width: 1400, height: 900))
+            guide.show(place)
+            let panel = try XCTUnwrap(guide.panel)
+            XCTAssertFalse(panel.canBecomeKey)
+            XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+            try snapshot(panel, "guide-\(kind)")
+
+            var state = try XCTUnwrap(model.state)
+            state.permissions.guide = nil
+            model.receive(state)
+            guide.refresh()
+            XCTAssertNil(guide.panel)
+        }
+    }
 }

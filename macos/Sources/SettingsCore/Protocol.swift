@@ -145,16 +145,19 @@ public struct Permissions: Decodable, Equatable, Sendable {
     public var inputMethod: PermissionStatus
     public var error: String?
     public var repairing: Permission?
+    /// Set while the card beside System Settings is wanted.
+    public var guide: GuideKind?
 
     public init(
         accessibility: PermissionStatus, shell: PermissionStatus, inputMethod: PermissionStatus,
-        error: String? = nil, repairing: Permission? = nil
+        error: String? = nil, repairing: Permission? = nil, guide: GuideKind? = nil
     ) {
         self.accessibility = accessibility
         self.shell = shell
         self.inputMethod = inputMethod
         self.error = error
         self.repairing = repairing
+        self.guide = guide
     }
 
     public subscript(permission: Permission) -> PermissionStatus {
@@ -224,6 +227,10 @@ public enum Request: Equatable, Sendable {
     case checkPermissions(reset: Bool)
     case repair(Permission)
     case repairAll
+    /// The card was closed, or System Settings was.
+    case closeGuide
+    /// Have macOS ask for Accessibility once more.
+    case promptAgain
     case checkUpdate
     case installUpdate
     case cancelUpdate
@@ -266,6 +273,8 @@ extension Request: Encodable {
             var container = fields("Repair")
             try container.encode(permission, forKey: Name("permission"))
         case .repairAll: try name("RepairAll")
+        case .closeGuide: try name("CloseGuide")
+        case .promptAgain: try name("PromptAgain")
         case .checkUpdate: try name("CheckUpdate")
         case .installUpdate: try name("InstallUpdate")
         case .cancelUpdate: try name("CancelUpdate")

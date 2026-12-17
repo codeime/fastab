@@ -528,7 +528,7 @@ mod tests {
         else {
             panic!("the show is repeated");
         };
-        assert!(window_id == WindowId::Settings);
+        assert!(window_id == Settings);
         assert!(
             matches!(window_event, WindowEvent::NavigateRelative { path } if path == "/about"),
             "the repeat keeps its page"

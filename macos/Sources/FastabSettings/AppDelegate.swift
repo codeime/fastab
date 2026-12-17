@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SettingsCore
 
-private let protocolVersion = 1
+private let protocolVersion = 2
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Made when it is first shown. An update check alone never shows it.
     private var settings: SettingsWindowController?
     private lazy var update = UpdateWindowController(model: model)
+    private lazy var guide = GuideController(model: model)
     private lazy var menu = MainMenu(
         model: model, showSettings: { [weak self] in self?.showSettings() },
         showUpdate: { [weak self] in self?.showUpdate() })
@@ -105,17 +106,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // One that is closed catches up when it is shown.
         if let settings, settings.window.isVisible || settings.window.isMiniaturized { settings.refresh() }
         update.refresh()
+        guide.refresh()
     }
 
     func applicationDidUnhide(_ notification: Notification) {
         refresh()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// The card outlives the window it was asked for from. The desktop app shows
+    /// that again when the card has gone.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        model.state?.permissions.guide == nil
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // Activating brings what is open forward, the update window alone too.
-        if hasVisibleWindows { return true }
+        // The card beside System Settings is not one to come back to.
+        if hasVisibleWindows, model.state?.permissions.guide == nil { return true }
         showSettings()
         return false
     }

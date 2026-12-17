@@ -5,7 +5,6 @@
 #![allow(clippy::collapsible_if, clippy::collapsible_match)]
 
 pub mod accessibility;
-mod accessibility_guide;
 pub mod applications;
 pub mod bundle;
 pub mod caret_position;

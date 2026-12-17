@@ -177,12 +177,25 @@ mod tests {
             "tray must not open System Settings"
         );
         assert!(
-            !production.contains("begin_accessibility_guide"),
+            !production.contains("spawn_repair"),
             "tray must not start the Accessibility guide"
         );
         assert!(production.contains("ACCESSIBILITY_MENU_ID"));
         assert!(production.contains("WindowId::Settings"));
         assert!(production.contains("WindowEvent::Show"));
+    }
+
+    #[test]
+    fn dock_icon_is_the_painted_icns() {
+        let build = include_str!("../../../scripts/build-app.sh");
+        assert!(build.contains("CFBundleIconFile"));
+        assert!(
+            !build.contains("CFBundleIconName"),
+            "a layered icon name hides icon.icns on macOS 26"
+        );
+        assert!(!build.contains("Assets.car"));
+        let dmg = include_str!("../../../scripts/make-dmg.sh");
+        assert!(!dmg.contains("--volicon"));
     }
 
     #[test]

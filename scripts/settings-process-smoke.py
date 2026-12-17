@@ -63,7 +63,7 @@ class Helper:
         state = messages["state"]["State"]
         # Everything granted and no release, so that the settings are on show.
         state["permissions"].update(
-            accessibility="ready", shell="ready", inputMethod="ready", error=None, repairing=None
+            accessibility="ready", shell="ready", inputMethod="ready", error=None, repairing=None, guide=None
         )
         state["update"].update(phase="idle", release=None, received=0, total=0)
         self.send(messages["hello"])

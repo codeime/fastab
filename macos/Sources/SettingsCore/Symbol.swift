@@ -44,4 +44,13 @@ public enum Symbol: String, CaseIterable, Sendable {
     case shield = "shield.fill"
     case star = "star.fill"
     case terminal = "terminal.fill"
+
+    // The card beside System Settings.
+    case close = "xmark"
+    case drag = "hand.draw.fill"
+    case grip = "line.3.horizontal"
+    case hand = "hand.point.up.left.fill"
+    case leftArrow = "arrow.left"
+    case rightArrow = "arrow.right"
+    case switches = "switch.2"
 }

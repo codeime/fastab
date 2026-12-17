@@ -202,12 +202,9 @@ async fn handle_local_ipc<Ctx>(
                             Quit(command) => commands::quit(command, &proxy).await,
                             Diagnostics(command) => commands::diagnostic(command, &figterm_state).await,
                             OpenBrowser(command) => commands::open_browser(command).await,
-                            PromptAccessibility(_) => {
-                                crate::permissions::request_accessibility();
-                                Ok(LocalResponse::Success(None))
-                            },
                             LogLevel(command) => commands::log_level(command),
-                            Login(_) | Logout(_) => commands::show_settings(&proxy).await,
+                            // Setup is on show there while Accessibility is missing.
+                            PromptAccessibility(_) | Login(_) | Logout(_) => commands::show_settings(&proxy).await,
                             DumpState(command) => {
                                 commands::dump_state(command, &figterm_state, &platform_state, &proxy).await
                             },

@@ -1,6 +1,8 @@
 //! Native permission checks used by the settings gate (replaces the dashboard WebView gate).
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use anstream::adapter::strip_str;
 use fastab_integrations::Integration;
@@ -8,12 +10,18 @@ use fastab_integrations::input_method::InputMethod;
 use fastab_integrations::shell::ShellExt;
 use fastab_os_shim::Context;
 use fastab_util::Shell;
-use macos_utils::accessibility::{accessibility_guide_is_active, accessibility_is_enabled, begin_accessibility_guide};
+use macos_utils::accessibility::{
+    accessibility_is_enabled, current_os_supports_accessibility_drag, open_accessibility, prompt_for_accessibility,
+    reset_stale_accessibility_row,
+};
+use macos_utils::applications::{quit_applications, running_application_pids};
 use serde::{Deserialize, Serialize};
+use tokio::sync::{Notify, mpsc};
 use tracing::warn;
 
 use crate::EventLoopProxy;
 use crate::event::Event;
+use crate::settings_session::SessionEvent;
 
 static NEXT_PERMISSION_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -121,25 +129,67 @@ async fn with_input_method(mut snapshot: PermissionSnapshot) -> PermissionSnapsh
     snapshot
 }
 
-fn dashboard_language_zh() -> Option<bool> {
-    match fastab_settings::settings::get_string_or("dashboard.language", "system".into()).as_str() {
-        "zh-CN" | "zh" => Some(true),
-        "en" => Some(false),
-        _ => None,
+/// What the card beside System Settings tells the user to do. The Settings
+/// window draws it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GuideKind {
+    /// Drag Fastab.app into the list.
+    Drag,
+    /// Turn Fastab on there. macOS 27.3 and later take no dragged app.
+    Toggle,
+}
+
+/// How a repair reaches the card in the window that asked for it.
+#[derive(Clone)]
+pub struct Guide {
+    events: mpsc::UnboundedSender<SessionEvent>,
+    closed: Arc<Notify>,
+}
+
+impl Guide {
+    pub(crate) fn new(events: mpsc::UnboundedSender<SessionEvent>) -> Self {
+        Self {
+            events,
+            closed: Arc::default(),
+        }
+    }
+
+    /// The user closed the card or System Settings.
+    pub(crate) fn close(&self) {
+        self.closed.notify_waiters();
+    }
+
+    fn show(&self, kind: Option<GuideKind>) {
+        self.events.send(SessionEvent::Guide(kind)).ok();
+    }
+
+    /// Returns once the permission is there or nobody is being guided any more.
+    async fn wait_for_grant(&self) {
+        let granted = async {
+            while !accessibility_is_enabled() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        };
+        tokio::select! {
+            () = granted => {},
+            () = self.closed.notified() => {},
+            // The window is gone, and the card with it.
+            () = self.events.closed() => {},
+            () = tokio::time::sleep(GUIDE_TIMEOUT) => {},
+        }
     }
 }
 
-/// Shows the Accessibility guide, unless the permission is there.
-pub fn request_accessibility() {
-    if !accessibility_is_enabled() {
-        begin_accessibility_guide(dashboard_language_zh());
-    }
-}
+/// The window says "Working" meanwhile and takes no other request.
+const GUIDE_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub async fn repair(id: PermId) -> Result<(), String> {
+const SYSTEM_SETTINGS: [&str; 2] = ["com.apple.systempreferences", "com.apple.Settings"];
+
+pub async fn repair(id: PermId, guide: &Guide) -> Result<(), String> {
     match id {
         PermId::Accessibility => {
-            repair_accessibility().await;
+            repair_accessibility(guide).await;
             Ok(())
         },
         PermId::Shell => match &shell_integrations(true).await[..] {
@@ -154,40 +204,62 @@ pub async fn repair(id: PermId) -> Result<(), String> {
     }
 }
 
-/// Returns once the permission is granted or the guide is gone.
-async fn repair_accessibility() {
+/// Takes the user through System Settings. Only ever called for the Grant button.
+async fn repair_accessibility(guide: &Guide) {
     if accessibility_is_enabled() {
         return;
     }
-    begin_accessibility_guide(dashboard_language_zh());
-    let start_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        if accessibility_is_enabled() {
-            return;
+    blocking(reset_stale_accessibility_row).await;
+    // One that is already open often stays on its page instead of following the
+    // link, so it has to start afresh.
+    if blocking(|| quit_applications(&SYSTEM_SETTINGS)).await {
+        for _ in 0..20 {
+            if SYSTEM_SETTINGS.iter().all(|id| running_application_pids(id).is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        if accessibility_guide_is_active() {
-            break;
-        }
-        if std::time::Instant::now() >= start_deadline {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while std::time::Instant::now() < deadline {
-        if accessibility_is_enabled() {
-            return;
-        }
-        if !accessibility_guide_is_active() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let kind = if current_os_supports_accessibility_drag() {
+        GuideKind::Drag
+    } else {
+        GuideKind::Toggle
+    };
+    blocking(move || ask_for_accessibility(kind == GuideKind::Toggle)).await;
+    guide.show(Some(kind));
+    guide.wait_for_grant().await;
+    guide.show(None);
+    if accessibility_is_enabled() {
+        blocking(|| quit_applications(&SYSTEM_SETTINGS)).await;
     }
 }
 
-pub async fn repair_all() -> Result<(), String> {
+/// Opens the Accessibility list. `prompt` has macOS ask first, which is what
+/// puts Fastab in the list where nothing can be dragged there.
+fn ask_for_accessibility(prompt: bool) {
+    if prompt {
+        prompt_for_accessibility();
+    }
+    open_accessibility();
+}
+
+/// The card's "Prompt Again".
+pub(crate) fn prompt_again() {
+    tokio::spawn(blocking(|| ask_for_accessibility(true)));
+}
+
+/// AppKit and `tccutil` off the runtime's two workers, with the autorelease pool
+/// its blocking threads do not have.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(|| objc2::rc::autoreleasepool(|_| work())).await {
+        Ok(value) => value,
+        Err(err) => std::panic::resume_unwind(err.into_panic()),
+    }
+}
+
+pub async fn repair_all(guide: &Guide) -> Result<(), String> {
     for id in [PermId::Accessibility, PermId::Shell] {
-        if let Err(err) = repair(id).await {
+        if let Err(err) = repair(id, guide).await {
             warn!(?id, %err, "permission repair failed");
             return Err(err);
         }
@@ -225,11 +297,11 @@ async fn publish_check(proxy: &EventLoopProxy, completes_repair: bool, generatio
     }
 }
 
-pub fn spawn_repair(proxy: &EventLoopProxy, id: PermId) -> u64 {
-    let proxy = proxy.clone();
+pub fn spawn_repair(proxy: &EventLoopProxy, id: PermId, guide: &Guide) -> u64 {
+    let (proxy, guide) = (proxy.clone(), guide.clone());
     let generation = next_permission_generation();
     tokio::spawn(async move {
-        let repair_error = repair(id).await.err();
+        let repair_error = repair(id, &guide).await.err();
         if let Some(err) = &repair_error {
             warn!(?id, %err, "permission repair failed");
         }
@@ -239,11 +311,11 @@ pub fn spawn_repair(proxy: &EventLoopProxy, id: PermId) -> u64 {
     generation
 }
 
-pub fn spawn_repair_all(proxy: &EventLoopProxy) -> u64 {
-    let proxy = proxy.clone();
+pub fn spawn_repair_all(proxy: &EventLoopProxy, guide: &Guide) -> u64 {
+    let (proxy, guide) = (proxy.clone(), guide.clone());
     let generation = next_permission_generation();
     tokio::spawn(async move {
-        let repair_error = repair_all().await.err();
+        let repair_error = repair_all(&guide).await.err();
         if let Some(err) = &repair_error {
             warn!(%err, "permission repair-all failed");
         }
@@ -403,32 +475,41 @@ mod tests {
     }
 
     #[test]
-    fn accessibility_repair_checks_trust_before_opening_settings() {
+    fn accessibility_repair_checks_trust_before_it_touches_anything() {
         let production = include_str!("permissions.rs")
             .rsplit_once("mod tests {")
             .map(|(src, _)| src)
             .expect("production source");
         let start = production.find("async fn repair_accessibility(").expect("repair");
-        let body = production[start..]
-            .split("pub async fn repair_all")
-            .next()
-            .expect("repair body");
-        let guide = body.find("begin_accessibility_guide").expect("guide");
-        assert!(
-            body[..guide].contains("accessibility_is_enabled"),
-            "must not open System Settings until Accessibility is known to be missing"
-        );
-        let after = &body[guide..];
-        let wait_for_start = after
-            .find("accessibility_guide_is_active()")
-            .expect("wait until the guide has started");
-        let treat_as_dismissed = after
-            .find("!accessibility_guide_is_active()")
-            .expect("dismissed only after start");
-        assert!(
-            wait_for_start < treat_as_dismissed,
-            "Fix All must not treat a guide that has not started yet as dismissed"
-        );
+        let body = production[start..].split("\n}\n").next().expect("repair body");
+        // A reset deletes a grant that works, and a Settings window left open
+        // stays on its page.
+        let order = [
+            "accessibility_is_enabled()",
+            "reset_stale_accessibility_row",
+            "quit_applications",
+            "ask_for_accessibility",
+            "guide.show(Some",
+            "guide.show(None",
+        ]
+        .map(|step| body.find(step).unwrap_or_else(|| panic!("{step} is missing")));
+        assert!(order.is_sorted(), "{order:?}");
+    }
+
+    #[tokio::test]
+    async fn the_guide_ends_when_the_card_or_the_window_is_closed() {
+        let (events, mut inbox) = mpsc::unbounded_channel();
+        let guide = Guide::new(events);
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            let (wait, closer) = (guide.wait_for_grant(), guide.clone());
+            tokio::join!(wait, async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                closer.close();
+            });
+            inbox.close();
+            guide.wait_for_grant().await;
+        });
+        ended.await.expect("the guide ended");
     }
 
     #[test]

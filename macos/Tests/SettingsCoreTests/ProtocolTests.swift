@@ -32,7 +32,7 @@ enum Fixture {
 final class ProtocolTests: XCTestCase {
     func testHelloIsRead() throws {
         guard case .hello(let hello) = try Fixture.message("hello") else { return XCTFail("not a hello") }
-        XCTAssertEqual(hello.protocol, 1)
+        XCTAssertEqual(hello.protocol, 2)
         XCTAssertEqual(hello.cli, "ftab")
         XCTAssertEqual(hello.accessibilityHint, Localized(en: "hint", zh: "提示"))
         XCTAssertEqual(hello.links.issues, "https://example.com/issues")
@@ -50,7 +50,7 @@ final class ProtocolTests: XCTestCase {
             state.permissions,
             Permissions(
                 accessibility: .missing, shell: .ready, inputMethod: .checking, error: "refused",
-                repairing: .inputMethod))
+                repairing: .inputMethod, guide: .toggle))
         XCTAssertTrue(state.loginItem.enabled)
         XCTAssertNil(state.loginItem.error)
         XCTAssertEqual(state.update.phase, .downloading)
@@ -79,6 +79,8 @@ final class ProtocolTests: XCTestCase {
             .checkPermissions(reset: true),
             .repair(.inputMethod),
             .repairAll,
+            .closeGuide,
+            .promptAgain,
             .checkUpdate,
             .installUpdate,
             .cancelUpdate,

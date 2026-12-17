@@ -1,7 +1,7 @@
 {
   "hello": {
     "Hello": {
-      "protocol": 1,
+      "protocol": 2,
       "version": "2.0.0-beta.2",
       "cli": "ftab",
       "accessibilityHint": { "en": "hint", "zh": "提示" },
@@ -38,7 +38,8 @@
         "shell": "ready",
         "inputMethod": "checking",
         "error": "refused",
-        "repairing": "inputMethod"
+        "repairing": "inputMethod",
+        "guide": "toggle"
       },
       "loginItem": { "enabled": true, "error": null },
       "update": {
@@ -64,6 +65,8 @@
     { "CheckPermissions": { "reset": true } },
     { "Repair": { "permission": "inputMethod" } },
     "RepairAll",
+    "CloseGuide",
+    "PromptAgain",
     "CheckUpdate",
     "InstallUpdate",
     "CancelUpdate",

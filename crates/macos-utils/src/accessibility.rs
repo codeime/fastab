@@ -1,3 +1,5 @@
+use std::process::{Command, Stdio};
+
 use accessibility_sys::{AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt};
 use core_foundation::base::TCFType;
 use core_foundation::boolean::{CFBoolean, kCFBooleanTrue};
@@ -6,8 +8,7 @@ use core_foundation::string::CFString;
 use objc2::ClassType;
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
-
-pub use crate::accessibility_guide::{accessibility_guide_is_active, begin_accessibility_guide};
+use tracing::debug;
 
 static ACCESSIBILITY_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility";
@@ -56,68 +57,6 @@ pub(crate) fn accessibility_settings_url(major: isize) -> &'static str {
     }
 }
 
-pub fn accessibility_settings_pane_name(major: isize, zh: bool) -> &'static str {
-    accessibility_settings_pane_name_for_version(major, 0, zh)
-}
-
-pub fn accessibility_settings_pane_name_for_version(major: isize, minor: isize, zh: bool) -> &'static str {
-    if !supports_accessibility_drag(major, minor) {
-        if zh {
-            "系统和应用保护覆盖"
-        } else {
-            "System & App Protection Override"
-        }
-    } else if major >= ACCESSIBILITY_PANE_RENAME_MAJOR {
-        if zh {
-            "设备控制和数据访问"
-        } else {
-            "Device Control and Data Access"
-        }
-    } else if zh {
-        "辅助功能"
-    } else {
-        "Accessibility"
-    }
-}
-
-pub fn accessibility_settings_parent_name(major: isize, zh: bool) -> &'static str {
-    if !zh {
-        "Privacy & Security"
-    } else if major >= ACCESSIBILITY_PANE_RENAME_MAJOR {
-        "隐私与安全"
-    } else {
-        "隐私与安全性"
-    }
-}
-
-pub fn accessibility_permission_hint(major: isize, zh: bool) -> &'static str {
-    accessibility_permission_hint_for_version(major, 0, zh)
-}
-
-pub fn accessibility_permission_hint_for_version(major: isize, minor: isize, zh: bool) -> &'static str {
-    if !supports_accessibility_drag(major, minor) {
-        return if zh {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后触发系统授权提示并打开系统设置 → 隐私与安全 → 系统和应用保护覆盖；失效的旧条目会先被移除，在列表中找到 Fastab（或点 + 添加）并打开开关即可。"
-        } else {
-            "Required to read the focused terminal window and position completions. Click to raise the system prompt and open System Settings → Privacy & Security → System & App Protection Override. A stale list row is removed first; enable Fastab in the list (or add it with +)."
-        };
-    }
-    match (major >= ACCESSIBILITY_PANE_RENAME_MAJOR, zh) {
-        (true, false) => {
-            "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Device Control and Data Access. A stale list row is removed first, then drag Fastab into the list beside the card. Fastab has its own TCC identity and can sit beside Easy Complete."
-        },
-        (false, false) => {
-            "Required to read the focused terminal window and position completions. Click to open System Settings → Privacy & Security → Accessibility. A stale list row is removed first, then drag Fastab into the list beside the card. Fastab has its own TCC identity and can sit beside Easy Complete."
-        },
-        (true, true) => {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置 → 隐私与安全 → 设备控制和数据访问；列表里失效的旧条目会先被移除，再把 Fastab 拖进旁边的列表。Fastab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
-        },
-        (false, true) => {
-            "用于读取当前聚焦的终端窗口并定位补全弹窗。点击后打开系统设置 → 隐私与安全性 → 辅助功能；列表里失效的旧条目会先被移除，再把 Fastab 拖进旁边的列表。Fastab 有自己的 TCC 身份，可以和 Easy Complete 并排安装。"
-        },
-    }
-}
-
 fn open_settings_url(url: &str) -> bool {
     let string = NSString::from_str(url);
     let Some(nsurl) = (unsafe { NSURL::initWithString(NSURL::alloc(), &string) }) else {
@@ -127,12 +66,43 @@ fn open_settings_url(url: &str) -> bool {
     unsafe { workspace.openURL(&nsurl) }
 }
 
+fn tccutil_reset_args(bundle_id: &str) -> Option<[&str; 3]> {
+    let is_safe = !bundle_id.is_empty()
+        && bundle_id.len() <= 128
+        && bundle_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'));
+    is_safe.then_some(["reset", "Accessibility", bundle_id])
+}
+
+/// Removes this app's own row from the Accessibility list. A grant given to an
+/// earlier build stays there with its switch on and does nothing, and it keeps
+/// the current build from being added. Only for an app known to be untrusted.
+pub fn reset_stale_accessibility_row() {
+    let Some(bundle_id) = crate::bundle::get_bundle_identifier() else {
+        return;
+    };
+    let Some(args) = tccutil_reset_args(&bundle_id) else {
+        return;
+    };
+    match Command::new("/usr/bin/tccutil")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        Ok(status) if status.success() => debug!("cleared stale Accessibility TCC row"),
+        Ok(status) => debug!(?status, "tccutil reset Accessibility returned non-zero"),
+        Err(err) => debug!(%err, "tccutil reset Accessibility failed"),
+    }
+}
+
 /// Raises the system TCC sheet. Product flows must not call this on their
-/// own — never on launch, install, the tray or a revoked-grant reconcile. Its
-/// one caller is [`begin_accessibility_guide`], started by the settings Grant
-/// button, and only on macOS 27.3+ (see [`supports_accessibility_drag`]),
-/// where an `.app` can no longer be dragged into the list and the prompt is
-/// how Fastab gets a row to switch on.
+/// own — never on launch, install, the tray or a revoked-grant reconcile. Only
+/// the settings Grant button leads here, and only on macOS 27.3+ (see
+/// [`supports_accessibility_drag`]), where an `.app` can no longer be dragged
+/// into the list and the prompt is how Fastab gets a row to switch on.
 pub fn prompt_for_accessibility() -> bool {
     unsafe {
         let prompt_key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
@@ -160,36 +130,21 @@ mod tests {
     }
 
     #[test]
-    fn pane_label_renames_on_macos_27_without_changing_the_url() {
-        assert_eq!(accessibility_settings_pane_name(26, false), "Accessibility");
-        assert_eq!(
-            accessibility_settings_pane_name(27, false),
-            "Device Control and Data Access"
-        );
-        assert_eq!(accessibility_settings_pane_name(26, true), "辅助功能");
-        assert_eq!(accessibility_settings_pane_name(27, true), "设备控制和数据访问");
-        assert_eq!(accessibility_settings_parent_name(26, true), "隐私与安全性");
-        assert_eq!(accessibility_settings_parent_name(27, true), "隐私与安全");
-        assert!(accessibility_permission_hint(26, false).contains("→ Accessibility"));
-        assert!(accessibility_permission_hint(27, false).contains("→ Device Control and Data Access"));
-        assert!(!accessibility_settings_url(27).contains("DeviceControl"));
-    }
-
-    #[test]
-    fn macos_27_3_disables_drag_and_uses_override_pane_label() {
+    fn macos_27_3_takes_no_dragged_app() {
         assert!(supports_accessibility_drag(26, 5));
         assert!(supports_accessibility_drag(27, 2));
         assert!(!supports_accessibility_drag(27, 3));
         assert!(!supports_accessibility_drag(28, 0));
+    }
+
+    #[test]
+    fn tccutil_reset_requires_a_safe_bundle_id() {
         assert_eq!(
-            accessibility_settings_pane_name_for_version(27, 2, false),
-            "Device Control and Data Access"
+            tccutil_reset_args("app.fastab"),
+            Some(["reset", "Accessibility", "app.fastab"])
         );
-        assert_eq!(
-            accessibility_settings_pane_name_for_version(27, 3, false),
-            "System & App Protection Override"
-        );
-        assert!(!accessibility_permission_hint_for_version(27, 3, false).contains("drag Fastab"));
-        assert!(!accessibility_permission_hint_for_version(27, 3, true).contains("拖进"));
+        assert_eq!(tccutil_reset_args(""), None);
+        assert_eq!(tccutil_reset_args("foo;rm"), None);
+        assert_eq!(tccutil_reset_args("a b"), None);
     }
 }

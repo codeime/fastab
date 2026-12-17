@@ -51,6 +51,23 @@ pub fn running_application_pids(bundle_identifier: &str) -> Vec<libc::pid_t> {
     })
 }
 
+/// Asks every running application with one of these bundle identifiers to quit.
+/// Returns whether there was one.
+pub fn quit_applications(bundle_identifiers: &[&str]) -> bool {
+    autoreleasepool(|_| {
+        let mut any = false;
+        for identifier in bundle_identifiers {
+            let identifier = NSString::from_str(identifier);
+            let apps = unsafe { NSRunningApplication::runningApplicationsWithBundleIdentifier(&identifier) };
+            for app in apps.iter() {
+                any = true;
+                unsafe { app.terminate() };
+            }
+        }
+        any
+    })
+}
+
 /// Read the bundle of the actual running process, not a LaunchServices match
 /// that might name another installed version or a mounted disk image.
 pub fn running_application_version(pid: libc::pid_t) -> Option<String> {

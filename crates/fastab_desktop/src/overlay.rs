@@ -5036,7 +5036,7 @@ mod tests {
             (r#"$'a\'b'"#, "aXb", r#"git $'aXb'"#, 4),
         ];
         for (raw_search, replacement, expected, raw_inner_units) in cases {
-            let (insertion, deletion) = insertion_for(replacement, &unquote_shell_token(raw_search));
+            let (insertion, deletion) = insertion_for(replacement, &fastab_overlay::unquote_shell_token(raw_search));
             assert!(deletion > 0, "the replacement should not be treated as a prefix");
             let (insertion, deletion, offset) =
                 insertion_edit_for_raw_search(raw_search, insertion, deletion, true, false, false);

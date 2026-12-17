@@ -282,7 +282,7 @@ mod test {
             "launch must not open System Settings"
         );
         assert!(
-            !production.contains("begin_accessibility_guide"),
+            !production.contains("spawn_repair"),
             "launch must not start the Accessibility guide"
         );
         assert!(
