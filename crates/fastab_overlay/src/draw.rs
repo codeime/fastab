@@ -456,9 +456,12 @@ impl Brush<'_> {
                     });
                 }
             },
-            Item::Icon { rect, icon } => {
-                if rect.intersects(&self.dirty) {
-                    self.icon(icon, *rect);
+            Item::Icon { rect, clip: area, icon } => {
+                if rect.intersects(&self.dirty) && area.intersects(&self.dirty) {
+                    saved(|| {
+                        clip(*area);
+                        self.icon(icon, *rect);
+                    });
                 }
             },
             Item::Paragraph {

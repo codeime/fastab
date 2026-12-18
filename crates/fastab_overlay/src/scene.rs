@@ -63,6 +63,17 @@ impl Rect {
     pub(crate) fn intersects(&self, other: &Self) -> bool {
         self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
     }
+
+    /// What the two have in common; empty, at the nearer corner, when nothing.
+    pub(crate) fn intersection(&self, other: &Self) -> Self {
+        let (left, top) = (self.x.max(other.x), self.y.max(other.y));
+        Self::new(
+            left,
+            top,
+            (self.right().min(other.right()) - left).max(0.0),
+            (self.bottom().min(other.bottom()) - top).max(0.0),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,8 +188,10 @@ pub(crate) enum Item {
         radius: f32,
     },
     Line(Line),
+    /// Drawn whole, then cut off at `clip`.
     Icon {
         rect: Rect,
+        clip: Rect,
         icon: Icon,
     },
     /// Wrapped text whose first line starts at `rect.y`, cut off at `clip`.
@@ -529,11 +542,14 @@ impl View {
                 row_height,
             );
             scene.rows.push((index, rect));
+            // A row the wheel left part way out of the list must not reach the
+            // footer under it.
+            let shown = rect.intersection(&scene.list);
             let selected = index == overlay.selected;
             let colors = RowColors::new(overlay.theme, selected);
             if let Some(color) = colors.background {
                 items.push(Item::Fill {
-                    rect,
+                    rect: shown,
                     color,
                     radius: 0.0,
                 });
@@ -548,6 +564,7 @@ impl View {
             );
             items.push(Item::Icon {
                 rect: icon,
+                clip: shown,
                 icon: Icon::for_row(&item.kind, item.icon_png.as_ref(), item.icon_identifier.as_deref()),
             });
 
@@ -565,9 +582,9 @@ impl View {
             });
             let clip = Rect::new(
                 icon.right() + TITLE_GAP,
-                rect.y,
+                shown.y,
                 (rect.right() - icon.right() - TITLE_GAP).max(1.0),
-                rect.height,
+                shown.height,
             );
             let has_hint = !item.args_hint.is_empty();
             let content = name_width + if has_hint { TITLE_GAP + hint_width } else { 0.0 };
@@ -1120,6 +1137,40 @@ mod tests {
         assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 10_000.0)), Scrolled::Moved);
         assert_eq!(view.lay_out(&overlay, &Monospaced).unwrap().visible, 0..6);
         assert_eq!(view.scroll(&scene, &overlay, point, (0.0, 10.0)), Scrolled::Nothing);
+    }
+
+    #[test]
+    fn a_row_scrolled_part_way_out_stays_inside_the_list() {
+        let mut view = View::default();
+        let mut overlay = numbered(40);
+        overlay.selected = 20;
+        let scene = view.lay_out(&overlay, &Monospaced).unwrap();
+        // Half a row back, so that one row is cut at the top and one at the
+        // bottom, above the footer.
+        let point = (scene.list.x + 5.0, scene.list.y + 5.0);
+        let half = overlay.effective_row_height() / 2.0;
+        assert_eq!(view.scroll(&scene, &overlay, point, (0.0, half)), Scrolled::Moved);
+        let scene = view.lay_out(&overlay, &Monospaced).unwrap();
+        let list = scene.list;
+        assert!(scene.rows.iter().any(|(_, row)| row.bottom() > list.bottom() + 1.0));
+        assert!(scene.rows.iter().any(|(_, row)| row.y < list.y - 1.0));
+        let inside =
+            |rect: &Rect| rect.height == 0.0 || (rect.y >= list.y - 0.01 && rect.bottom() <= list.bottom() + 0.01);
+        let mut checked = 0;
+        for item in &scene.cards[0].items {
+            let reach = match item {
+                // The footer's own pieces stand below the list.
+                Item::Fill { rect, .. } if rect.y >= scene.footer.y - 0.01 => continue,
+                Item::Fill { rect, .. } => *rect,
+                Item::Icon { clip, .. } => *clip,
+                Item::Line(line) if line.clip.y >= scene.footer.y - 0.01 => continue,
+                Item::Line(line) => line.clip,
+                Item::Paragraph { .. } => continue,
+            };
+            assert!(inside(&reach), "{reach:?} leaves {list:?}");
+            checked += 1;
+        }
+        assert!(checked >= scene.rows.len() * 2, "{checked}");
     }
 
     #[test]
