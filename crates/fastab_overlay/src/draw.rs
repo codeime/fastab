@@ -433,7 +433,10 @@ impl Brush<'_> {
             && self.dirty.bottom() <= card.rect.bottom() - inset;
         if let Some(color) = card.color {
             saved(|| unsafe {
-                if card.shadow && !inside_card {
+                // Only skip the shadow when the dirty rect is strictly inside
+                // an opaque card; a translucent card shows its shadow through
+                // the background fill.
+                if card.shadow && !(inside_card && color.alpha >= 1.0) {
                     let shadow = NSShadow::new();
                     shadow.setShadowBlurRadius(CARD_SHADOW_BLUR);
                     shadow.setShadowColor(Some(&ns_color(Color::rgb(0x555555))));
