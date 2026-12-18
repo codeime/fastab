@@ -345,7 +345,7 @@ impl UIElement {
     }
 
     pub fn window_info(&self, _all_windows: bool) -> Option<CGWindowInfo> {
-        let window_id = self.get_window_id().ok()?;
+        let window_id = unsafe { self.get_window_id() }.ok()?;
         window_info_for_id(window_id)
     }
 }
