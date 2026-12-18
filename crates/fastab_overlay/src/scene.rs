@@ -65,7 +65,13 @@ impl Rect {
     }
 
     /// What the two have in common; empty, at the nearer corner, when nothing.
+    /// A rect inside `other` comes back as it is: worked out again, its edges
+    /// could move by a rounding error, and a clip edge that moves changes the
+    /// antialiasing where two rows meet.
     pub(crate) fn intersection(&self, other: &Self) -> Self {
+        if self.x >= other.x && self.y >= other.y && self.right() <= other.right() && self.bottom() <= other.bottom() {
+            return *self;
+        }
         let (left, top) = (self.x.max(other.x), self.y.max(other.y));
         Self::new(
             left,

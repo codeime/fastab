@@ -970,12 +970,6 @@ mod tests {
             .collect()
     }
 
-    /// How many channels of two pictures differ by more than `by`.
-    fn differences(one: &[u8], other: &[u8], by: u8) -> usize {
-        assert_eq!(one.len(), other.len());
-        one.iter().zip(other).filter(|(a, b)| a.abs_diff(**b) > by).count()
-    }
-
     #[test]
     fn a_part_drawn_again_matches_the_whole() {
         autoreleasepool(|_| {
