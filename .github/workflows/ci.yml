@@ -129,24 +129,17 @@ jobs:
           set -o pipefail
           log="$(mktemp)"
           # A child shell keeps errexit: inside a `||` list bash ignores it.
-          # Run cargo-backed scripts sequentially, then pure-Node reference checks in parallel.
           bash -eux -c '
             node scripts/compile-spec-ir.mjs
             node scripts/audit-spec-hooks.mjs
             node scripts/spec-pair.mjs
-            pids=()
-            node scripts/capture-typed-trigger-reference.mjs --check & pids+=($!)
-            node scripts/capture-typed-trigger-reference.mjs --get-query-term --check & pids+=($!)
-            node scripts/capture-typed-reference.mjs --field getQueryTerm --check & pids+=($!)
-            node scripts/capture-typed-reference.mjs --field postProcess --check & pids+=($!)
-            node scripts/capture-typed-reference.mjs --field script --check & pids+=($!)
-            node scripts/capture-typed-reference.mjs --field filterTemplateSuggestions --check & pids+=($!)
-            ./scripts/assert-no-runtime-js.sh & pids+=($!)
-            failed=0
-            for pid in "${pids[@]}"; do
-              wait "$pid" || failed=1
-            done
-            exit "$failed"
+            node scripts/capture-typed-trigger-reference.mjs --check
+            node scripts/capture-typed-trigger-reference.mjs --get-query-term --check
+            node scripts/capture-typed-reference.mjs --field getQueryTerm --check
+            node scripts/capture-typed-reference.mjs --field postProcess --check
+            node scripts/capture-typed-reference.mjs --field script --check
+            node scripts/capture-typed-reference.mjs --field filterTemplateSuggestions --check
+            ./scripts/assert-no-runtime-js.sh
           ' 2>&1 | tee "$log" || {
             # Logs need a GitHub login; annotations do not.
             python3 scripts/annotate-ci-failure.py tail "$log" 60 || true
