@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.0.0-beta.10
+
+- 新增：支持 Antigravity（反重力）、Claude 桌面版、OpenCode 桌面版、DeepSeek Harness、Kiro、Qoder 及 Trae 国内版的内置终端补全与光标定位。
+
 ## v2.0.0-beta.9
 
 - 性能：进一步降低主进程常驻内存——命令历史与引擎缓存空闲后可正常释放，不再被常驻工作线程钉死；桌面端改用按需直连 SQLite 并限制页缓存大小，去掉常驻连接池与后台定时唤醒。

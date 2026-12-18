@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.0.0-beta.10
+
+- feat: support integrated terminals in Antigravity (`com.google.antigravity`), Claude Desktop (`com.anthropic.claudefordesktop`), OpenCode Desktop (`ai.opencode.desktop`), DeepSeek Harness (`com.deepseek.dsh`), Kiro (`dev.kiro.desktop`), Qoder (`com.qoder.ide`), and Trae CN (`com.trae.cn`).
+
 ## v2.0.0-beta.9
 
 - perf: lower idle memory in the desktop app — shell history and engine lookup caches now release properly after idle instead of staying pinned by the worker thread, and SQLite opens on demand with a smaller page cache instead of holding an idle pool and background timer.
