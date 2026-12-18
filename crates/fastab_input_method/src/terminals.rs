@@ -68,6 +68,7 @@ mod tests {
         "com.anthropic.claudefordesktop",
         "dev.kiro.desktop",
         "com.qoder.ide",
+        "ai.opencode.desktop",
         "com.jetbrains.intellij",
         "com.jetbrains.pycharm",
         "com.google.android.studio",

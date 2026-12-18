@@ -31,6 +31,7 @@ pub const MACOS_TERMINALS: &[Terminal] = &[
     Terminal::Claude,
     Terminal::Kiro,
     Terminal::Qoder,
+    Terminal::OpenCode,
 ];
 
 /// Terminals that Linux supports
@@ -187,6 +188,8 @@ pub enum Terminal {
     Kiro,
     /// Alibaba Qoder IDE (`com.qoder.ide`)
     Qoder,
+    /// OpenCode Desktop (`ai.opencode.desktop`)
+    OpenCode,
 
     /// Custom terminal to support user/custom entries
     Custom(CustomTerminal),
@@ -236,6 +239,7 @@ impl fmt::Display for Terminal {
             Terminal::Claude => write!(f, "Claude"),
             Terminal::Kiro => write!(f, "Kiro"),
             Terminal::Qoder => write!(f, "Qoder"),
+            Terminal::OpenCode => write!(f, "OpenCode"),
             Terminal::Custom(custom_terminal) => write!(f, "{}", custom_terminal.name),
         }
     }
@@ -414,6 +418,7 @@ impl Terminal {
             Terminal::Claude => "claude".into(),
             Terminal::Kiro => "kiro".into(),
             Terminal::Qoder => "qoder".into(),
+            Terminal::OpenCode => "opencode".into(),
             Terminal::Custom(custom_terminal) => custom_terminal.id.clone().into(),
         }
     }
@@ -450,6 +455,7 @@ impl Terminal {
             Terminal::Claude => Some("com.anthropic.claudefordesktop".into()),
             Terminal::Kiro => Some("dev.kiro.desktop".into()),
             Terminal::Qoder => Some("com.qoder.ide".into()),
+            Terminal::OpenCode => Some("ai.opencode.desktop".into()),
             Terminal::Custom(custom_terminal) => custom_terminal.macos.bundle_id.clone().map(Cow::Owned),
             _ => None,
         }
@@ -484,6 +490,7 @@ impl Terminal {
             "com.anthropic.claudefordesktop" => Terminal::Claude,
             "dev.kiro.desktop" => Terminal::Kiro,
             "com.qoder.ide" => Terminal::Qoder,
+            "ai.opencode.desktop" => Terminal::OpenCode,
             // TODO: the following line does not account for Android Studio
             _ if bundle.starts_with("com.jetbrains.") | bundle.starts_with("com.google.") => {
                 Terminal::IntelliJ(IntelliJVariant::from_bundle_id(bundle))
@@ -561,6 +568,7 @@ impl Terminal {
                 | Terminal::Claude
                 | Terminal::Kiro
                 | Terminal::Qoder
+                | Terminal::OpenCode
         ) || self.as_custom().is_some_and(|c| c.macos.xterm)
     }
 
@@ -597,6 +605,7 @@ impl Terminal {
             Terminal::Claude => &["Claude", "claude"],
             Terminal::Kiro => &["Kiro", "kiro"],
             Terminal::Qoder => &["Qoder", "qoder"],
+            Terminal::OpenCode => &["OpenCode", "opencode"],
 
             Terminal::Ssh => &["sshd"],
             Terminal::Tmux => &["tmux", "tmux: server"],
@@ -670,6 +679,7 @@ impl Terminal {
                 | Terminal::Claude
                 | Terminal::Kiro
                 | Terminal::Qoder
+                | Terminal::OpenCode
         )
     }
 
@@ -992,6 +1002,7 @@ mod tests {
             ("com.anthropic.claudefordesktop", Terminal::Claude, "claude", "Claude"),
             ("dev.kiro.desktop", Terminal::Kiro, "kiro", "Kiro"),
             ("com.qoder.ide", Terminal::Qoder, "qoder", "Qoder"),
+            ("ai.opencode.desktop", Terminal::OpenCode, "opencode", "OpenCode"),
         ] {
             assert_eq!(Terminal::from_bundle_id(bundle_id), Some(expected.clone()));
             assert_eq!(expected.to_bundle_id().as_deref(), Some(bundle_id));

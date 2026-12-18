@@ -94,6 +94,7 @@ pub const XTERM_BUNDLE_IDS: &[&str] = &[
     "com.anthropic.claudefordesktop",
     "dev.kiro.desktop",
     "com.qoder.ide",
+    "ai.opencode.desktop",
 ];
 
 const TRACKED_NOTIFICATIONS: &[&str] = &[
