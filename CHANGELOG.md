@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0
+
+- feat: completely rebuilt native macOS UI — the completion popup is drawn directly with AppKit and Core Text onto an offscreen CPU bitmap (no GPUI, Metal, or WebView), and Settings, Update, and the Accessibility guide run in a dedicated native SwiftUI app only while open.
+- feat: Apple Silicon, Intel, and Universal DMGs (`~8.8 MB` on Apple Silicon) with architecture-aware in-app updates that respect macOS System Settings proxies.
+- feat: broader terminal & AI IDE coverage — adds integrated terminal support for Antigravity, Claude Desktop, OpenCode Desktop, DeepSeek Harness, Kiro, Qoder, and Trae CN alongside Codex, Zed, Ghostty, Kitty, WezTerm, Alacritty, iTerm2, Warp, VS Code, and Cursor.
+- perf: major memory and latency reductions — ~21–24 MB peak desktop footprint with `< 0.4 MB` graphics memory, idle release of shell history and lookup caches, on-demand SQLite connections, single-window layout queries, partial popup redraws, direct stdout writes in `fterm`, and single-pass `settings.json` loading in `ftab init`.
+- fix: re-enables the Fastab Input Method in live macOS TIS when disabled (restoring Zed and other IMKit terminals), improves mid-line completion acceptance and history suppression, centers emoji icons, and clips partially scrolled rows cleanly.
+- change: requires macOS 13 or later (`v1.0.x` is the last release for macOS 12); removes AI recommendations and legacy telemetry code.
+
 ## v2.0.0-beta.11
 
 - fix: re-enable the Fastab Input Method in live macOS TIS when it is disabled, restoring caret tracking and autocomplete popups in IMKit terminals (Zed, Ghostty, Kitty, WezTerm, Alacritty).

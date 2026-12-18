@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0
+
+- 新增：全新原生 macOS 界面——补全弹窗改用 AppKit 与 Core Text 直接绘制到离屏 CPU 位图（彻底移除 GPUI、Metal 与 WebView），设置、更新及辅助功能引导改由独立原生 SwiftUI 应用按需运行，关闭窗口即释放全部内存。
+- 新增：同时提供 Apple Silicon、Intel 与 Universal 三种 DMG 安装包（Apple Silicon 仅约 8.8 MB），应用内更新自动匹配当前 Mac 架构并遵循系统代理设置。
+- 新增：扩展终端与 AI IDE 支持——新增 Antigravity（反重力）、Claude 桌面版、OpenCode 桌面版、DeepSeek Harness、Kiro、Qoder 与 Trae 国内版的内置终端补全，同时完善 Codex、Zed、Ghostty、Kitty、WezTerm、Alacritty、iTerm2、Warp、VS Code、Cursor 等终端体验。
+- 性能：内存与响应速度全面跃升——主进程峰值内存降至约 21–24 MB（显存 < 0.4 MB），空闲后自动释放命令历史与引擎缓存，桌面端改用按需直连 SQLite，弹窗布局仅查询当前活动终端窗口并支持局部重绘，`fterm` 直写标准输出，`ftab init` 启动终端仅读取一次配置。
+- 修复：在 macOS TIS 运行时被禁用时自动重新启用 Fastab 输入法（恢复 Zed 等 IMKit 终端补全），改进命令行中间接受补全与历史命令收起逻辑，修复 emoji 图标居中及半行滚动裁剪问题。
+- 变更：需要 macOS 13 及以上版本（`v1.0.x` 为最后一个支持 macOS 12 的版本）；移除 AI 推荐功能与旧遥测残留代码。
+
 ## v2.0.0-beta.11
 
 - 修复：当 Fastab 输入法在 macOS TIS 运行时处于禁用状态时自动调用 `TISEnableInputSource` 激活，恢复 Zed、Ghostty、Kitty、WezTerm、Alacritty 等 IMKit 终端的光标定位与补全弹窗。
