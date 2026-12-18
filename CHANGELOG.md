@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.0.0-beta.11
+
+- fix: re-enable the Fastab Input Method in live macOS TIS when it is disabled, restoring caret tracking and autocomplete popups in IMKit terminals (Zed, Ghostty, Kitty, WezTerm, Alacritty).
+
 ## v2.0.0-beta.10
 
 - feat: support integrated terminals in Antigravity (`com.google.antigravity`), Claude Desktop (`com.anthropic.claudefordesktop`), OpenCode Desktop (`ai.opencode.desktop`), DeepSeek Harness (`com.deepseek.dsh`), Kiro (`dev.kiro.desktop`), Qoder (`com.qoder.ide`), and Trae CN (`com.trae.cn`).

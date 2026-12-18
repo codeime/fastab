@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.0.0-beta.11
+
+- 修复：当 Fastab 输入法在 macOS TIS 运行时处于禁用状态时自动调用 `TISEnableInputSource` 激活，恢复 Zed、Ghostty、Kitty、WezTerm、Alacritty 等 IMKit 终端的光标定位与补全弹窗。
+
 ## v2.0.0-beta.10
 
 - 新增：支持 Antigravity（反重力）、Claude 桌面版、OpenCode 桌面版、DeepSeek Harness、Kiro、Qoder 及 Trae 国内版的内置终端补全与光标定位。
