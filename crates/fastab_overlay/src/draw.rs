@@ -115,6 +115,7 @@ unsafe extern "C" {
         info: u32,
     ) -> *mut CGContext;
     fn CGBitmapContextCreateImage(context: *mut CGContext) -> *mut CGImage;
+    #[cfg(test)]
     fn CGBitmapContextGetData(context: *mut CGContext) -> *mut c_void;
     fn CGImageRelease(image: *mut CGImage);
 }
@@ -312,13 +313,11 @@ pub(crate) struct Bitmap {
     width: usize,
     height: usize,
     scale: f64,
-    /// Drawn upside down, for a layer that turns its contents over.
-    mirrored: bool,
 }
 
 impl Bitmap {
     /// For `size` points at `scale` pixels each; `None` for one with no pixels.
-    pub(crate) fn new((width, height): (f64, f64), scale: f64, mirrored: bool) -> Option<Self> {
+    pub(crate) fn new((width, height): (f64, f64), scale: f64) -> Option<Self> {
         let (width, height) = Self::pixels((width, height), scale)?;
         unsafe {
             let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -332,7 +331,6 @@ impl Bitmap {
                 width,
                 height,
                 scale,
-                mirrored,
             })
         }
     }
@@ -346,8 +344,8 @@ impl Bitmap {
     }
 
     /// Whether this is the bitmap for `size` points at `scale`.
-    pub(crate) fn fits(&self, size: (f64, f64), scale: f64, mirrored: bool) -> bool {
-        self.scale == scale && self.mirrored == mirrored && Self::pixels(size, scale) == Some((self.width, self.height))
+    pub(crate) fn fits(&self, size: (f64, f64), scale: f64) -> bool {
+        self.scale == scale && Self::pixels(size, scale) == Some((self.width, self.height))
     }
 
     /// Draws the part of `scene` inside `dirty` over what was there, widened to
@@ -358,14 +356,11 @@ impl Bitmap {
         let dirty = Rect::new(left, top, dirty.right().ceil() - left, dirty.bottom().ceil() - top);
         unsafe {
             CGContextSaveGState(context);
-            // Quartz counts upwards and the scene downwards; a mirrored bitmap
-            // keeps Quartz's direction, so the layer's turn puts it right.
-            if self.mirrored {
-                CGContextScaleCTM(context, self.scale, self.scale);
-            } else {
-                CGContextTranslateCTM(context, 0.0, self.height as f64);
-                CGContextScaleCTM(context, self.scale, -self.scale);
-            }
+            // Quartz counts upwards and the scene downwards. A layer shows a
+            // `CGImage` upright however its geometry is flipped, so the picture
+            // is never drawn the other way round.
+            CGContextTranslateCTM(context, 0.0, self.height as f64);
+            CGContextScaleCTM(context, self.scale, -self.scale);
             CGContextClipToRect(context, ns_rect(dirty));
             CGContextClearRect(context, ns_rect(dirty));
             let graphics: Retained<NSGraphicsContext> =
@@ -927,25 +922,25 @@ mod tests {
         let scene = crate::scene::View::default()
             .lay_out(overlay, &resources)
             .expect("a scene");
-        let (bitmap, size) = paint(&scene, &resources, false);
-        (bitmap.width, rgba(&bitmap, size, false))
+        let (bitmap, size) = paint(&scene, &resources);
+        (bitmap.width, rgba(&bitmap, size))
     }
 
     /// The whole scene, at twice its size.
-    fn paint(scene: &Scene, resources: &Resources, mirrored: bool) -> (Bitmap, (f32, f32)) {
+    fn paint(scene: &Scene, resources: &Resources) -> (Bitmap, (f32, f32)) {
         resources.follow(scene);
         let clock = Clock::default();
         clock.follow(scene);
         let size = scene.cards.iter().fold((0.0f32, 0.0f32), |(width, height), card| {
             (width.max(card.rect.right() + 4.0), height.max(card.rect.bottom() + 4.0))
         });
-        let bitmap = Bitmap::new((f64::from(size.0), f64::from(size.1)), 2.0, mirrored).expect("a bitmap");
+        let bitmap = Bitmap::new((f64::from(size.0), f64::from(size.1)), 2.0).expect("a bitmap");
         bitmap.draw(scene, resources, &clock, Rect::new(0.0, 0.0, size.0, size.1));
         (bitmap, size)
     }
 
     /// The bitmap's pixels as RGBA, upright, after keeping a picture of them.
-    fn rgba(bitmap: &Bitmap, (width, height): (f32, f32), mirrored: bool) -> Vec<u8> {
+    fn rgba(bitmap: &Bitmap, (width, height): (f32, f32)) -> Vec<u8> {
         if let Some(dir) = std::env::var_os("POPUP_SNAPSHOT_DIR") {
             static DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let name = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -965,7 +960,6 @@ mod tests {
         let bytes = bitmap.bytes();
         (0..bitmap.height)
             .flat_map(|y| {
-                let y = if mirrored { bitmap.height - 1 - y } else { y };
                 bytes[y * row..(y + 1) * row]
                     .chunks(4)
                     .flat_map(|bgra| [bgra[2], bgra[1], bgra[0], bgra[3]])
@@ -986,47 +980,26 @@ mod tests {
             let scene = crate::scene::View::default()
                 .lay_out(&sample(), &resources)
                 .expect("a scene");
-            let (bitmap, size) = paint(&scene, &resources, false);
-            let whole = rgba(&bitmap, size, false);
+            let (bitmap, size) = paint(&scene, &resources);
+            let whole = rgba(&bitmap, size);
             // As a title that slides asks for, half a point off the pixel grid.
             let clock = Clock::default();
             bitmap.draw(&scene, &resources, &clock, Rect::new(20.5, 30.25, 120.0, 41.5));
-            let again = rgba(&bitmap, size, false);
+            let again = rgba(&bitmap, size);
             assert_eq!(differences(&whole, &again, 2), 0);
         });
     }
 
     #[test]
-    fn a_mirrored_bitmap_is_the_same_picture_upside_down() {
-        autoreleasepool(|_| {
-            let resources = Resources::default();
-            let scene = crate::scene::View::default()
-                .lay_out(&sample(), &resources)
-                .expect("a scene");
-            let (upright, size) = paint(&scene, &resources, false);
-            let (mirrored, _) = paint(&scene, &resources, true);
-            let (upright, turned) = (rgba(&upright, size, false), rgba(&mirrored, size, true));
-            // Glyphs may land a fraction of a pixel apart when set the other way.
-            assert!(
-                differences(&upright, &turned, 40) * 100 < upright.len(),
-                "{} of {}",
-                differences(&upright, &turned, 40),
-                upright.len()
-            );
-        });
-    }
-
-    #[test]
     fn a_bitmap_is_made_only_for_a_size_it_can_hold() {
-        assert!(Bitmap::new((0.0, 10.0), 2.0, false).is_none());
-        assert!(Bitmap::new((f64::NAN, 10.0), 2.0, false).is_none());
-        assert!(Bitmap::new((10_000.0, 10.0), 2.0, false).is_none());
-        let bitmap = Bitmap::new((10.2, 5.0), 2.0, false).expect("a bitmap");
+        assert!(Bitmap::new((0.0, 10.0), 2.0).is_none());
+        assert!(Bitmap::new((f64::NAN, 10.0), 2.0).is_none());
+        assert!(Bitmap::new((10_000.0, 10.0), 2.0).is_none());
+        let bitmap = Bitmap::new((10.2, 5.0), 2.0).expect("a bitmap");
         assert_eq!((bitmap.width, bitmap.height), (21, 10));
-        assert!(bitmap.fits((10.2, 5.0), 2.0, false));
-        assert!(!bitmap.fits((10.2, 5.0), 1.0, false));
-        assert!(!bitmap.fits((10.2, 5.0), 2.0, true));
-        assert!(!bitmap.fits((12.0, 5.0), 2.0, false));
+        assert!(bitmap.fits((10.2, 5.0), 2.0));
+        assert!(!bitmap.fits((10.2, 5.0), 1.0));
+        assert!(!bitmap.fits((12.0, 5.0), 2.0));
         assert!(bitmap.image().is_some());
     }
 

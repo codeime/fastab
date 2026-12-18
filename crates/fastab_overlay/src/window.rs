@@ -285,21 +285,16 @@ impl PopupView {
         let Some(layer) = self.layer() else { return };
         // Sent rather than called: the bindings disagree between versions
         // about which of these are safe.
-        let (bounds, window, mirrored): (NSRect, Option<Retained<AnyObject>>, bool) = unsafe {
-            (
-                msg_send![self, bounds],
-                msg_send_id![self, window],
-                msg_send![&*layer, contentsAreFlipped],
-            )
-        };
+        let (bounds, window): (NSRect, Option<Retained<AnyObject>>) =
+            unsafe { (msg_send![self, bounds], msg_send_id![self, window]) };
         let size = (bounds.size.width, bounds.size.height);
         let scale = window.map_or(2.0, |window| unsafe { msg_send![&*window, backingScaleFactor] });
         let mut stale = canvas.stale.replace(Stale::Nothing);
         let mut bitmap = canvas.bitmap.borrow_mut();
-        if !bitmap.as_ref().is_some_and(|bitmap| bitmap.fits(size, scale, mirrored)) {
+        if !bitmap.as_ref().is_some_and(|bitmap| bitmap.fits(size, scale)) {
             // The old one goes first, so that two are never held at once.
             *bitmap = None;
-            *bitmap = Bitmap::new(size, scale, mirrored);
+            *bitmap = Bitmap::new(size, scale);
             stale = Stale::Whole;
         }
         let Some(bitmap) = bitmap.as_ref() else {
