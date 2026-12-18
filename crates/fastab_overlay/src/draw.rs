@@ -4,6 +4,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use objc2::encode::{Encoding, RefEncode};
@@ -51,6 +53,16 @@ struct CGColor {
     _opaque: [u8; 0],
 }
 
+#[repr(C)]
+struct CGImage {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct CGColorSpace {
+    _opaque: [u8; 0],
+}
+
 // SAFETY: both stand for the struct their reference points to.
 unsafe impl RefEncode for CGContext {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGContext", &[]));
@@ -58,6 +70,10 @@ unsafe impl RefEncode for CGContext {
 // SAFETY: as above.
 unsafe impl RefEncode for CGColor {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
+}
+// SAFETY: as above.
+unsafe impl RefEncode for CGImage {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
 }
 
 #[allow(improper_ctypes)]
@@ -73,11 +89,40 @@ unsafe extern "C" {
     fn CTLineDraw(line: &NSObject, context: *mut CGContext);
 }
 
+#[allow(improper_ctypes)]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    static kCGColorSpaceSRGB: &'static NSString;
+
     fn CGContextSetTextMatrix(context: *mut CGContext, transform: AffineTransform);
     fn CGContextSetTextPosition(context: *mut CGContext, x: f64, y: f64);
+    fn CGContextSaveGState(context: *mut CGContext);
+    fn CGContextRestoreGState(context: *mut CGContext);
+    fn CGContextTranslateCTM(context: *mut CGContext, x: f64, y: f64);
+    fn CGContextScaleCTM(context: *mut CGContext, x: f64, y: f64);
+    fn CGContextClipToRect(context: *mut CGContext, rect: NSRect);
+    fn CGContextClearRect(context: *mut CGContext, rect: NSRect);
+    fn CGContextRelease(context: *mut CGContext);
+    fn CGColorSpaceCreateWithName(name: &NSString) -> *mut CGColorSpace;
+    fn CGColorSpaceRelease(space: *mut CGColorSpace);
+    fn CGBitmapContextCreate(
+        data: *mut c_void,
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bytes_per_row: usize,
+        space: *mut CGColorSpace,
+        info: u32,
+    ) -> *mut CGContext;
+    fn CGBitmapContextCreateImage(context: *mut CGContext) -> *mut CGImage;
+    fn CGBitmapContextGetData(context: *mut CGContext) -> *mut c_void;
+    fn CGImageRelease(image: *mut CGImage);
 }
+
+/// Premultiplied BGRA in memory, which Core Animation takes as it is.
+const BITMAP_INFO: u32 = 2 /* kCGImageAlphaPremultipliedFirst */ | 2 << 12 /* kCGBitmapByteOrder32Little */;
+/// Larger than any screen, and well within what the multiplications allow.
+const MAX_BITMAP_SIDE: usize = 16_384;
 
 /// A `CTLine`, which is an object like any other Core Foundation type.
 type SetText = Retained<NSObject>;
@@ -242,8 +287,8 @@ impl Clock {
 }
 
 /// Draws the part of `scene` inside `dirty`. Has to be called with a flipped
-/// graphics context current, as `drawRect:` is.
-pub(crate) fn draw(scene: &Scene, resources: &Resources, clock: &Clock, dirty: Rect) {
+/// graphics context current, as [`Bitmap::draw`] makes one.
+fn draw(scene: &Scene, resources: &Resources, clock: &Clock, dirty: Rect) {
     let brush = Brush {
         family: &scene.family,
         resources,
@@ -254,6 +299,122 @@ pub(crate) fn draw(scene: &Scene, resources: &Resources, clock: &Clock, dirty: R
         if card.outline().intersects(&dirty) {
             brush.card(card);
         }
+    }
+}
+
+/// The popup's pixels, drawn on the CPU and handed to the view's layer as an
+/// image. Left to AppKit, the view drew into a layer backing store, which set up
+/// Core Animation's GPU drawing in this process the first time the popup showed
+/// and kept it, about 11 MB, for the life of the app.
+pub(crate) struct Bitmap {
+    context: NonNull<CGContext>,
+    /// In pixels.
+    width: usize,
+    height: usize,
+    scale: f64,
+    /// Drawn upside down, for a layer that turns its contents over.
+    mirrored: bool,
+}
+
+impl Bitmap {
+    /// For `size` points at `scale` pixels each; `None` for one with no pixels.
+    pub(crate) fn new((width, height): (f64, f64), scale: f64, mirrored: bool) -> Option<Self> {
+        let (width, height) = Self::pixels((width, height), scale)?;
+        unsafe {
+            let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if space.is_null() {
+                return None;
+            }
+            let context = CGBitmapContextCreate(std::ptr::null_mut(), width, height, 8, width * 4, space, BITMAP_INFO);
+            CGColorSpaceRelease(space);
+            Some(Self {
+                context: NonNull::new(context)?,
+                width,
+                height,
+                scale,
+                mirrored,
+            })
+        }
+    }
+
+    fn pixels((width, height): (f64, f64), scale: f64) -> Option<(usize, usize)> {
+        let side = |points: f64| {
+            let pixels = (points * scale).ceil();
+            (pixels.is_finite() && pixels >= 1.0 && pixels <= MAX_BITMAP_SIDE as f64).then_some(pixels as usize)
+        };
+        Some((side(width)?, side(height)?))
+    }
+
+    /// Whether this is the bitmap for `size` points at `scale`.
+    pub(crate) fn fits(&self, size: (f64, f64), scale: f64, mirrored: bool) -> bool {
+        self.scale == scale && self.mirrored == mirrored && Self::pixels(size, scale) == Some((self.width, self.height))
+    }
+
+    /// Draws the part of `scene` inside `dirty` over what was there, widened to
+    /// whole points so that no half-cleared pixel is left at its edge.
+    pub(crate) fn draw(&self, scene: &Scene, resources: &Resources, clock: &Clock, dirty: Rect) {
+        let context = self.context.as_ptr();
+        let (left, top) = (dirty.x.floor(), dirty.y.floor());
+        let dirty = Rect::new(left, top, dirty.right().ceil() - left, dirty.bottom().ceil() - top);
+        unsafe {
+            CGContextSaveGState(context);
+            // Quartz counts upwards and the scene downwards; a mirrored bitmap
+            // keeps Quartz's direction, so the layer's turn puts it right.
+            if self.mirrored {
+                CGContextScaleCTM(context, self.scale, self.scale);
+            } else {
+                CGContextTranslateCTM(context, 0.0, self.height as f64);
+                CGContextScaleCTM(context, self.scale, -self.scale);
+            }
+            CGContextClipToRect(context, ns_rect(dirty));
+            CGContextClearRect(context, ns_rect(dirty));
+            let graphics: Retained<NSGraphicsContext> =
+                msg_send_id![NSGraphicsContext::class(), graphicsContextWithCGContext: context, flipped: true];
+            NSGraphicsContext::saveGraphicsState_class();
+            NSGraphicsContext::setCurrentContext(Some(&graphics));
+            draw(scene, resources, clock, dirty);
+            NSGraphicsContext::restoreGraphicsState_class();
+            CGContextRestoreGState(context);
+        }
+    }
+
+    /// What is drawn now. The image shares the pixels until the next drawing,
+    /// which copies them first.
+    pub(crate) fn image(&self) -> Option<Image> {
+        NonNull::new(unsafe { CGBitmapContextCreateImage(self.context.as_ptr()) }).map(Image)
+    }
+
+    /// Premultiplied BGRA, row by row from the top of the picture.
+    #[cfg(test)]
+    fn bytes(&self) -> &[u8] {
+        unsafe {
+            std::slice::from_raw_parts(
+                CGBitmapContextGetData(self.context.as_ptr()).cast::<u8>(),
+                self.width * self.height * 4,
+            )
+        }
+    }
+}
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        unsafe { CGContextRelease(self.context.as_ptr()) };
+    }
+}
+
+/// A `CGImage`, which a layer takes as its contents.
+pub(crate) struct Image(NonNull<CGImage>);
+
+impl Image {
+    /// As the object `-[CALayer setContents:]` asks for; the layer retains it.
+    pub(crate) fn as_object(&self) -> *mut AnyObject {
+        self.0.as_ptr().cast()
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        unsafe { CGImageRelease(self.0.as_ptr()) };
     }
 }
 
@@ -754,52 +915,119 @@ fn draw_history(rect: Rect) {
 mod tests {
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSBitmapImageFileType;
-    use objc2_foundation::{NSAffineTransform, NSDictionary};
+    use objc2_foundation::NSDictionary;
 
     use super::*;
     use crate::{OverlayState, SuggestionItem};
 
     /// AppKit may draw into a bitmap from any thread, so the real thing runs
-    /// here. `POPUP_SNAPSHOT_DIR` keeps the pictures.
+    /// here: the bitmap the window shows. `POPUP_SNAPSHOT_DIR` keeps the pictures.
     fn render(overlay: &OverlayState) -> (usize, Vec<u8>) {
         let resources = Resources::default();
         let scene = crate::scene::View::default()
             .lay_out(overlay, &resources)
             .expect("a scene");
-        resources.follow(&scene);
+        let (bitmap, size) = paint(&scene, &resources, false);
+        (bitmap.width, rgba(&bitmap, size, false))
+    }
+
+    /// The whole scene, at twice its size.
+    fn paint(scene: &Scene, resources: &Resources, mirrored: bool) -> (Bitmap, (f32, f32)) {
+        resources.follow(scene);
         let clock = Clock::default();
-        clock.follow(&scene);
-        let (width, height) = scene.cards.iter().fold((0.0f32, 0.0f32), |(width, height), card| {
+        clock.follow(scene);
+        let size = scene.cards.iter().fold((0.0f32, 0.0f32), |(width, height), card| {
             (width.max(card.rect.right() + 4.0), height.max(card.rect.bottom() + 4.0))
         });
-        let (wide, high) = ((width * 2.0).ceil() as isize, (height * 2.0).ceil() as isize);
-        unsafe {
-            let bitmap = make_bitmap(wide, high).expect("a bitmap");
-            let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).expect("a context");
-            let cg: *mut CGContext = msg_send![&*context, CGContext];
-            let flipped: Retained<NSGraphicsContext> =
-                msg_send_id![NSGraphicsContext::class(), graphicsContextWithCGContext: cg, flipped: true];
-            NSGraphicsContext::saveGraphicsState_class();
-            NSGraphicsContext::setCurrentContext(Some(&flipped));
-            let transform = NSAffineTransform::transform();
-            transform.translateXBy_yBy(0.0, high as f64);
-            transform.scaleXBy_yBy(2.0, -2.0);
-            let _: () = msg_send![&*transform, concat];
-            draw(&scene, &resources, &clock, Rect::new(0.0, 0.0, width, height));
-            NSGraphicsContext::restoreGraphicsState_class();
+        let bitmap = Bitmap::new((f64::from(size.0), f64::from(size.1)), 2.0, mirrored).expect("a bitmap");
+        bitmap.draw(scene, resources, &clock, Rect::new(0.0, 0.0, size.0, size.1));
+        (bitmap, size)
+    }
 
-            let pixels = std::slice::from_raw_parts(bitmap.bitmapData(), (wide * high * 4) as usize).to_vec();
-            if let Some(dir) = std::env::var_os("POPUP_SNAPSHOT_DIR") {
-                static DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                let name = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let png = bitmap
-                    .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
-                    .expect("a picture");
-                let path = std::path::Path::new(&dir).join(format!("popup-{name}.png"));
-                std::fs::write(path, png.bytes()).expect("the picture is written");
+    /// The bitmap's pixels as RGBA, upright, after keeping a picture of them.
+    fn rgba(bitmap: &Bitmap, (width, height): (f32, f32), mirrored: bool) -> Vec<u8> {
+        if let Some(dir) = std::env::var_os("POPUP_SNAPSHOT_DIR") {
+            static DRAWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let name = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let image = bitmap.image().expect("an image");
+            let png = unsafe {
+                let picture: Retained<NSBitmapImageRep> =
+                    msg_send_id![NSBitmapImageRep::alloc(), initWithCGImage: image.0.as_ptr()];
+                picture.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
             }
-            (wide as usize, pixels)
+            .expect("a picture");
+            let path = std::path::Path::new(&dir).join(format!("popup-{name}.png"));
+            std::fs::write(path, png.bytes()).expect("the picture is written");
         }
+        let row = bitmap.width * 4;
+        assert_eq!(bitmap.width, (width * 2.0).ceil() as usize);
+        assert_eq!(bitmap.height, (height * 2.0).ceil() as usize);
+        let bytes = bitmap.bytes();
+        (0..bitmap.height)
+            .flat_map(|y| {
+                let y = if mirrored { bitmap.height - 1 - y } else { y };
+                bytes[y * row..(y + 1) * row]
+                    .chunks(4)
+                    .flat_map(|bgra| [bgra[2], bgra[1], bgra[0], bgra[3]])
+            })
+            .collect()
+    }
+
+    /// How many channels of two pictures differ by more than `by`.
+    fn differences(one: &[u8], other: &[u8], by: u8) -> usize {
+        assert_eq!(one.len(), other.len());
+        one.iter().zip(other).filter(|(a, b)| a.abs_diff(**b) > by).count()
+    }
+
+    #[test]
+    fn a_part_drawn_again_matches_the_whole() {
+        autoreleasepool(|_| {
+            let resources = Resources::default();
+            let scene = crate::scene::View::default()
+                .lay_out(&sample(), &resources)
+                .expect("a scene");
+            let (bitmap, size) = paint(&scene, &resources, false);
+            let whole = rgba(&bitmap, size, false);
+            // As a title that slides asks for, half a point off the pixel grid.
+            let clock = Clock::default();
+            bitmap.draw(&scene, &resources, &clock, Rect::new(20.5, 30.25, 120.0, 41.5));
+            let again = rgba(&bitmap, size, false);
+            assert_eq!(differences(&whole, &again, 2), 0);
+        });
+    }
+
+    #[test]
+    fn a_mirrored_bitmap_is_the_same_picture_upside_down() {
+        autoreleasepool(|_| {
+            let resources = Resources::default();
+            let scene = crate::scene::View::default()
+                .lay_out(&sample(), &resources)
+                .expect("a scene");
+            let (upright, size) = paint(&scene, &resources, false);
+            let (mirrored, _) = paint(&scene, &resources, true);
+            let (upright, turned) = (rgba(&upright, size, false), rgba(&mirrored, size, true));
+            // Glyphs may land a fraction of a pixel apart when set the other way.
+            assert!(
+                differences(&upright, &turned, 40) * 100 < upright.len(),
+                "{} of {}",
+                differences(&upright, &turned, 40),
+                upright.len()
+            );
+        });
+    }
+
+    #[test]
+    fn a_bitmap_is_made_only_for_a_size_it_can_hold() {
+        assert!(Bitmap::new((0.0, 10.0), 2.0, false).is_none());
+        assert!(Bitmap::new((f64::NAN, 10.0), 2.0, false).is_none());
+        assert!(Bitmap::new((10_000.0, 10.0), 2.0, false).is_none());
+        let bitmap = Bitmap::new((10.2, 5.0), 2.0, false).expect("a bitmap");
+        assert_eq!((bitmap.width, bitmap.height), (21, 10));
+        assert!(bitmap.fits((10.2, 5.0), 2.0, false));
+        assert!(!bitmap.fits((10.2, 5.0), 1.0, false));
+        assert!(!bitmap.fits((10.2, 5.0), 2.0, true));
+        assert!(!bitmap.fits((12.0, 5.0), 2.0, false));
+        assert!(bitmap.image().is_some());
     }
 
     fn sample() -> OverlayState {

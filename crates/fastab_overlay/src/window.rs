@@ -1,11 +1,12 @@
 //! The popup's window: a panel that never takes the keyboard from the terminal,
 //! and the view that draws a scene in it and passes the mouse on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability};
+use objc2::runtime::AnyObject;
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability};
 use objc2_app_kit::{
     NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSApplication, NSBackingStoreType, NSColor, NSEvent,
     NSFloatingWindowLevel, NSPanel, NSScreen, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
@@ -13,7 +14,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSize, NSString};
 
-use crate::draw::{Clock, Resources, draw};
+use crate::draw::{Bitmap, Clock, Resources};
 use crate::scene::{Rect, Scene};
 
 /// Names the popup's window, so that its level can follow the terminal's.
@@ -27,6 +28,39 @@ pub(crate) struct Canvas {
     pub(crate) resources: Resources,
     pub(crate) clock: Clock,
     on_mouse: RefCell<Option<MouseHandler>>,
+    /// The pixels on show, while the panel is.
+    bitmap: RefCell<Option<Bitmap>>,
+    stale: Cell<Stale>,
+}
+
+/// What the next update of the layer draws again.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Stale {
+    /// Also what AppKit gets when it asks on its own, after a change of
+    /// appearance or of screen for one.
+    #[default]
+    Whole,
+    Part(Rect),
+    /// Drawn as it is.
+    Nothing,
+}
+
+impl Stale {
+    fn and(self, rect: Rect) -> Self {
+        match self {
+            Self::Whole => Self::Whole,
+            Self::Nothing => Self::Part(rect),
+            Self::Part(part) => {
+                let (left, top) = (part.x.min(rect.x), part.y.min(rect.y));
+                Self::Part(Rect::new(
+                    left,
+                    top,
+                    part.right().max(rect.right()) - left,
+                    part.bottom().max(rect.bottom()) - top,
+                ))
+            },
+        }
+    }
 }
 
 type MouseHandler = Rc<dyn Fn(Mouse)>;
@@ -86,6 +120,8 @@ impl Panel {
             window.setBackgroundColor(Some(&NSColor::clearColor()));
         }
         let view = PopupView::new(mtm, frame, canvas.clone());
+        // `updateLayer` needs a layer of the view's own.
+        let _: () = unsafe { msg_send![&view, setWantsLayer: true] };
         window.setContentView(Some(&view));
         Some(Self {
             window,
@@ -103,16 +139,15 @@ impl Panel {
         self.canvas.clock.follow(&scene);
         self.canvas.resources.follow(&scene);
         *self.canvas.scene.borrow_mut() = Rc::new(scene);
+        self.canvas.stale.set(Stale::Whole);
         unsafe { self.view.setNeedsDisplay(true) };
     }
 
     pub(crate) fn redraw(&self, rect: Rect) {
         // A point more on each side, for what antialiasing touches.
-        let rect = NSRect::new(
-            NSPoint::new(f64::from(rect.x) - 1.0, f64::from(rect.y) - 1.0),
-            NSSize::new(f64::from(rect.width) + 2.0, f64::from(rect.height) + 2.0),
-        );
-        unsafe { self.view.setNeedsDisplayInRect(rect) };
+        let rect = Rect::new(rect.x - 1.0, rect.y - 1.0, rect.width + 2.0, rect.height + 2.0);
+        self.canvas.stale.set(self.canvas.stale.get().and(rect));
+        unsafe { self.view.setNeedsDisplay(true) };
     }
 
     /// Shows the panel with its top left corner at a global Quartz point. False
@@ -145,6 +180,7 @@ impl Panel {
         let nothing = Rc::<Scene>::default();
         self.canvas.resources.follow(&nothing);
         *self.canvas.scene.borrow_mut() = nothing;
+        self.view.forget_pixels();
     }
 }
 
@@ -187,17 +223,21 @@ declare_class!(
             true
         }
 
-        #[method(drawRect:)]
-        fn draw_rect(&self, dirty: NSRect) {
-            let canvas = self.ivars();
-            let scene = canvas.scene.borrow().clone();
-            let dirty = Rect::new(
-                dirty.origin.x as f32,
-                dirty.origin.y as f32,
-                dirty.size.width as f32,
-                dirty.size.height as f32,
-            );
-            draw(&scene, &canvas.resources, &canvas.clock, dirty);
+        /// The view sets its layer's contents itself and has no `drawRect:`.
+        #[method(wantsUpdateLayer)]
+        fn wants_update_layer(&self) -> bool {
+            true
+        }
+
+        #[method(updateLayer)]
+        fn update_layer(&self) {
+            self.paint();
+        }
+
+        #[method(viewDidChangeBackingProperties)]
+        fn view_did_change_backing_properties(&self) {
+            self.ivars().stale.set(Stale::Whole);
+            unsafe { self.setNeedsDisplay(true) };
         }
 
         #[method(mouseDown:)]
@@ -235,6 +275,58 @@ impl PopupView {
         unsafe { msg_send_id![super(this), initWithFrame: frame] }
     }
 
+    fn layer(&self) -> Option<Retained<AnyObject>> {
+        unsafe { msg_send_id![self, layer] }
+    }
+
+    /// Draws what is stale into the bitmap and shows it.
+    fn paint(&self) {
+        let canvas = self.ivars();
+        let Some(layer) = self.layer() else { return };
+        // Sent rather than called: the bindings disagree between versions
+        // about which of these are safe.
+        let (bounds, window, mirrored): (NSRect, Option<Retained<AnyObject>>, bool) = unsafe {
+            (
+                msg_send![self, bounds],
+                msg_send_id![self, window],
+                msg_send![&*layer, contentsAreFlipped],
+            )
+        };
+        let size = (bounds.size.width, bounds.size.height);
+        let scale = window.map_or(2.0, |window| unsafe { msg_send![&*window, backingScaleFactor] });
+        let mut stale = canvas.stale.replace(Stale::Nothing);
+        let mut bitmap = canvas.bitmap.borrow_mut();
+        if !bitmap.as_ref().is_some_and(|bitmap| bitmap.fits(size, scale, mirrored)) {
+            // The old one goes first, so that two are never held at once.
+            *bitmap = None;
+            *bitmap = Bitmap::new(size, scale, mirrored);
+            stale = Stale::Whole;
+        }
+        let Some(bitmap) = bitmap.as_ref() else {
+            unsafe { set_contents(&layer, std::ptr::null_mut(), scale) };
+            return;
+        };
+        let dirty = match stale {
+            Stale::Part(rect) => rect,
+            Stale::Whole | Stale::Nothing => Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32),
+        };
+        let scene = canvas.scene.borrow().clone();
+        bitmap.draw(&scene, &canvas.resources, &canvas.clock, dirty);
+        if let Some(image) = bitmap.image() {
+            unsafe { set_contents(&layer, image.as_object(), scale) };
+        }
+    }
+
+    /// The bitmap and the layer's image of it, while the panel is hidden.
+    fn forget_pixels(&self) {
+        let canvas = self.ivars();
+        canvas.bitmap.borrow_mut().take();
+        canvas.stale.set(Stale::Whole);
+        if let Some(layer) = self.layer() {
+            unsafe { set_contents(&layer, std::ptr::null_mut(), 1.0) };
+        }
+    }
+
     fn point_of(&self, event: &NSEvent) -> (f32, f32) {
         let point = self.convertPoint_fromView(unsafe { event.locationInWindow() }, None);
         (point.x as f32, point.y as f32)
@@ -246,6 +338,14 @@ impl PopupView {
         if let Some(handler) = handler {
             handler(mouse);
         }
+    }
+}
+
+/// `-[CALayer setContents:]` with an image or nothing, and the scale it is at.
+unsafe fn set_contents(layer: &AnyObject, image: *mut AnyObject, scale: f64) {
+    unsafe {
+        let _: () = msg_send![layer, setContents: image];
+        let _: () = msg_send![layer, setContentsScale: scale];
     }
 }
 
