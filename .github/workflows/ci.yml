@@ -128,12 +128,13 @@ jobs:
         run: |
           set -o pipefail
           log="$(mktemp)"
-          # Compile once, then run all read-only audits and reference checks in parallel.
-          bash -eu -c '
+          # A child shell keeps errexit: inside a `||` list bash ignores it.
+          # Run cargo-backed scripts sequentially, then pure-Node reference checks in parallel.
+          bash -eux -c '
             node scripts/compile-spec-ir.mjs
+            node scripts/audit-spec-hooks.mjs
+            node scripts/spec-pair.mjs
             pids=()
-            node scripts/audit-spec-hooks.mjs & pids+=($!)
-            node scripts/spec-pair.mjs & pids+=($!)
             node scripts/capture-typed-trigger-reference.mjs --check & pids+=($!)
             node scripts/capture-typed-trigger-reference.mjs --get-query-term --check & pids+=($!)
             node scripts/capture-typed-reference.mjs --field getQueryTerm --check & pids+=($!)
@@ -347,9 +348,6 @@ jobs:
       - name: Set up Rust
         run: rustup show
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@nextest
-
       - uses: Swatinem/rust-cache@v2
         with:
           key: ci
@@ -454,10 +452,10 @@ jobs:
           export POPUP_SNAPSHOT_DIR="$RUNNER_TEMP/popup"
           mkdir -p "$POPUP_SNAPSHOT_DIR"
           status=0
-          cargo nextest run --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 --failure-output immediate-final 2>&1 | tee "$test_log" || status=$?
+          cargo test --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 2>&1 | tee "$test_log" || status=$?
           if [ "$status" -ne 0 ]; then
             # Logs need a GitHub login; annotations do not.
-            python3 scripts/annotate-ci-failure.py cargo-test "$test_log" || python3 scripts/annotate-ci-failure.py tail "$test_log" 60 || true
+            python3 scripts/annotate-ci-failure.py cargo-test "$test_log" || true
             exit "$status"
           fi
 
