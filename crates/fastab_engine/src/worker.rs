@@ -2744,12 +2744,16 @@ mod tests {
         )
         .unwrap();
         let engine = Engine::new(dir.path().to_path_buf()).unwrap();
+        // The attempt holds until the end of the test, so it is still running
+        // however long the runner takes to wake the supervisor. A fixed sleep
+        // here once finished first on a loaded CI machine.
+        let (release, held) = std::sync::mpsc::channel::<()>();
         let timed_out = run_attempt(
             engine,
             CompleteRequest::default(),
             Duration::from_millis(10),
-            |engine, _request| {
-                thread::sleep(Duration::from_millis(80));
+            move |engine, _request| {
+                let _ = held.recv();
                 (engine, Ok(CompleteResult::default()))
             },
         );
@@ -2770,6 +2774,7 @@ mod tests {
         .expect("fresh attempt should not be blocked by the old one");
         let result = result.expect("fresh completion should succeed");
         assert!(result.suggestions.iter().any(|suggestion| suggestion.name == "status"));
+        drop(release);
     }
 
     #[test]
