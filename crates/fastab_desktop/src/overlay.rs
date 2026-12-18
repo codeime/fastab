@@ -2307,7 +2307,7 @@ fn apply_complete_result(
                 cx.notify();
             });
             let visible = state.read(cx).visible;
-            let positioned = if visible {
+            if visible {
                 if let Some(handle) = ensure_overlay_window(window_slot, &state, cx) {
                     layout_overlay(&state, window_slot, handle, last_position, platform_state, cx)
                 } else {
@@ -2318,8 +2318,7 @@ fn apply_complete_result(
                     let _ = park_overlay_slot(window_slot, cx);
                 }
                 false
-            };
-            positioned
+            }
         },
         Err(err) => {
             warn!(%err, "completion engine failed");
