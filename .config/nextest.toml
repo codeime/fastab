@@ -1,0 +1,8 @@
+# Keep crates with shared-directory or process-wide OS state serialized while
+# letting the rest of the workspace run across all CPU cores.
+[test-groups.serial]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'package(fastab_overlay) | package(fastab_hitoolbox)'
+test-group = 'serial'

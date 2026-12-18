@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      engine: ${{ steps.filter.outputs.engine }}
       swift: ${{ steps.filter.outputs.swift }}
       javascript: ${{ steps.filter.outputs.javascript }}
     steps:
@@ -42,6 +43,7 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "swift=true" >> "$GITHUB_OUTPUT"
             echo "javascript=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -55,6 +57,7 @@ jobs:
 
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "engine=true" >> "$GITHUB_OUTPUT"
             echo "swift=true" >> "$GITHUB_OUTPUT"
             echo "javascript=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -65,11 +68,15 @@ jobs:
           echo "$files"
 
           rust=false
+          engine=false
           swift=false
           javascript=false
 
-          if echo "$files" | grep -Eq '^(crates/|proto/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.cargo/|bundle/specs/|scripts/|THIRD_PARTY_NOTICES\.txt$|\.github/workflows/ci\.yml$)'; then
+          if echo "$files" | grep -Eq '^(crates/|proto/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.cargo/|\.config/nextest\.toml$|bundle/specs/|scripts/|THIRD_PARTY_NOTICES\.txt$|\.github/workflows/ci\.yml$)'; then
             rust=true
+          fi
+          if echo "$files" | grep -Eq '^(crates/fastab_engine/|bundle/specs/|Cargo\.toml$|Cargo\.lock$|\.github/workflows/ci\.yml$)'; then
+            engine=true
           fi
           if echo "$files" | grep -Eq '^(macos/|scripts/settings-process-smoke\.py$|scripts/annotate-ci-failure\.py$|\.github/workflows/ci\.yml$)'; then
             swift=true
@@ -79,6 +86,7 @@ jobs:
           fi
 
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "engine=$engine" >> "$GITHUB_OUTPUT"
           echo "swift=$swift" >> "$GITHUB_OUTPUT"
           echo "javascript=$javascript" >> "$GITHUB_OUTPUT"
 
@@ -168,6 +176,43 @@ jobs:
             }
           '
 
+  js-baselines:
+    name: JS Hook Baselines
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.javascript == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6.0.10
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            website/pnpm-lock.yaml
+
+      - name: Install dependencies
+        env:
+          HUSKY: 0
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore compiled spec IR cache
+        id: specs-ir-cache
+        uses: actions/cache@v6
+        with:
+          path: bundle/specs-ir
+          key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/*.mjs') }}
+
+      - name: Compile bundled spec IR
+        if: steps.specs-ir-cache.outputs.cache-hit != 'true'
+        run: node scripts/compile-spec-ir.mjs
+
       - name: Test hook output baselines
         run: node --test --test-concurrency=1 scripts/hook-baseline-contract.test.mjs scripts/capture-hook-baseline.test.mjs scripts/record-cli-output.test.mjs
 
@@ -245,6 +290,9 @@ jobs:
 
       - name: Set up Rust
         run: rustup show
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -339,6 +387,9 @@ jobs:
       - name: Set up Rust
         run: rustup show
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
       - uses: Swatinem/rust-cache@v2
         with:
           key: ci
@@ -403,17 +454,24 @@ jobs:
 
       # fastab_engine parity tests invoke scripts/typed-hook-inline.mjs (which imports acorn),
       # so node_modules must be present even when specs-ir and notices caches both hit.
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6.0.10
+      - name: Restore node_modules cache
+        id: node-modules-cache
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version-file: package.json
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up pnpm
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v6.0.10
 
       - name: Install JS dependencies
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
         env:
           HUSKY: 0
         run: pnpm install --frozen-lockfile
@@ -443,10 +501,10 @@ jobs:
           export POPUP_SNAPSHOT_DIR="$RUNNER_TEMP/popup"
           mkdir -p "$POPUP_SNAPSHOT_DIR"
           status=0
-          cargo test --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 2>&1 | tee "$test_log" || status=$?
+          cargo nextest run --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 --failure-output immediate-final 2>&1 | tee "$test_log" || status=$?
           if [ "$status" -ne 0 ]; then
             # Logs need a GitHub login; annotations do not.
-            python3 scripts/annotate-ci-failure.py cargo-test "$test_log" || true
+            python3 scripts/annotate-ci-failure.py tail "$test_log" 80 || true
             exit "$status"
           fi
 
@@ -460,6 +518,7 @@ jobs:
           retention-days: 7
 
       - name: Replay completion resource lifecycle in one process
+        if: needs.changes.outputs.engine == 'true'
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check
 
   # Fat LTO + codegen-units=1 + perf measurements run automatically every night
