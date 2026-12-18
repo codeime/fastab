@@ -4,5 +4,5 @@
 max-threads = 1
 
 [[profile.default.overrides]]
-filter = 'package(fastab_overlay) | package(fastab_hitoolbox)'
+filter = 'package(fastab_overlay) | package(fastab_hitoolbox) | (package(fastab_engine) & test(baseline_parity))'
 test-group = 'serial'
