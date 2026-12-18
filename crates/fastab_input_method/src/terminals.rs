@@ -21,7 +21,7 @@ pub fn supports_input_method(bundle_id: &str) -> bool {
             | "io.appmakes.otty" // Every JetBrains IDE, plus Android Studio under `com.google.`, maps to
                                  // `Terminal::IntelliJ`, which supports the input method.
     ) || bundle_id.starts_with("com.jetbrains.")
-        || bundle_id.starts_with("com.google.")
+        || (bundle_id.starts_with("com.google.") && bundle_id != "com.google.antigravity")
 }
 
 /// Alacritty needs a marked-text round trip on activation before winit turns its
@@ -61,8 +61,13 @@ mod tests {
         "com.mitchellh.ghostty",
         "co.posit.positron",
         "com.trae.app",
+        "com.trae.cn",
         "io.appmakes.otty",
         "com.openai.codex",
+        "com.google.antigravity",
+        "com.anthropic.claudefordesktop",
+        "dev.kiro.desktop",
+        "com.qoder.ide",
         "com.jetbrains.intellij",
         "com.jetbrains.pycharm",
         "com.google.android.studio",

@@ -27,6 +27,10 @@ pub const MACOS_TERMINALS: &[Terminal] = &[
     Terminal::Trae,
     Terminal::Otty,
     Terminal::Codex,
+    Terminal::Antigravity,
+    Terminal::Claude,
+    Terminal::Kiro,
+    Terminal::Qoder,
 ];
 
 /// Terminals that Linux supports
@@ -175,6 +179,14 @@ pub enum Terminal {
     /// OpenAI's Codex app, shipped as `ChatGPT.app` since the rename. Not to be confused
     /// with `ChatGPT Classic.app` (`com.openai.chat`), which has no terminal.
     Codex,
+    /// Google Antigravity IDE (`com.google.antigravity`)
+    Antigravity,
+    /// Anthropic Claude Desktop (`com.anthropic.claudefordesktop`)
+    Claude,
+    /// AWS Kiro IDE (`dev.kiro.desktop`)
+    Kiro,
+    /// Alibaba Qoder IDE (`com.qoder.ide`)
+    Qoder,
 
     /// Custom terminal to support user/custom entries
     Custom(CustomTerminal),
@@ -220,6 +232,10 @@ impl fmt::Display for Terminal {
             Terminal::Trae => write!(f, "Trae"),
             Terminal::Otty => write!(f, "Otty"),
             Terminal::Codex => write!(f, "ChatGPT"),
+            Terminal::Antigravity => write!(f, "Antigravity"),
+            Terminal::Claude => write!(f, "Claude"),
+            Terminal::Kiro => write!(f, "Kiro"),
+            Terminal::Qoder => write!(f, "Qoder"),
             Terminal::Custom(custom_terminal) => write!(f, "{}", custom_terminal.name),
         }
     }
@@ -394,6 +410,10 @@ impl Terminal {
             Terminal::Trae => "trae".into(),
             Terminal::Otty => "otty".into(),
             Terminal::Codex => "codex".into(),
+            Terminal::Antigravity => "antigravity".into(),
+            Terminal::Claude => "claude".into(),
+            Terminal::Kiro => "kiro".into(),
+            Terminal::Qoder => "qoder".into(),
             Terminal::Custom(custom_terminal) => custom_terminal.id.clone().into(),
         }
     }
@@ -426,6 +446,10 @@ impl Terminal {
             Terminal::Trae => Some("com.trae.app".into()),
             Terminal::Otty => Some("io.appmakes.otty".into()),
             Terminal::Codex => Some("com.openai.codex".into()),
+            Terminal::Antigravity => Some("com.google.antigravity".into()),
+            Terminal::Claude => Some("com.anthropic.claudefordesktop".into()),
+            Terminal::Kiro => Some("dev.kiro.desktop".into()),
+            Terminal::Qoder => Some("com.qoder.ide".into()),
             Terminal::Custom(custom_terminal) => custom_terminal.macos.bundle_id.clone().map(Cow::Owned),
             _ => None,
         }
@@ -453,9 +477,13 @@ impl Terminal {
             "com.exafunction.windsurf-next" => Terminal::WindsurfNext,
             "com.mitchellh.ghostty" => Terminal::Ghostty,
             "co.posit.positron" => Terminal::Positron,
-            "com.trae.app" => Terminal::Trae,
+            "com.trae.app" | "com.trae.cn" => Terminal::Trae,
             "io.appmakes.otty" => Terminal::Otty,
             "com.openai.codex" => Terminal::Codex,
+            "com.google.antigravity" => Terminal::Antigravity,
+            "com.anthropic.claudefordesktop" => Terminal::Claude,
+            "dev.kiro.desktop" => Terminal::Kiro,
+            "com.qoder.ide" => Terminal::Qoder,
             // TODO: the following line does not account for Android Studio
             _ if bundle.starts_with("com.jetbrains.") | bundle.starts_with("com.google.") => {
                 Terminal::IntelliJ(IntelliJVariant::from_bundle_id(bundle))
@@ -529,6 +557,10 @@ impl Terminal {
                 | Terminal::WindsurfNext
                 | Terminal::Trae
                 | Terminal::Codex
+                | Terminal::Antigravity
+                | Terminal::Claude
+                | Terminal::Kiro
+                | Terminal::Qoder
         ) || self.as_custom().is_some_and(|c| c.macos.xterm)
     }
 
@@ -561,6 +593,10 @@ impl Terminal {
             Terminal::Otty => &["Otty", "otty"],
             // Main binary is ChatGPT; the PTY host is Contents/Resources/codex (lowercase).
             Terminal::Codex => &["ChatGPT", "Codex", "codex"],
+            Terminal::Antigravity => &["Antigravity", "antigravity"],
+            Terminal::Claude => &["Claude", "claude"],
+            Terminal::Kiro => &["Kiro", "kiro"],
+            Terminal::Qoder => &["Qoder", "qoder"],
 
             Terminal::Ssh => &["sshd"],
             Terminal::Tmux => &["tmux", "tmux: server"],
@@ -630,6 +666,10 @@ impl Terminal {
                 | Terminal::WindsurfNext
                 | Terminal::Trae
                 | Terminal::Codex
+                | Terminal::Antigravity
+                | Terminal::Claude
+                | Terminal::Kiro
+                | Terminal::Qoder
         )
     }
 
@@ -938,5 +978,30 @@ mod tests {
 
         // ChatGPT Classic is the old chat app under a different bundle id and has no terminal.
         assert_eq!(Terminal::from_bundle_id("com.openai.chat"), None);
+    }
+
+    #[test]
+    fn test_ai_ide_terminals_detection() {
+        for (bundle_id, expected, id, exe) in [
+            (
+                "com.google.antigravity",
+                Terminal::Antigravity,
+                "antigravity",
+                "Antigravity",
+            ),
+            ("com.anthropic.claudefordesktop", Terminal::Claude, "claude", "Claude"),
+            ("dev.kiro.desktop", Terminal::Kiro, "kiro", "Kiro"),
+            ("com.qoder.ide", Terminal::Qoder, "qoder", "Qoder"),
+        ] {
+            assert_eq!(Terminal::from_bundle_id(bundle_id), Some(expected.clone()));
+            assert_eq!(expected.to_bundle_id().as_deref(), Some(bundle_id));
+            assert_eq!(expected.internal_id(), id);
+            assert!(MACOS_TERMINALS.contains(&expected));
+            assert!(expected.is_xterm());
+            assert!(!expected.supports_macos_input_method());
+            assert!(!expected.supports_fancy_boxes());
+            assert!(expected.executable_names().contains(&exe));
+        }
+        assert_eq!(Terminal::from_bundle_id("com.trae.cn"), Some(Terminal::Trae));
     }
 }

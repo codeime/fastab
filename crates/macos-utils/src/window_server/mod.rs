@@ -85,10 +85,15 @@ pub const XTERM_BUNDLE_IDS: &[&str] = &[
     "com.exafunction.windsurf",
     "com.exafunction.windsurf-next",
     "com.trae.app",
+    "com.trae.cn",
     "co.zeit.hyper",
     "org.tabby",
     // OpenAI Codex, shipped as ChatGPT.app since the rename.
     "com.openai.codex",
+    "com.google.antigravity",
+    "com.anthropic.claudefordesktop",
+    "dev.kiro.desktop",
+    "com.qoder.ide",
 ];
 
 const TRACKED_NOTIFICATIONS: &[&str] = &[
