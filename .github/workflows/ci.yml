@@ -168,19 +168,17 @@ jobs:
             }
           '
 
-      - name: Verify hook baselines and native inventory
-        run: |
-          set -euo pipefail
-          pids=()
-          node --test --test-concurrency=1 scripts/hook-baseline-contract.test.mjs scripts/capture-hook-baseline.test.mjs scripts/record-cli-output.test.mjs & pids+=($!)
-          node scripts/record-cli-output.mjs --check & pids+=($!)
-          node scripts/capture-hook-baseline.mjs --check & pids+=($!)
-          node --test --test-concurrency=1 scripts/native-hook-adapters.test.mjs scripts/classify-native-hooks.test.mjs scripts/reference-audit-worker.test.mjs scripts/capture-hook-reference.test.mjs scripts/capture-hook-reference-batch.test.mjs scripts/capture-typed-trigger-reference.test.mjs & pids+=($!)
-          failed=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || failed=1
-          done
-          exit "$failed"
+      - name: Test hook output baselines
+        run: node --test --test-concurrency=1 scripts/hook-baseline-contract.test.mjs scripts/capture-hook-baseline.test.mjs scripts/record-cli-output.test.mjs
+
+      - name: Verify CLI output samples
+        run: node scripts/record-cli-output.mjs --check
+
+      - name: Verify hook output baselines
+        run: node scripts/capture-hook-baseline.mjs --check
+
+      - name: Test native inventory and test-only source reference
+        run: node --test --test-concurrency=1 scripts/native-hook-adapters.test.mjs scripts/classify-native-hooks.test.mjs scripts/reference-audit-worker.test.mjs scripts/capture-hook-reference.test.mjs scripts/capture-hook-reference-batch.test.mjs scripts/capture-typed-trigger-reference.test.mjs
 
   js-packages:
     name: JS Packages & Website
