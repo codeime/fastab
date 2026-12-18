@@ -426,17 +426,9 @@ impl Brush<'_> {
         if !card.rect.inflated(shadow_pad).intersects(&self.dirty) {
             return;
         }
-        let inset = card.radius.max(1.0);
-        let inside_card = self.dirty.x >= card.rect.x + inset
-            && self.dirty.y >= card.rect.y + inset
-            && self.dirty.right() <= card.rect.right() - inset
-            && self.dirty.bottom() <= card.rect.bottom() - inset;
         if let Some(color) = card.color {
             saved(|| unsafe {
-                // Only skip the shadow when the dirty rect is strictly inside
-                // an opaque card; a translucent card shows its shadow through
-                // the background fill.
-                if card.shadow && !(inside_card && color.alpha >= 1.0) {
+                if card.shadow {
                     let shadow = NSShadow::new();
                     shadow.setShadowBlurRadius(CARD_SHADOW_BLUR);
                     shadow.setShadowColor(Some(&ns_color(Color::rgb(0x555555))));
@@ -446,9 +438,7 @@ impl Brush<'_> {
             });
         }
         saved(|| {
-            if !inside_card {
-                unsafe { rounded(card.rect, card.radius).addClip() };
-            }
+            unsafe { rounded(card.rect, card.radius).addClip() };
             for item in &card.items {
                 self.item(item);
             }
