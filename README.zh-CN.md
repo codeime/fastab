@@ -71,9 +71,9 @@ spec hook（`postProcess`、`script`、`custom`、`generateSpec`）同样在构�
 
 | Mac | DMG |
 | --- | --- |
-| Apple 芯片（M1 及以后） | [Fastab-arm64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.7/Fastab-arm64.dmg) |
-| Intel | [Fastab-x86_64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.7/Fastab-x86_64.dmg) |
-| 两种都能用，体积约为两倍 | [Fastab-universal.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.7/Fastab-universal.dmg) |
+| Apple 芯片（M1 及以后） | [Fastab-arm64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.8/Fastab-arm64.dmg) |
+| Intel | [Fastab-x86_64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.8/Fastab-x86_64.dmg) |
+| 两种都能用，体积约为两倍 | [Fastab-universal.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0-beta.8/Fastab-universal.dmg) |
 
 之后在应用内更新，会继续下载同一种安装包。另见[所有 Releases](https://github.com/codeime/fastab/releases)。
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.0.0-beta.8
+
+- perf: the popup is drawn on the CPU into a picture of its own. Drawn by macOS, it set up GPU drawing in the app the first time it showed and kept it, about 11 MB that never went away.
+- fix: an emoji icon that a completion spec supplies, such as the star of the current branch, is centered like every other icon instead of sitting low and to the left.
+
 ## v2.0.0-beta.7
 
 - feat: Fastab runs on Intel Macs. Each release now has three downloads: Apple silicon, Intel, and a universal one that runs on both.
