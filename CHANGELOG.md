@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.0-beta.9
+
+- perf: lower idle memory in the desktop app — shell history and engine lookup caches now release properly after idle instead of staying pinned by the worker thread, and SQLite opens on demand with a smaller page cache instead of holding an idle pool and background timer.
+- perf: faster keystroke and terminal responsiveness — popup layout queries only the active terminal window instead of listing every window on screen, origin-only moves skip full redraws, arrow-key common-prefix calculation is cached by item kind, `fterm` writes PTY output directly to stdout without extra thread hops, and `ftab init` reads `settings.json` once per shell start.
+- perf: the Accessibility guide card in Settings reuses the cached 128px app icon instead of decoding the full icon at 30 Hz, and Settings caches system language and per-tab window height.
+- fix: a row scrolled halfway out of the completion list is clipped cleanly at the list edge instead of overlapping the description footer below it.
+
 ## v2.0.0-beta.8
 
 - perf: the popup is drawn on the CPU into a picture of its own. Drawn by macOS, it set up GPU drawing in the app the first time it showed and kept it, about 11 MB that never went away.
