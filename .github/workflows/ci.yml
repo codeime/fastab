@@ -19,9 +19,73 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Fast path router (~5s on ubuntu-latest): skips unrelated jobs on everyday
+  # pushes/PRs while keeping full runs on workflow_dispatch or base-less pushes.
+  changes:
+    name: Detect changes
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      swift: ${{ steps.filter.outputs.swift }}
+      javascript: ${{ steps.filter.outputs.javascript }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "swift=true" >> "$GITHUB_OUTPUT"
+            echo "javascript=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "swift=true" >> "$GITHUB_OUTPUT"
+            echo "javascript=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files="$(git diff --name-only "$base" HEAD)"
+          echo "Changed files:"
+          echo "$files"
+
+          rust=false
+          swift=false
+          javascript=false
+
+          if echo "$files" | grep -Eq '^(crates/|proto/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.cargo/|bundle/specs/|scripts/|THIRD_PARTY_NOTICES\.txt$|\.github/workflows/ci\.yml$)'; then
+            rust=true
+          fi
+          if echo "$files" | grep -Eq '^(macos/|scripts/settings-process-smoke\.py$|scripts/annotate-ci-failure\.py$|\.github/workflows/ci\.yml$)'; then
+            swift=true
+          fi
+          if echo "$files" | grep -Eq '^(bundle/specs/|scripts/|packages/|website/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|vitest\.config\.ts$|specs\.config\.json$|crates/fastab_engine/testdata/native-hooks/|\.github/workflows/ci\.yml$)'; then
+            javascript=true
+          fi
+
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "swift=$swift" >> "$GITHUB_OUTPUT"
+          echo "javascript=$javascript" >> "$GITHUB_OUTPUT"
+
   javascript:
     name: JavaScript
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.javascript == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -64,18 +128,24 @@ jobs:
         run: |
           set -o pipefail
           log="$(mktemp)"
-          # A child shell keeps errexit: inside a `||` list bash ignores it.
-          bash -eux -c '
+          # Compile once, then run all read-only audits and reference checks in parallel.
+          bash -eu -c '
             node scripts/compile-spec-ir.mjs
-            node scripts/audit-spec-hooks.mjs
-            node scripts/spec-pair.mjs
-            node scripts/capture-typed-trigger-reference.mjs --check
-            node scripts/capture-typed-trigger-reference.mjs --get-query-term --check
-            node scripts/capture-typed-reference.mjs --field getQueryTerm --check
-            node scripts/capture-typed-reference.mjs --field postProcess --check
-            node scripts/capture-typed-reference.mjs --field script --check
-            node scripts/capture-typed-reference.mjs --field filterTemplateSuggestions --check
-            ./scripts/assert-no-runtime-js.sh
+            pids=()
+            node scripts/audit-spec-hooks.mjs & pids+=($!)
+            node scripts/spec-pair.mjs & pids+=($!)
+            node scripts/capture-typed-trigger-reference.mjs --check & pids+=($!)
+            node scripts/capture-typed-trigger-reference.mjs --get-query-term --check & pids+=($!)
+            node scripts/capture-typed-reference.mjs --field getQueryTerm --check & pids+=($!)
+            node scripts/capture-typed-reference.mjs --field postProcess --check & pids+=($!)
+            node scripts/capture-typed-reference.mjs --field script --check & pids+=($!)
+            node scripts/capture-typed-reference.mjs --field filterTemplateSuggestions --check & pids+=($!)
+            ./scripts/assert-no-runtime-js.sh & pids+=($!)
+            failed=0
+            for pid in "${pids[@]}"; do
+              wait "$pid" || failed=1
+            done
+            exit "$failed"
           ' 2>&1 | tee "$log" || {
             # Logs need a GitHub login; annotations do not.
             python3 scripts/annotate-ci-failure.py tail "$log" 60 || true
@@ -104,17 +174,45 @@ jobs:
             }
           '
 
-      - name: Test hook output baselines
-        run: node --test --test-concurrency=1 scripts/hook-baseline-contract.test.mjs scripts/capture-hook-baseline.test.mjs scripts/record-cli-output.test.mjs
+      - name: Verify hook baselines and native inventory
+        run: |
+          set -euo pipefail
+          pids=()
+          node --test --test-concurrency=1 scripts/hook-baseline-contract.test.mjs scripts/capture-hook-baseline.test.mjs scripts/record-cli-output.test.mjs & pids+=($!)
+          node scripts/record-cli-output.mjs --check & pids+=($!)
+          node scripts/capture-hook-baseline.mjs --check & pids+=($!)
+          node --test --test-concurrency=1 scripts/native-hook-adapters.test.mjs scripts/classify-native-hooks.test.mjs scripts/reference-audit-worker.test.mjs scripts/capture-hook-reference.test.mjs scripts/capture-hook-reference-batch.test.mjs scripts/capture-typed-trigger-reference.test.mjs & pids+=($!)
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
 
-      - name: Verify CLI output samples
-        run: node scripts/record-cli-output.mjs --check
+  js-packages:
+    name: JS Packages & Website
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.javascript == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Verify hook output baselines
-        run: node scripts/capture-hook-baseline.mjs --check
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6.0.10
 
-      - name: Test native inventory and test-only source reference
-        run: node --test --test-concurrency=1 scripts/native-hook-adapters.test.mjs scripts/classify-native-hooks.test.mjs scripts/reference-audit-worker.test.mjs scripts/capture-hook-reference.test.mjs scripts/capture-hook-reference-batch.test.mjs scripts/capture-typed-trigger-reference.test.mjs
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            website/pnpm-lock.yaml
+
+      - name: Install dependencies
+        env:
+          HUSKY: 0
+        run: pnpm install --frozen-lockfile
 
       - name: Build packages
         run: pnpm build
@@ -170,11 +268,20 @@ jobs:
   # stand-in for the desktop app; SwiftUI needs no Metal device, so it gates.
   swift:
     name: Swift
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.swift == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@v6
+        with:
+          path: macos/.build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('macos/Package.swift', 'macos/Sources/**', 'macos/Tests/**') }}
+          restore-keys: |
+            swift-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Test
         run: |
@@ -218,7 +325,8 @@ jobs:
 
   rust:
     name: Rust
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: github.event_name != 'schedule' && needs.changes.outputs.rust == 'true'
     # Same image as release.yml. From 2026-11-02 macos-15 arm64 jobs sat in
     # the queue until GitHub cancelled them unstarted, five runs in a row.
     # Keep per-run FASTAB_BUILD_* env vars out of this job so `fastab_util`
@@ -238,6 +346,9 @@ jobs:
 
       - name: Set up Rust
         run: rustup show
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -310,6 +421,8 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install JS dependencies
         env:
@@ -341,10 +454,10 @@ jobs:
           export POPUP_SNAPSHOT_DIR="$RUNNER_TEMP/popup"
           mkdir -p "$POPUP_SNAPSHOT_DIR"
           status=0
-          cargo test --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 2>&1 | tee "$test_log" || status=$?
+          cargo nextest run --workspace --locked --no-fail-fast --features fastab_cli/engine-cli --exclude fastab_desktop-fuzz --exclude fastab_term2 --failure-output immediate-final 2>&1 | tee "$test_log" || status=$?
           if [ "$status" -ne 0 ]; then
             # Logs need a GitHub login; annotations do not.
-            python3 scripts/annotate-ci-failure.py cargo-test "$test_log" || true
+            python3 scripts/annotate-ci-failure.py cargo-test "$test_log" || python3 scripts/annotate-ci-failure.py tail "$test_log" 60 || true
             exit "$status"
           fi
 
