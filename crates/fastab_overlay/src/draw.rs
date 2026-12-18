@@ -989,7 +989,33 @@ mod tests {
             let clock = Clock::default();
             bitmap.draw(&scene, &resources, &clock, Rect::new(20.5, 30.25, 120.0, 41.5));
             let again = rgba(&bitmap, size);
-            assert_eq!(differences(&whole, &again, 2), 0);
+            let wide = bitmap.width;
+            let differing: Vec<(f32, f32, [u8; 4], [u8; 4])> = (0..whole.len() / 4)
+                .filter(|pixel| (0..4).any(|c| whole[pixel * 4 + c].abs_diff(again[pixel * 4 + c]) > 2))
+                .map(|pixel| {
+                    let at = |picture: &[u8]| -> [u8; 4] { picture[pixel * 4..pixel * 4 + 4].try_into().unwrap() };
+                    (
+                        (pixel % wide) as f32 / 2.0,
+                        (pixel / wide) as f32 / 2.0,
+                        at(&whole),
+                        at(&again),
+                    )
+                })
+                .collect();
+            let rows: Vec<Rect> = scene.cards[0]
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Icon { rect, .. } => Some(*rect),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                differing.is_empty(),
+                "{} pixels differ, first {:?}, icons {rows:?}",
+                differing.len(),
+                &differing[..differing.len().min(12)]
+            );
         });
     }
 
