@@ -414,14 +414,12 @@ impl Brush<'_> {
             },
             Icon::Tile { color, badge } => {
                 fill(rect, rect.width * 0.25, Color::rgb(*color));
-                self.glyph(badge, rect.width * 0.5, rect, None);
+                self.glyph(badge, rect.width * 0.5, rect);
             },
             Icon::Glyph(glyph) => {
-                // The WebView set this text 1px to the left in a line of its own
-                // at the top of the slot.
-                let size = rect.width * 0.8;
-                let middle = rect.y + size * 1.618 / 2.0;
-                self.glyph(glyph, size, rect, Some((rect.x - 1.0, middle)));
+                // Centered like every other icon. The WebView set it 1px to the
+                // left and 2px low, in a line of its own at the top of the slot.
+                self.glyph(glyph, rect.width * 0.8, rect);
             },
             Icon::History => {
                 fill(rect, rect.width * 0.25, Color::rgb(0x6b7280));
@@ -430,16 +428,16 @@ impl Brush<'_> {
         }
     }
 
-    /// A short text at `place`, its left edge and middle, or centered in `rect`.
-    fn glyph(&self, text: &str, size: f32, rect: Rect, place: Option<(f32, f32)>) {
+    /// A short text centered in `rect`.
+    fn glyph(&self, text: &str, size: f32, rect: Rect) {
         let style = Style {
             size,
             ..Style::default()
         };
         let font = self.resources.font(self.family, style);
         let line = make_line(&attributed(text, &font, Color::rgb(0xffffff)));
-        let (x, middle) = place.unwrap_or_else(|| (rect.middle_x() - width_of(&line) / 2.0, rect.middle()));
-        draw_line(&line, f64::from(x), baseline(&font, middle));
+        let x = rect.middle_x() - width_of(&line) / 2.0;
+        draw_line(&line, f64::from(x), baseline(&font, rect.middle()));
     }
 }
 
@@ -881,6 +879,68 @@ mod tests {
             overlay.set_current_arg("branch", "The branch to use");
             overlay.set_suggestions(Vec::new(), String::new());
             render(&overlay);
+        });
+    }
+
+    #[test]
+    fn every_kind_of_icon_is_centered_in_its_slot() {
+        autoreleasepool(|_| {
+            let row = |kind: &str, icon: Option<&str>| SuggestionItem {
+                name: "dev-test".into(),
+                kind: kind.into(),
+                icon_identifier: icon.map(Into::into),
+                ..SuggestionItem::default()
+            };
+            for item in [
+                row("arg", Some("⭐")),
+                row("history", None),
+                row("option", Some("fig://template?color=3498db&badge=R")),
+            ] {
+                let label = item.icon_identifier.clone().unwrap_or_else(|| item.kind.clone());
+                let mut overlay = OverlayState::new();
+                overlay.set_suggestions(vec![item], String::new());
+                let scene = crate::scene::View::default()
+                    .lay_out(&overlay, &Resources::default())
+                    .expect("a scene");
+                let slot = scene
+                    .cards
+                    .iter()
+                    .flat_map(|card| &card.items)
+                    .find_map(|item| match item {
+                        Item::Icon { rect, .. } => Some(*rect),
+                        _ => None,
+                    })
+                    .expect("an icon");
+                let picture = render(&overlay);
+                let behind = pixel(&picture, slot.x - 1.5, slot.middle());
+                let inked = |color: [u8; 4]| {
+                    color
+                        .iter()
+                        .zip(behind)
+                        .map(|(a, b)| u32::from(a.abs_diff(b)))
+                        .sum::<u32>()
+                        > 60
+                };
+                // Every half point from a point and a half around the slot.
+                let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for y in 0..((slot.height + 3.0) * 2.0) as usize {
+                    for x in 0..((slot.width + 3.0) * 2.0) as usize {
+                        let (x, y) = (slot.x - 1.5 + x as f32 / 2.0, slot.y - 1.5 + y as f32 / 2.0);
+                        if inked(pixel(&picture, x, y)) {
+                            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+                        }
+                    }
+                }
+                assert!(left <= right, "{label}: nothing drawn");
+                let (across, down) = (
+                    (left + right) / 2.0 - slot.middle_x(),
+                    (top + bottom) / 2.0 - slot.middle(),
+                );
+                assert!(
+                    across.abs() <= 1.0 && down.abs() <= 1.0,
+                    "{label}: {across:+.1} across, {down:+.1} down, ink {left}..{right} x {top}..{bottom} in {slot:?}"
+                );
+            }
         });
     }
 
