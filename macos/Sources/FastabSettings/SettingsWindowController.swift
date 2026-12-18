@@ -98,7 +98,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         let update: UpdateStatus?
     }
 
-    private var measured: (Measured, height: CGFloat)?
+    private var measured: [SettingsPage: (Measured, height: CGFloat)] = [:]
 
     /// As tall as the page; one taller than the screen scrolls. Measuring builds
     /// the whole page a second time, so it is done only when it may differ.
@@ -110,12 +110,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             loginItem: model.page == .general ? state?.loginItem : nil,
             update: model.page == .updates ? state?.update.withoutProgress : nil)
         let height: CGFloat
-        if let measured, measured.0 == now {
-            height = measured.height
+        if let cached = measured[model.page], cached.0 == now {
+            height = cached.height
         } else {
             height = window.fittingHeight(
                 PageContent(page: model.page).environmentObject(model), width: PageLayout.width)
-            measured = (now, height)
+            measured[model.page] = (now, height)
         }
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
         return NSSize(width: PageLayout.width, height: min(height, screen - 120))
@@ -180,12 +180,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
 extension NSWindow {
     func apply(_ chosen: Theme.Appearance) {
-        appearance =
+        let target: NSAppearance.Name? =
             switch chosen {
-            case .light: NSAppearance(named: .aqua)
-            case .dark: NSAppearance(named: .darkAqua)
+            case .light: .aqua
+            case .dark: .darkAqua
             case .system: nil
             }
+        guard appearance?.name != target else { return }
+        appearance = target.flatMap(NSAppearance.init(named:))
     }
 
     /// How tall `view` is at `width`, whatever the window's own size is now.

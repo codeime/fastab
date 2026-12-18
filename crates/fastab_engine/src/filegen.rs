@@ -282,9 +282,17 @@ fn matches_regex_pattern(source: &str, flags: Option<&str>) -> String {
     }
 }
 
+static MATCHES_REGEX_CACHE: LazyLock<Mutex<HashMap<String, Option<Regex>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn clear_cache() {
+    let mut cache = MATCHES_REGEX_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    cache.clear();
+    cache.shrink_to_fit();
+}
+
 fn cached_matches_regex(pattern: &str) -> Option<Regex> {
-    static CACHE: LazyLock<Mutex<HashMap<String, Option<Regex>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    let mut cache = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    let mut cache = MATCHES_REGEX_CACHE.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(compiled) = cache.get(pattern) {
         return compiled.clone();
     }

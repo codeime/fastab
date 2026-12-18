@@ -110,6 +110,7 @@ fn write_desktop_running_marker() {
 }
 
 fn main() -> ExitCode {
+    fastab_settings::sqlite::prefer_direct_connections();
     fastab_util::malloc::clear_space_efficient();
     fastab_util::build_identity::initialize();
     let cli = cli::Cli::parse();

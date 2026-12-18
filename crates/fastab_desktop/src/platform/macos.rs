@@ -269,13 +269,12 @@ impl PlatformWindowImpl {
     }
 
     pub fn get_bounds(&self) -> Option<CGRect> {
-        let info = self.ui_element.window_info(false)?;
+        let info = macos_utils::window_server::window_info_for_id(self.window_id)?;
         Some(info.bounds)
     }
 
     pub fn get_level(&self) -> Option<i64> {
-        // We grab all the windows since we don't want this to fail and are more fine if it's slow
-        let info = self.ui_element.window_info(true)?;
+        let info = macos_utils::window_server::window_info_for_id(self.window_id)?;
         Some(info.level)
     }
 

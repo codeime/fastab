@@ -422,9 +422,18 @@ struct Brush<'a> {
 
 impl Brush<'_> {
     fn card(&self, card: &Card) {
+        let shadow_pad = if card.shadow { CARD_SHADOW_BLUR as f32 } else { 0.0 };
+        if !card.rect.inflated(shadow_pad).intersects(&self.dirty) {
+            return;
+        }
+        let inset = card.radius.max(1.0);
+        let inside_card = self.dirty.x >= card.rect.x + inset
+            && self.dirty.y >= card.rect.y + inset
+            && self.dirty.right() <= card.rect.right() - inset
+            && self.dirty.bottom() <= card.rect.bottom() - inset;
         if let Some(color) = card.color {
             saved(|| unsafe {
-                if card.shadow {
+                if card.shadow && !inside_card {
                     let shadow = NSShadow::new();
                     shadow.setShadowBlurRadius(CARD_SHADOW_BLUR);
                     shadow.setShadowColor(Some(&ns_color(Color::rgb(0x555555))));
@@ -434,7 +443,9 @@ impl Brush<'_> {
             });
         }
         saved(|| {
-            unsafe { rounded(card.rect, card.radius).addClip() };
+            if !inside_card {
+                unsafe { rounded(card.rect, card.radius).addClip() };
+            }
             for item in &card.items {
                 self.item(item);
             }
@@ -789,7 +800,11 @@ fn line_spacing(font: &Font, style: Style) -> f32 {
 }
 
 fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
 }
 
 fn ns_color(color: Color) -> Retained<NSColor> {

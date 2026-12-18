@@ -21,9 +21,7 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::display::{self, CGRect};
 use core_graphics::window::{
-    CGWindowID, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
-    kCGWindowListOptionAll, kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
-    kCGWindowOwnerPID,
+    CGWindowID, kCGWindowBounds, kCGWindowLayer, kCGWindowListOptionIncludingWindow, kCGWindowNumber, kCGWindowOwnerPID,
 };
 use tracing::warn;
 
@@ -346,42 +344,38 @@ impl UIElement {
         Ok(tree)
     }
 
-    pub fn window_info(&self, all_windows: bool) -> Option<CGWindowInfo> {
-        unsafe {
-            let window_id = self.get_window_id().ok()?;
-            let raw_windows = if all_windows {
-                display::CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID)
-            } else {
-                display::CGWindowListCopyWindowInfo(
-                    kCGWindowListOptionOnScreenOnly
-                        | kCGWindowListExcludeDesktopElements
-                        | kCGWindowListOptionIncludingWindow,
-                    window_id,
-                )
-            };
-            if raw_windows.is_null() {
-                return None;
-            }
-            let windows = CFArray::<CFDictionary>::wrap_under_create_rule(raw_windows);
+    pub fn window_info(&self, _all_windows: bool) -> Option<CGWindowInfo> {
+        let window_id = self.get_window_id().ok()?;
+        window_info_for_id(window_id)
+    }
+}
 
-            let window = windows.iter().find(|window| {
-                get_num(window, kCGWindowNumber)
-                    .map(|id| id == (window_id as i64))
-                    .unwrap_or(false)
-            })?;
-
-            let owner_pid = get_num(&window, kCGWindowOwnerPID)?;
-            let bounds = get_value::<CFDictionary>(&window, kCGWindowBounds)?;
-            let bounds_rect = CGRect::from_dict_representation(&bounds)?;
-            let level = get_num(&window, kCGWindowLayer)?;
-
-            Some(CGWindowInfo {
-                owner_pid: owner_pid as u64,
-                window_id,
-                bounds: bounds_rect,
-                level,
-            })
+/// Fetches WindowServer bounds, owner PID, and layer for a single `window_id`
+/// using `kCGWindowListOptionIncludingWindow` so WindowServer returns only
+/// that window's dictionary instead of enumerating every window on the system.
+pub fn window_info_for_id(window_id: CGWindowID) -> Option<CGWindowInfo> {
+    unsafe {
+        let raw_windows = display::CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, window_id);
+        if raw_windows.is_null() {
+            return None;
         }
+        let windows = CFArray::<CFDictionary>::wrap_under_create_rule(raw_windows);
+
+        let window = windows
+            .iter()
+            .find(|window| get_num(window, kCGWindowNumber) == Some(i64::from(window_id)))?;
+
+        let owner_pid = get_num(&window, kCGWindowOwnerPID)?;
+        let bounds = get_value::<CFDictionary>(&window, kCGWindowBounds)?;
+        let bounds_rect = CGRect::from_dict_representation(&bounds)?;
+        let level = get_num(&window, kCGWindowLayer)?;
+
+        Some(CGWindowInfo {
+            owner_pid: owner_pid as u64,
+            window_id,
+            bounds: bounds_rect,
+            level,
+        })
     }
 }
 

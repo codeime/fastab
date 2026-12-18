@@ -56,6 +56,15 @@ impl Rect {
         self.x + self.width / 2.0
     }
 
+    pub(crate) fn inflated(&self, pad: f32) -> Self {
+        Self::new(
+            self.x - pad,
+            self.y - pad,
+            self.width + pad * 2.0,
+            self.height + pad * 2.0,
+        )
+    }
+
     pub(crate) fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
@@ -294,7 +303,7 @@ pub(crate) struct View {
     /// brought into view. The wheel is not in it, or it would snap back.
     scrolled_for: Option<(usize, usize, usize, u64)>,
     reported: Option<((u64, u64), Range<usize>)>,
-    common_prefix: Option<((u64, u64), usize, String, String)>,
+    common_prefix: Option<CommonPrefixCache>,
     widths: Widths,
     /// Titles the user scrolled, by row, for one revision of the rows.
     title_offsets: (u64, HashMap<usize, f32>),
@@ -305,6 +314,14 @@ pub(crate) struct View {
     popout_offset: f32,
     popout_limit: f32,
     description_key: Option<(usize, u64, String)>,
+}
+
+struct CommonPrefixCache {
+    revision: (u64, u64),
+    kind: String,
+    is_dotdot: bool,
+    term: String,
+    prefix: String,
 }
 
 #[derive(Default)]
@@ -638,15 +655,32 @@ impl View {
 
     fn common_prefix(&mut self, overlay: &OverlayState, typed: &str) -> String {
         let revision = overlay.icon_request_revision();
-        if let Some((cached_for, selected, term, prefix)) = &self.common_prefix
-            && *cached_for == revision
-            && *selected == overlay.selected
-            && *term == overlay.search_term
+        let (kind, is_dotdot) = overlay.items.get(overlay.selected).map_or(("", false), |item| {
+            let kind = if item.kind == "auto-execute" {
+                item.original_type.as_deref().unwrap_or_default()
+            } else {
+                item.kind.as_str()
+            };
+            let is_dotdot =
+                item.name == "../" || (item.kind == "auto-execute" && kind == "folder" && item.name == "..");
+            (kind, is_dotdot)
+        });
+        if let Some(cached) = &self.common_prefix
+            && cached.revision == revision
+            && cached.kind == kind
+            && cached.is_dotdot == is_dotdot
+            && cached.term == overlay.search_term
         {
-            return prefix.clone();
+            return cached.prefix.clone();
         }
         let prefix = common_prefix_for(overlay.selected, &overlay.items, typed);
-        self.common_prefix = Some((revision, overlay.selected, overlay.search_term.clone(), prefix.clone()));
+        self.common_prefix = Some(CommonPrefixCache {
+            revision,
+            kind: kind.to_owned(),
+            is_dotdot,
+            term: overlay.search_term.clone(),
+            prefix: prefix.clone(),
+        });
         prefix
     }
 

@@ -500,6 +500,7 @@ fn init_connection(conn: &mut Connection) -> std::result::Result<(), Error> {
     conn.busy_timeout(std::time::Duration::from_secs(1))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "cache_size", -512)?;
     Ok(())
 }
 

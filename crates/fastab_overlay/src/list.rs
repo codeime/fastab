@@ -205,6 +205,9 @@ pub fn match_prefix_bytes(name: &str, search: &str) -> usize {
 /// Where the characters of `query` are in `name`, in order, as character
 /// indexes. Case matters only outside ASCII.
 fn fuzzy_indexes(name: &str, query: &str) -> Option<Vec<usize>> {
+    if query.is_empty() {
+        return None;
+    }
     let chars: Vec<char> = name.chars().collect();
     let search: Vec<char> = query.chars().collect();
     let mut indexes = Vec::with_capacity(search.len());

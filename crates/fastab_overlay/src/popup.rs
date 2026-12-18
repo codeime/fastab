@@ -64,16 +64,23 @@ pub fn position_overlay(
     app: &mut App,
 ) -> anyhow::Result<bool> {
     let (shown, drawn) = with_popup(app, handle.0, |popup, app| {
+        if popup.shown && popup.drawn == Some(app.changes()) {
+            let shown = popup.panel.show_at(origin, size);
+            if shown {
+                popup.animate(app);
+            }
+            return (shown, None);
+        }
         let drawn = popup.render(app);
         let shown = drawn.scene && popup.panel.show_at(origin, size);
         if shown {
             popup.shown = true;
             popup.animate(app);
         }
-        (shown, drawn)
+        (shown, Some(drawn))
     })
     .ok_or_else(|| anyhow::anyhow!("the popup is closed"))?;
-    report(Some(drawn));
+    report(drawn);
     Ok(shown)
 }
 

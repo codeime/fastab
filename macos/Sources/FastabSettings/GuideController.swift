@@ -33,8 +33,9 @@ final class GuideController {
             end()
             return
         }
-        card.kind = kind
-        card.isChinese = model.isChinese
+        if card.kind != kind { card.kind = kind }
+        let chinese = model.isChinese
+        if card.isChinese != chinese { card.isChinese = chinese }
         guard timer == nil, !closed else { return }
         tracker = GuideTracker(now: ProcessInfo.processInfo.systemUptime)
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] timer in

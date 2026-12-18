@@ -73,6 +73,15 @@ impl Cache {
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::default()));
 
+pub(crate) fn clear_cache() {
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.entries.clear();
+        cache.entries.shrink_to_fit();
+        cache.order.clear();
+        cache.order.shrink_to_fit();
+    }
+}
+
 pub fn complete(tokens: &[String], cwd: &str, fuzzy: bool) -> Vec<Suggestion> {
     let Some(argv0) = tokens.first() else {
         return Vec::new();

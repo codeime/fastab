@@ -42,7 +42,7 @@ use fastab_util::{PRODUCT_NAME, PTY_BINARY_NAME, directories, terminal::current_
 #[cfg(unix)]
 use nix::unistd::execvp;
 use portable_pty::PtySize;
-use tokio::io::{self, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
 use tokio::{runtime, select};
 use tracing::{debug, error, info, trace, warn};
@@ -518,10 +518,48 @@ pub(crate) enum MainLoopEvent {
     UnsetCsiU,
 }
 
+/// Direct synchronous stdout writer for PTY output forwarding.
+///
+/// `tokio::io::stdout()` dispatches every `write_all` and `flush` to Tokio's
+/// blocking thread pool with a heap copy per chunk, adding two cross-thread
+/// hops to every keystroke echo and keeping an extra blocking thread resident
+/// per tab. Because `process_pty_bytes` already awaits each chunk sequentially
+/// before reading the next PTY chunk, writing directly to fd 1 preserves
+/// backpressure with zero thread hops or extra allocations.
+struct DirectStdout(std::io::Stdout);
+
+impl tokio::io::AsyncWrite for DirectStdout {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(std::io::Write::write(&mut self.0, buf))
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(std::io::Write::flush(&mut self.0))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
 /// Prompt / preexec / postexec / intercepted-key frames carry the full
 /// context. Edit-buffer ticks use [`edit_buffer_context`] so they do not
 /// clone env, aliases, or the parent-terminal lookup on every keystroke.
 fn shell_state_to_context(shell_state: &ShellState) -> local::ShellContext {
+    shell_state_to_context_with_env(shell_state, true)
+}
+
+fn shell_state_to_context_with_env(shell_state: &ShellState, include_environment: bool) -> local::ShellContext {
     local::ShellContext {
         pid: shell_state.local_context.pid,
         ttys: shell_state.local_context.tty.clone(),
@@ -536,11 +574,19 @@ fn shell_state_to_context(shell_state: &ShellState) -> local::ShellContext {
         session_id: shell_state.local_context.session_id.clone(),
         terminal: cached_parent_terminal(),
         hostname: cached_host_label(shell_state.local_context.username.as_deref()),
-        environment_variables: SHELL_ENVIRONMENT_VARIABLES.lock().unwrap().as_ref().clone(),
+        environment_variables: if include_environment {
+            SHELL_ENVIRONMENT_VARIABLES.lock().unwrap().as_ref().clone()
+        } else {
+            Vec::new()
+        },
         qterm_version: Some(env!("CARGO_PKG_VERSION").into()),
         preexec: Some(shell_state.preexec),
         osc_lock: Some(shell_state.osc_lock),
-        alias: SHELL_ALIAS.lock().unwrap().clone(),
+        alias: if include_environment {
+            SHELL_ALIAS.lock().unwrap().clone()
+        } else {
+            None
+        },
     }
 }
 
@@ -962,7 +1008,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
         let mut deferred_pty_input = BytesMut::new();
         let mut deferred_inserts = VecDeque::new();
 
-        let mut stdout = io::stdout();
+        let mut stdout = DirectStdout(std::io::stdout());
         let mut master = pty.master.get_async_master_pty()?;
 
         let mut processor = Processor::new();

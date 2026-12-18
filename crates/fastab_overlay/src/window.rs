@@ -144,8 +144,9 @@ impl Panel {
     }
 
     pub(crate) fn redraw(&self, rect: Rect) {
-        // A point more on each side, for what antialiasing touches.
-        let rect = Rect::new(rect.x - 1.0, rect.y - 1.0, rect.width + 2.0, rect.height + 2.0);
+        // A point more horizontally for glyph antialiasing, without bleeding
+        // vertically into adjacent rows.
+        let rect = Rect::new(rect.x - 1.0, rect.y, rect.width + 2.0, rect.height);
         self.canvas.stale.set(self.canvas.stale.get().and(rect));
         unsafe { self.view.setNeedsDisplay(true) };
     }
@@ -302,8 +303,9 @@ impl PopupView {
             return;
         };
         let dirty = match stale {
+            Stale::Nothing => return,
             Stale::Part(rect) => rect,
-            Stale::Whole | Stale::Nothing => Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32),
+            Stale::Whole => Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32),
         };
         let scene = canvas.scene.borrow().clone();
         bitmap.draw(&scene, &canvas.resources, &canvas.clock, dirty);

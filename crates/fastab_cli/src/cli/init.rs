@@ -9,12 +9,12 @@ use clap::Args;
 use crossterm::style::Stylize;
 use eyre::Result;
 use fastab_integrations::shell::{ShellExt, When, post_handoff_variable};
-use fastab_os_shim::{Context, Env};
+use fastab_os_shim::Context;
 use fastab_util::env_var::Q_SHELL;
 use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME, Shell, Terminal, get_parent_process_exe};
 use indoc::formatdoc;
 
-use super::internal::should_figterm_launch::should_figterm_launch_exit_status;
+use super::internal::should_figterm_launch::should_figterm_launch_exit_status_after_preflight;
 use crate::util::app_path_from_bundle_id;
 use crate::util::desktop::{suppress_for_disabled_setting, suppress_without_desktop_app};
 
@@ -141,13 +141,19 @@ fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Result<Str
         return Ok("".into());
     }
 
+    // Load settings.json once for the entire `ftab init` run instead of
+    // re-opening and JSON-parsing it on every key lookup.
+    let _ = fastab_settings::settings::init_global();
+
     if !fastab_settings::state::get_bool_or(SHELL_INTEGRATIONS_ENABLED_STATE_KEY, true) {
         return Ok(shell_integrations_disabled_code(*shell));
     }
 
+    let ctx = Context::new();
+
     // When the desktop app is not running, skip pre/post hooks entirely so other
     // terminal integrations (VS Code Terminal Suggest, Otty, etc.) keep working.
-    if !*IS_SNAPSHOT_TEST && suppress_without_desktop_app(&Env::new()) {
+    if !*IS_SNAPSHOT_TEST && suppress_without_desktop_app(ctx.env()) {
         let mut source = format!("# {PRODUCT_NAME} desktop app is not running; skipping shell integration\n");
         if when == &When::Pre && hands_over_post(shell) {
             // The post run would only reach the same verdict.
@@ -159,7 +165,7 @@ fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Result<Str
     // When autocomplete is globally disabled or disabled for this specific terminal
     // (e.g. VS Code or Otty), skip pre/post hooks completely so no fterm PTY or
     // prompt wrapper fights the terminal's native shell integration.
-    if !*IS_SNAPSHOT_TEST && let Some(reason) = suppress_for_disabled_setting(&Context::new()) {
+    if !*IS_SNAPSHOT_TEST && let Some(reason) = suppress_for_disabled_setting(&ctx) {
         let mut source = format!("# {PRODUCT_NAME} skipped shell integration ({reason})\n");
         if when == &When::Pre && hands_over_post(shell) {
             source.push_str(&format!("{}=''\n", post_handoff_variable(rcfile.as_deref())));
@@ -189,7 +195,7 @@ fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Result<Str
         let status = if *IS_SNAPSHOT_TEST {
             0
         } else {
-            should_figterm_launch_exit_status(&Context::new(), true)
+            should_figterm_launch_exit_status_after_preflight(&ctx, true)
         };
         to_source.push(assign_shell_variable(shell, "SHOULD_QTERM_LAUNCH", status, false));
     }

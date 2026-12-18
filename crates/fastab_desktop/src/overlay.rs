@@ -2306,10 +2306,7 @@ fn apply_complete_result(
                 overlay.set_suggestions_with_match_term(items, result.search_term, match_term);
                 cx.notify();
             });
-            let (visible, has_items) = {
-                let overlay = state.read(cx);
-                (overlay.visible, !overlay.items.is_empty())
-            };
+            let visible = state.read(cx).visible;
             let positioned = if visible {
                 if let Some(handle) = ensure_overlay_window(window_slot, &state, cx) {
                     layout_overlay(&state, window_slot, handle, last_position, platform_state, cx)
@@ -2322,14 +2319,6 @@ fn apply_complete_result(
                 }
                 false
             };
-            let has_last_position = last_position.is_some();
-            let (visible_intercept, global_intercept) = positioned_intercept_flags(InterceptInputs {
-                overlay_visible: visible,
-                has_items,
-                positioned,
-                has_last_position,
-            });
-            set_intercept_flags(figterm_state, session_id, visible_intercept, global_intercept);
             positioned
         },
         Err(err) => {

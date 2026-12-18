@@ -11,7 +11,7 @@ use tracing::{debug, error};
 
 use crate::history::{HistoryCommand, HistorySender};
 use crate::ipc::{ContextAdmission, RemoteSender};
-use crate::{INSERT_ON_NEW_CMD, MainLoopEvent, shell_context_epoch, shell_state_to_context};
+use crate::{INSERT_ON_NEW_CMD, MainLoopEvent, shell_context_epoch};
 
 // Parsed events never cross an async producer boundary. The main loop drains
 // this collection after every byte, before parsing another OSC.
@@ -64,15 +64,20 @@ impl EventHandler {
         }
     }
 
-    fn send_full_context_hook(&self, build_message: impl FnOnce() -> Hostbound) {
+    fn send_full_context_hook(&self, build_message: impl FnOnce(bool) -> Hostbound) {
         if let Some(sender) = self.socket_sender.current() {
+            let Some(progress) = sender.context_progress() else {
+                return;
+            };
             // Capture the ready generation before cloning env/alias. Admission
             // still rejects this sender if that generation retires meanwhile.
+            let epoch = shell_context_epoch();
+            let include_environment = !progress.full_context_admitted || progress.needs_environment(epoch);
             let _ = sender.try_send_with_context(
-                build_message(),
+                build_message(include_environment),
                 ContextAdmission {
                     full_context: true,
-                    environment_epoch: Some(shell_context_epoch()),
+                    environment_epoch: include_environment.then_some(epoch),
                 },
             );
         }
@@ -106,8 +111,11 @@ impl EventListener for EventHandler {
 
                 self.local_events.push(MainLoopEvent::SetImmediateMode(false));
 
-                self.send_full_context_hook(|| {
-                    hook_to_message(new_prompt_hook(Some(shell_state_to_context(shell_state))))
+                self.send_full_context_hook(|include_env| {
+                    hook_to_message(new_prompt_hook(Some(crate::shell_state_to_context_with_env(
+                        shell_state,
+                        include_env,
+                    ))))
                 });
 
                 if self.csi_u_enabled {
@@ -118,8 +126,11 @@ impl EventListener for EventHandler {
                 self.local_events.push(MainLoopEvent::UnlockInterception);
                 self.local_events.push(MainLoopEvent::SetImmediateMode(true));
 
-                self.send_full_context_hook(|| {
-                    hook_to_message(new_preexec_hook(Some(shell_state_to_context(shell_state))))
+                self.send_full_context_hook(|include_env| {
+                    hook_to_message(new_preexec_hook(Some(crate::shell_state_to_context_with_env(
+                        shell_state,
+                        include_env,
+                    ))))
                 });
 
                 if self.csi_u_enabled {
@@ -127,9 +138,9 @@ impl EventListener for EventHandler {
                 }
             },
             Event::CommandInfo(command_info) => {
-                self.send_full_context_hook(|| {
+                self.send_full_context_hook(|include_env| {
                     hook_to_message(new_postexec_hook(
-                        shell_state_to_context(shell_state),
+                        crate::shell_state_to_context_with_env(shell_state, include_env),
                         command_info.command.clone(),
                         command_info.exit_code,
                     ))

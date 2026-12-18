@@ -134,10 +134,26 @@ pub(crate) fn take_session() -> GeneratorSession {
     GENERATOR_SESSION.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
 }
 
+/// RAII guard that binds [`HISTORY`] for the duration of one completion
+/// attempt and clears it on drop so the persistent `ec-engine-attempt` thread
+/// never pins an old [`crate::history::HistoryStore`] past idle release or
+/// forces `Arc::make_mut` to clone the history list.
+pub(crate) struct BoundHistory;
+
+impl Drop for BoundHistory {
+    fn drop(&mut self) {
+        HISTORY.with(|cell| *cell.borrow_mut() = Arc::default());
+    }
+}
+
 /// Hand the `history` template generator the shell history the engine
-/// loaded. The engine calls this once per request with a clone of the
-/// `Arc` it owns, so this is a pointer copy, not a list copy, and the
-/// per-command argument index built inside the store survives the request.
+/// loaded for the duration of the returned guard.
+pub(crate) fn bind_history(store: Arc<crate::history::HistoryStore>) -> BoundHistory {
+    HISTORY.with(|cell| *cell.borrow_mut() = store);
+    BoundHistory
+}
+
+#[cfg(test)]
 pub(crate) fn set_history(store: Arc<crate::history::HistoryStore>) {
     HISTORY.with(|cell| *cell.borrow_mut() = store);
 }
@@ -314,6 +330,21 @@ static PACKAGE_JSON: LazyLock<Mutex<MtimeLru<Arc<serde_json::Value>>>> =
 /// [`generator_speed_key`]s whose last run reached [`SLOW_GENERATOR`]. Process
 /// wide: a cancelled request drops its session, and the mark must survive it.
 static SLOW_GENERATORS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(crate) fn clear_idle_caches() {
+    if let Ok(mut guard) = GIT_REFS.lock() {
+        guard.entries.clear();
+        guard.entries.shrink_to_fit();
+        guard.order.clear();
+        guard.order.shrink_to_fit();
+    }
+    if let Ok(mut guard) = PACKAGE_JSON.lock() {
+        guard.entries.clear();
+        guard.entries.shrink_to_fit();
+        guard.order.clear();
+        guard.order.shrink_to_fit();
+    }
+}
 
 /// Compatibility wrapper used by generator-focused tests and callers that do
 /// not already have a resolved lookup context.  The completion path calls

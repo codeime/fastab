@@ -43,8 +43,25 @@ struct CachedAliasMap {
     aliases: std::collections::HashMap<String, String>,
 }
 
-thread_local! {
-    static ALIAS_MAP_CACHE: std::cell::RefCell<Option<CachedAliasMap>> = const { std::cell::RefCell::new(None) };
+static ALIAS_MAP_CACHE: std::sync::Mutex<Option<CachedAliasMap>> = std::sync::Mutex::new(None);
+
+struct FirstTokenCache {
+    key: String,
+    fetched_at: std::time::Instant,
+    names: Arc<[String]>,
+}
+
+static FIRST_TOKEN_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<FirstTokenCache>>> = std::sync::OnceLock::new();
+
+pub(crate) fn clear_idle_caches() {
+    if let Ok(mut cache) = ALIAS_MAP_CACHE.lock() {
+        *cache = None;
+    }
+    if let Some(mutex) = FIRST_TOKEN_CACHE.get() {
+        if let Ok(mut cache) = mutex.lock() {
+            *cache = None;
+        }
+    }
 }
 
 fn with_cached_alias_map<R>(
@@ -52,21 +69,21 @@ fn with_cached_alias_map<R>(
     shell_path: Option<&str>,
     f: impl FnOnce(&std::collections::HashMap<String, String>) -> R,
 ) -> R {
-    ALIAS_MAP_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let needs_rebuild = match cache.as_ref() {
-            Some(entry) => entry.raw != raw_aliases || entry.shell_path.as_deref() != shell_path,
-            None => true,
-        };
-        if needs_rebuild {
-            *cache = Some(CachedAliasMap {
-                raw: raw_aliases.to_string(),
-                shell_path: shell_path.map(str::to_string),
-                aliases: parse_alias_map(raw_aliases, shell_path),
-            });
-        }
-        f(&cache.as_ref().expect("alias cache populated").aliases)
-    })
+    let mut cache = ALIAS_MAP_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let needs_rebuild = match cache.as_ref() {
+        Some(entry) => entry.raw != raw_aliases || entry.shell_path.as_deref() != shell_path,
+        None => true,
+    };
+    if needs_rebuild {
+        *cache = Some(CachedAliasMap {
+            raw: raw_aliases.to_string(),
+            shell_path: shell_path.map(str::to_string),
+            aliases: parse_alias_map(raw_aliases, shell_path),
+        });
+    }
+    f(&cache.as_ref().expect("alias cache populated").aliases)
 }
 
 /// Fig only substitutes when the command has more than one token. A trailing
@@ -1926,20 +1943,14 @@ fn first_token_command_names(query: &str, request: &CompleteRequest) -> Vec<(Str
 }
 
 fn first_token_cached_listing(request: &CompleteRequest) -> Arc<[String]> {
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::Mutex;
     use std::time::Instant;
-    struct Cache {
-        key: String,
-        fetched_at: Instant,
-        names: Arc<[String]>,
-    }
-    static CACHE: OnceLock<Mutex<Option<Cache>>> = OnceLock::new();
     let key = format!(
         "{}|{}",
         request.current_shell.as_deref().unwrap_or(""),
         request.current_process.as_deref().unwrap_or("")
     );
-    if let Ok(cache) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
+    if let Ok(cache) = FIRST_TOKEN_CACHE.get_or_init(|| Mutex::new(None)).lock() {
         if let Some(entry) = cache.as_ref() {
             if entry.key == key && entry.fetched_at.elapsed() < FIRST_TOKEN_CACHE_TTL {
                 return Arc::clone(&entry.names);
@@ -1954,8 +1965,8 @@ fn first_token_cached_listing(request: &CompleteRequest) -> Arc<[String]> {
         names = first_token_path_and_alias_listing(request);
     }
     let names: Arc<[String]> = names.into();
-    if let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
-        *cache = Some(Cache {
+    if let Ok(mut cache) = FIRST_TOKEN_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        *cache = Some(FirstTokenCache {
             key,
             fetched_at: Instant::now(),
             names: Arc::clone(&names),

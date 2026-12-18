@@ -60,6 +60,7 @@ public final class SettingsModel: ObservableObject {
 
     private let send: (Request) -> Void
     private let preferredLanguages: () -> [String]
+    private lazy var systemIsChinese: Bool = preferredLanguages().first?.hasPrefix("zh") == true
     private var countdown: Timer?
 
     public init(
@@ -77,10 +78,11 @@ public final class SettingsModel: ObservableObject {
     }
 
     public func receive(_ state: HostState) {
+        guard self.state != state else { return }
         let checked = self.state?.update.phase == .checking && state.update.phase != .checking
         self.state = state
         // Every check here was asked for, so its result is worth a window.
-        if checked { showsUpdate = true }
+        if checked && !showsUpdate { showsUpdate = true }
         advance(to: state.permissions)
     }
 
@@ -91,14 +93,14 @@ public final class SettingsModel: ObservableObject {
             stopCountdown()
         }
         if permissions.isChecking {
-            screen = .checking
+            if screen != .checking { screen = .checking }
         } else if !permissions.allRequiredReady {
             sawGate = true
-            screen = .gate
+            if screen != .gate { screen = .gate }
         } else if sawGate {
             sawGate = false
             startCountdown()
-        } else {
+        } else if screen != .settings {
             screen = .settings
         }
     }
@@ -219,7 +221,7 @@ public final class SettingsModel: ObservableObject {
         switch string("dashboard.language") {
         case "zh-CN", "zh": true
         case "en": false
-        default: preferredLanguages().first?.hasPrefix("zh") == true
+        default: systemIsChinese
         }
     }
 

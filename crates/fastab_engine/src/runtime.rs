@@ -574,6 +574,12 @@ impl Engine {
             self.native = None;
             self.native_idle_since = None;
         }
+        if !self.hook_cache_active && self.next_idle_deadline(grace).is_none() {
+            crate::generate::clear_idle_caches();
+            crate::lookup::clear_idle_caches();
+            crate::cobra::clear_cache();
+            crate::filegen::clear_cache();
+        }
     }
 
     /// When loaded history goes unused for `grace`. One wake-up per quiet
@@ -673,6 +679,10 @@ impl Engine {
         self.generator_session = crate::generate::GeneratorSession::default();
         self.history = Arc::default();
         self.history_index_idle_since = None;
+        crate::generate::clear_idle_caches();
+        crate::lookup::clear_idle_caches();
+        crate::cobra::clear_cache();
+        crate::filegen::clear_cache();
         match Self::load_registry(&self.specs_dir) {
             Ok(registry) => {
                 // A successful reload is a new generation. Rebind both hosts
@@ -891,7 +901,7 @@ impl Engine {
             self.history = Arc::new(crate::history::HistoryStore::new(lines));
             self.history_index_idle_since = None;
         }
-        crate::generate::set_history(Arc::clone(&self.history));
+        let _history_guard = crate::generate::bind_history(Arc::clone(&self.history));
         if request.history_only {
             let history_search_term = if ends_with_space {
                 String::new()

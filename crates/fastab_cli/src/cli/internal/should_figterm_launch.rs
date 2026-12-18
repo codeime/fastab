@@ -95,7 +95,7 @@ fn parent_status(ctx: &Context, current_pid: fastab_os_shim::process_info::Pid) 
     })
 }
 
-fn grandparent_status(ctx: &Context, parent_pid: fastab_os_shim::process_info::Pid) -> Status {
+fn grandparent_status(ctx: &Context, parent_pid: fastab_os_shim::process_info::Pid, quiet: bool) -> Status {
     let current_os = ctx.platform().os();
 
     let Some(grandparent_pid) = parent_pid.parent() else {
@@ -114,13 +114,17 @@ fn grandparent_status(ctx: &Context, parent_pid: fastab_os_shim::process_info::P
         None => return Status::DontLaunch("No grandparent name".into()),
     };
 
-    let grandparent_cmdline_name = if let Some(cmdline) = grandparent_pid.cmdline() {
-        cmdline
-            .split(' ')
-            .take(1)
-            .next()
-            .and_then(|cmd| cmd.split('/').next_back())
-            .map(str::to_string)
+    // On macOS, matching only checks `grandparent_name`; skip the expensive
+    // `sysctl(KERN_PROCARGS2)` lookup when output is quiet.
+    let grandparent_cmdline_name = if !quiet || matches!(current_os, fastab_os_shim::Os::Linux) {
+        grandparent_pid.cmdline().and_then(|cmdline| {
+            cmdline
+                .split(' ')
+                .take(1)
+                .next()
+                .and_then(|cmd| cmd.split('/').next_back())
+                .map(str::to_string)
+        })
     } else {
         None
     };
@@ -170,7 +174,7 @@ fn should_launch(ctx: &Context, quiet: bool) -> u8 {
         Ok(info) => info,
         Err(i) => return i,
     };
-    let grandparent_info = match grandparent_status(ctx, *parent_info.pid.clone()).exit_status(quiet) {
+    let grandparent_info = match grandparent_status(ctx, *parent_info.pid.clone(), quiet).exit_status(quiet) {
         Ok(info) => info,
         Err(i) => return i,
     };
@@ -202,6 +206,18 @@ fn should_launch(ctx: &Context, quiet: bool) -> u8 {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn should_figterm_launch_exit_status(ctx: &Context, quiet: bool) -> u8 {
+    should_figterm_launch_exit_status_inner(ctx, quiet, true)
+}
+
+/// Variant for `ftab init`, which has already verified that the desktop app is
+/// running and shell integration is not disabled in settings.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn should_figterm_launch_exit_status_after_preflight(ctx: &Context, quiet: bool) -> u8 {
+    should_figterm_launch_exit_status_inner(ctx, quiet, false)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn should_figterm_launch_exit_status_inner(ctx: &Context, quiet: bool, check_desktop_and_settings: bool) -> u8 {
     use fastab_util::env_var::{PROCESS_LAUNCHED_BY_Q, Q_PARENT, Q_TERM};
 
     let env = ctx.env();
@@ -235,14 +251,15 @@ pub fn should_figterm_launch_exit_status(ctx: &Context, quiet: bool) -> u8 {
     // Skip wrapping when the desktop app is not running so VS Code / Otty / etc. keep
     // their own suggestions. Unit tests opt out: the answer would otherwise depend on
     // whether the developer happens to have the app open.
-    if !cfg!(test) && crate::util::desktop::suppress_without_desktop_app(env) {
+    if check_desktop_and_settings && !cfg!(test) && crate::util::desktop::suppress_without_desktop_app(env) {
         if !quiet {
             writeln!(stdout(), "❌ desktop app is not running").ok();
         }
         return 1;
     }
 
-    if !cfg!(test)
+    if check_desktop_and_settings
+        && !cfg!(test)
         && let Some(reason) = crate::util::desktop::suppress_for_disabled_setting(ctx)
     {
         if !quiet {

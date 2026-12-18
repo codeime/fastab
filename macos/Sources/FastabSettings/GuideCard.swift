@@ -99,15 +99,19 @@ struct GuideCard: View {
     @ViewBuilder private var row: some View {
         switch card.kind {
         case .drag:
-            Pulse { progress in
-                GuideAppRow { Image(.grip).font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary) }
-                    .shadow(color: .accentColor.opacity(0.15 + 0.5 * progress), radius: 6)
-            }
-            .overlay(alignment: .leading) {
-                if !card.isDragging { Hand(direction: card.direction).offset(x: 124) }
-            }
-            .overlay { DragSource(card: card) }
-            .accessibilityLabel("Fastab")
+            GuideAppRow { Image(.grip).font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary) }
+                .background {
+                    Pulse { progress in
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.accentColor.opacity(0.01))
+                            .shadow(color: .accentColor.opacity(0.15 + 0.5 * progress), radius: 6)
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    if !card.isDragging { Hand(direction: card.direction).offset(x: 124) }
+                }
+                .overlay { DragSource(card: card) }
+                .accessibilityLabel("Fastab")
         case .toggle:
             GuideAppRow {
                 Button(text("Prompt Again", "重新提示")) { card.onPromptAgain() }
@@ -124,9 +128,7 @@ private struct GuideAppRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: FastabApp.url.path))
-                .resizable()
-                .frame(width: 28, height: 28)
+            AppIcon(side: 28)
             Text("Fastab").font(.system(size: 13, weight: .medium))
             Spacer(minLength: 8)
             trailing
