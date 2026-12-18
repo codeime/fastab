@@ -5,6 +5,11 @@ name: Build DMGs
 # as an artifact of the run, without releasing anything.
 on:
   workflow_dispatch:
+    inputs:
+      all_archs:
+        description: "Build arm64, x86_64, and universal DMGs (default: arm64 only for fast preview)"
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
@@ -16,9 +21,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   SPARKLE_VERSION: 2.9.3
-  # Asset names the updater looks for: Fastab-<version>-<arch>.dmg, then
-  # Fastab-<arch>.dmg (crates/fastab_desktop/src/update.rs).
-  RELEASE_ARCHS: arm64 x86_64 universal
 
 jobs:
   build-dmgs:
@@ -54,6 +56,24 @@ jobs:
           if [ "$tag_version" != "$cargo_version" ] || [ "$tag_version" != "$website_version" ]; then
             echo "Release tag $GITHUB_REF_NAME must match Cargo ($cargo_version) and website ($website_version)." >&2
             exit 1
+          fi
+
+      - name: Select release architectures
+        id: archs
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Stable tags (no hyphen) and explicit workflow_dispatch(all_archs=true)
+          # ship arm64, x86_64, and universal DMGs. Prerelease tags (alpha/beta/rc)
+          # build arm64 only so everyday beta builds finish ~2.5x faster.
+          if [[ "${GITHUB_REF}" == refs/tags/* && "${GITHUB_REF_NAME}" != *-* ]] || [[ "${{ inputs.all_archs }}" == "true" ]]; then
+            echo "BUILD_ARCHS=arm64 x86_64" >> "$GITHUB_ENV"
+            echo "RELEASE_ARCHS=arm64 x86_64 universal" >> "$GITHUB_ENV"
+            echo "all=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "BUILD_ARCHS=arm64" >> "$GITHUB_ENV"
+            echo "RELEASE_ARCHS=arm64" >> "$GITHUB_ENV"
+            echo "all=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Verify Apple Silicon runner
@@ -142,11 +162,23 @@ jobs:
       - name: Set up Rust
         run: |
           rustup show
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          if [ "${{ steps.archs.outputs.all }}" = "true" ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          else
+            rustup target add aarch64-apple-darwin
+          fi
 
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-dist
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@v6
+        with:
+          path: macos/.build
+          key: swift-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('macos/Package.swift', 'macos/Sources/**') }}
+          restore-keys: |
+            swift-release-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore compiled spec IR cache
         id: specs-ir-cache
@@ -155,16 +187,24 @@ jobs:
           path: bundle/specs-ir
           key: specs-ir-${{ hashFiles('bundle/specs/**', 'scripts/*.mjs') }}
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6.0.10
+      - name: Restore node_modules cache
+        id: node-modules-cache
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version-file: package.json
-          cache: pnpm
+
+      - name: Set up pnpm
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v6.0.10
 
       - name: Install JS dependencies
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
         env:
           HUSKY: 0
         run: pnpm install --frozen-lockfile
@@ -207,17 +247,19 @@ jobs:
             export SPARKLE_AUTOMATIC_CHECKS=false
           fi
           rm -rf build/release
-          for arch in arm64 x86_64; do
+          for arch in $BUILD_ARCHS; do
             FASTAB_ARCH="$arch" ./scripts/build-app.sh
             mkdir -p "build/release/$arch"
             mv build/Fastab.app "build/release/$arch/Fastab.app"
             # The second build ships the spec IR the first one compiled.
             export FASTAB_REUSE_SPECS_IR=1
           done
-          ./scripts/merge-universal-app.sh \
-            build/release/arm64/Fastab.app \
-            build/release/x86_64/Fastab.app \
-            build/release/universal/Fastab.app
+          if [ "${{ steps.archs.outputs.all }}" = "true" ]; then
+            ./scripts/merge-universal-app.sh \
+              build/release/arm64/Fastab.app \
+              build/release/x86_64/Fastab.app \
+              build/release/universal/Fastab.app
+          fi
 
       - name: Verify built apps
         run: |
@@ -227,15 +269,19 @@ jobs:
           for arch in $RELEASE_ARCHS; do
             ./scripts/verify-release-app.sh "build/release/$arch/Fastab.app" "$version" "$arch"
           done
-          # The Intel code has only been compiled here, so at least start it.
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            for arch in x86_64 universal; do
-              arch -x86_64 "build/release/$arch/Fastab.app/Contents/MacOS/ftab" --version
-            done
+          if [ "${{ steps.archs.outputs.all }}" = "true" ]; then
+            # The Intel code has only been compiled here, so at least start it.
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then
+              for arch in x86_64 universal; do
+                arch -x86_64 "build/release/$arch/Fastab.app/Contents/MacOS/ftab" --version
+              done
+            else
+              echo "::warning::No Rosetta on this runner; the Intel binaries were not started."
+            fi
+            "build/release/universal/Fastab.app/Contents/MacOS/ftab" --version
           else
-            echo "::warning::No Rosetta on this runner; the Intel binaries were not started."
+            "build/release/arm64/Fastab.app/Contents/MacOS/ftab" --version
           fi
-          "build/release/universal/Fastab.app/Contents/MacOS/ftab" --version
 
       - name: Collect dSYMs
         if: startsWith(github.ref, 'refs/tags/')
@@ -245,7 +291,7 @@ jobs:
           # missing dSYM is reported and the run keeps none.
           # Signing does not change the UUIDs these are matched by, and the
           # universal app holds the same two builds.
-          for arch in arm64 x86_64; do
+          for arch in $BUILD_ARCHS; do
             app="build/release/$arch/Fastab.app/Contents"
             if ! ./scripts/collect-dsyms.sh "dist/dSYMs/$arch" \
               "$app/MacOS/fastab" \
