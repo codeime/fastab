@@ -1,7 +1,8 @@
 use std::os::raw::c_void;
 
 use core_foundation::array::CFArrayRef;
-use core_foundation::base::{CFRelease, OSStatus, TCFType};
+use core_foundation::base::{CFRelease, CFTypeRef, OSStatus, TCFType};
+use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::CFURL;
@@ -22,7 +23,10 @@ unsafe extern "C" {
     fn TISRegisterInputSource(location: *const core_foundation::url::__CFURL) -> OSStatus;
 
     static kTISPropertyInputSourceID: CFStringRef;
+    static kTISPropertyInputSourceIsEnabled: CFStringRef;
     fn TISCreateInputSourceList(properties: CFDictionaryRef, include_all_installed: bool) -> CFArrayRef;
+    fn TISGetInputSourceProperty(input_source: TISInputSourceRef, key: CFStringRef) -> CFTypeRef;
+    fn TISEnableInputSource(input_source: TISInputSourceRef) -> OSStatus;
     fn TISSelectInputSource(input_source: TISInputSourceRef) -> OSStatus;
 }
 
@@ -58,12 +62,30 @@ fn with_self_input_source(input_source_id: &str, work: impl FnOnce(TISInputSourc
     true
 }
 
-/// Keep the existing palette selection attempt after persisting its enabled
-/// state. Selecting a palette may return paramErr (-50), which is harmless.
-fn select_self_in_tis(input_source_id: &str) {
+fn source_is_enabled(src: TISInputSourceRef) -> bool {
+    unsafe {
+        let value = TISGetInputSourceProperty(src, kTISPropertyInputSourceIsEnabled);
+        !value.is_null() && CFBoolean::wrap_under_get_rule(value.cast()).into()
+    }
+}
+
+/// Enable our palette input source in live TIS when it is currently disabled,
+/// then attempt selection. Persisting `com.apple.HIToolbox` alone does not
+/// activate a disabled palette in the running session, which leaves IMKit-only
+/// terminals (Zed, Ghostty, Kitty, WezTerm, Alacritty) without an IMK
+/// connection until logout. Skipping `TISEnableInputSource` when already
+/// enabled avoids triggering Keyboard settings on ordinary restarts.
+fn enable_and_select_self_in_tis(input_source_id: &str) {
     with_self_input_source(input_source_id, |src| {
+        if source_is_enabled(src) {
+            log_info!("enable_and_select_self_in_tis: input source already enabled");
+        } else {
+            let status = unsafe { TISEnableInputSource(src) };
+            log_info!("enable_and_select_self_in_tis: TISEnableInputSource status = {status}");
+        }
+        // Selecting a palette input method may return paramErr (-50), which is harmless.
         let select_status = unsafe { TISSelectInputSource(src) };
-        log_info!("select_self_in_tis: TISSelectInputSource status = {select_status}");
+        log_info!("enable_and_select_self_in_tis: TISSelectInputSource status = {select_status}");
     });
 }
 
@@ -160,8 +182,8 @@ pub fn main() {
         // Otty / Ghostty / Kitty windows receive an IMK connection.
         if let Some(id) = identifier.as_deref() {
             let id = id.to_string();
+            enable_and_select_self_in_tis(&id);
             persist_palette_in_hitoolbox(&id);
-            select_self_in_tis(&id);
         } else {
             log_error!("Could not determine bundle identifier; skipping palette enablement");
         }
