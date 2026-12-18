@@ -183,7 +183,7 @@ mod tests {
             local_events.clone(),
             true,
         );
-        handler.send_full_context_hook(|| panic!("disconnected context must not be constructed"));
+        handler.send_full_context_hook(|_| panic!("disconnected context must not be constructed"));
         let shell_state = ShellState::default();
         handler.send_event(Event::Prompt, &shell_state);
         assert!(matches!(
