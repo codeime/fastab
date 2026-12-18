@@ -95,6 +95,7 @@ pub const XTERM_BUNDLE_IDS: &[&str] = &[
     "dev.kiro.desktop",
     "com.qoder.ide",
     "ai.opencode.desktop",
+    "com.deepseek.dsh",
 ];
 
 const TRACKED_NOTIFICATIONS: &[&str] = &[

@@ -32,6 +32,7 @@ pub const MACOS_TERMINALS: &[Terminal] = &[
     Terminal::Kiro,
     Terminal::Qoder,
     Terminal::OpenCode,
+    Terminal::DeepSeekHarness,
 ];
 
 /// Terminals that Linux supports
@@ -190,6 +191,8 @@ pub enum Terminal {
     Qoder,
     /// OpenCode Desktop (`ai.opencode.desktop`)
     OpenCode,
+    /// DeepSeek Harness (`com.deepseek.dsh`)
+    DeepSeekHarness,
 
     /// Custom terminal to support user/custom entries
     Custom(CustomTerminal),
@@ -240,6 +243,7 @@ impl fmt::Display for Terminal {
             Terminal::Kiro => write!(f, "Kiro"),
             Terminal::Qoder => write!(f, "Qoder"),
             Terminal::OpenCode => write!(f, "OpenCode"),
+            Terminal::DeepSeekHarness => write!(f, "DeepSeek Harness"),
             Terminal::Custom(custom_terminal) => write!(f, "{}", custom_terminal.name),
         }
     }
@@ -419,6 +423,7 @@ impl Terminal {
             Terminal::Kiro => "kiro".into(),
             Terminal::Qoder => "qoder".into(),
             Terminal::OpenCode => "opencode".into(),
+            Terminal::DeepSeekHarness => "deepseek-harness".into(),
             Terminal::Custom(custom_terminal) => custom_terminal.id.clone().into(),
         }
     }
@@ -456,6 +461,7 @@ impl Terminal {
             Terminal::Kiro => Some("dev.kiro.desktop".into()),
             Terminal::Qoder => Some("com.qoder.ide".into()),
             Terminal::OpenCode => Some("ai.opencode.desktop".into()),
+            Terminal::DeepSeekHarness => Some("com.deepseek.dsh".into()),
             Terminal::Custom(custom_terminal) => custom_terminal.macos.bundle_id.clone().map(Cow::Owned),
             _ => None,
         }
@@ -491,6 +497,7 @@ impl Terminal {
             "dev.kiro.desktop" => Terminal::Kiro,
             "com.qoder.ide" => Terminal::Qoder,
             "ai.opencode.desktop" => Terminal::OpenCode,
+            "com.deepseek.dsh" => Terminal::DeepSeekHarness,
             // TODO: the following line does not account for Android Studio
             _ if bundle.starts_with("com.jetbrains.") | bundle.starts_with("com.google.") => {
                 Terminal::IntelliJ(IntelliJVariant::from_bundle_id(bundle))
@@ -569,6 +576,7 @@ impl Terminal {
                 | Terminal::Kiro
                 | Terminal::Qoder
                 | Terminal::OpenCode
+                | Terminal::DeepSeekHarness
         ) || self.as_custom().is_some_and(|c| c.macos.xterm)
     }
 
@@ -606,6 +614,7 @@ impl Terminal {
             Terminal::Kiro => &["Kiro", "kiro"],
             Terminal::Qoder => &["Qoder", "qoder"],
             Terminal::OpenCode => &["OpenCode", "opencode"],
+            Terminal::DeepSeekHarness => &["DeepSeek Harness", "deepseek-harness"],
 
             Terminal::Ssh => &["sshd"],
             Terminal::Tmux => &["tmux", "tmux: server"],
@@ -680,6 +689,7 @@ impl Terminal {
                 | Terminal::Kiro
                 | Terminal::Qoder
                 | Terminal::OpenCode
+                | Terminal::DeepSeekHarness
         )
     }
 
@@ -1003,6 +1013,12 @@ mod tests {
             ("dev.kiro.desktop", Terminal::Kiro, "kiro", "Kiro"),
             ("com.qoder.ide", Terminal::Qoder, "qoder", "Qoder"),
             ("ai.opencode.desktop", Terminal::OpenCode, "opencode", "OpenCode"),
+            (
+                "com.deepseek.dsh",
+                Terminal::DeepSeekHarness,
+                "deepseek-harness",
+                "DeepSeek Harness",
+            ),
         ] {
             assert_eq!(Terminal::from_bundle_id(bundle_id), Some(expected.clone()));
             assert_eq!(expected.to_bundle_id().as_deref(), Some(bundle_id));

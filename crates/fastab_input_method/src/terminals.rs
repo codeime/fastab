@@ -69,6 +69,7 @@ mod tests {
         "dev.kiro.desktop",
         "com.qoder.ide",
         "ai.opencode.desktop",
+        "com.deepseek.dsh",
         "com.jetbrains.intellij",
         "com.jetbrains.pycharm",
         "com.google.android.studio",
