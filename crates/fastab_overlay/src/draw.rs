@@ -462,10 +462,18 @@ impl Brush<'_> {
             },
             Item::Icon { rect, clip: area, icon } => {
                 if rect.intersects(&self.dirty) && area.intersects(&self.dirty) {
-                    saved(|| {
-                        clip(*area);
+                    let clipped = rect.x < area.x
+                        || rect.y < area.y
+                        || rect.right() > area.right()
+                        || rect.bottom() > area.bottom();
+                    if clipped {
+                        saved(|| {
+                            clip(*area);
+                            self.icon(icon, *rect);
+                        });
+                    } else {
                         self.icon(icon, *rect);
-                    });
+                    }
                 }
             },
             Item::Paragraph {
