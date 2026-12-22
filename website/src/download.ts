@@ -1,5 +1,5 @@
 /** Keep in sync with the workspace Cargo.toml version on each release. */
-export const APP_VERSION = "2.0.0";
+export const APP_VERSION = "2.0.1-beta.1";
 
 const RELEASE = `https://github.com/codeime/fastab/releases/download/v${APP_VERSION}`;
 

@@ -74,9 +74,9 @@ Pick the one for your Mac. They need macOS 13 or later:
 
 | Mac | DMG |
 | --- | --- |
-| Apple silicon (M1 and later) | [Fastab-arm64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0/Fastab-arm64.dmg) |
-| Intel | [Fastab-x86_64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0/Fastab-x86_64.dmg) |
-| Either one, about twice the size | [Fastab-universal.dmg](https://github.com/codeime/fastab/releases/download/v2.0.0/Fastab-universal.dmg) |
+| Apple silicon (M1 and later) | [Fastab-arm64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.1-beta.1/Fastab-arm64.dmg) |
+| Intel | [Fastab-x86_64.dmg](https://github.com/codeime/fastab/releases/download/v2.0.1-beta.1/Fastab-x86_64.dmg) |
+| Either one, about twice the size | [Fastab-universal.dmg](https://github.com/codeime/fastab/releases/download/v2.0.1-beta.1/Fastab-universal.dmg) |
 
 Updates from inside the app fetch the same kind again. See [all releases](https://github.com/codeime/fastab/releases).
 
