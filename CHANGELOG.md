@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.1
+
+- fix: pasting a large block of text into a program that echoes it no longer hangs the terminal tab.
+- fix: shrinking the window after leaving a full-screen program could close the tab the next time a full-screen program ran.
+- fix: a cut-off `yarn workspaces info` output no longer crashes the app, and the launch-at-login switch keeps the last choice when toggled quickly.
+- change: commands typed with a leading space are not recorded in Fastab's history, and the unused plain-text history file is no longer written.
+- perf: less work after every command and keystroke — the app keeps the history database open instead of letting each tab checkpoint it, and leftover session counters are gone.
+- change: removed about 4,100 lines of Linux, Windows, and unused code.
+
 ## v2.0.1-beta.1
 
 - fix: pasting a large block of text into a program that echoes it no longer hangs the terminal tab.
