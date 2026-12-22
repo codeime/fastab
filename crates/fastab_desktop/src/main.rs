@@ -447,19 +447,11 @@ mod tests {
     use super::wait_for_exit;
 
     #[test]
-    fn macos_does_not_pull_sysinfo_just_to_read_our_pid() {
+    fn the_app_does_not_pull_sysinfo_just_to_read_our_pid() {
         let manifest = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
-        let macos = manifest
-            .split("[target.'cfg(target_os=\"macos\")'.dependencies]")
-            .nth(1)
-            .unwrap_or(manifest);
         assert!(
-            !macos.contains("sysinfo"),
-            "sysinfo on macOS used to load a process table on every launch"
-        );
-        assert!(
-            manifest.contains("target_os = \"linux\"") && manifest.contains("sysinfo.workspace"),
-            "Linux still needs sysinfo to find the other desktop instance"
+            !manifest.contains("sysinfo"),
+            "sysinfo used to load a process table on every launch"
         );
     }
 
