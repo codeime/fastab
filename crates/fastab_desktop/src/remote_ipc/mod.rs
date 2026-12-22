@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use fastab_proto::local::{EditBufferHook, InterceptedKeyHook, PostExecHook, PreExecHook, PromptHook};
@@ -135,6 +134,8 @@ impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use fastab_ipc::SendMessage;
     use fastab_proto::local::ShellContext;
