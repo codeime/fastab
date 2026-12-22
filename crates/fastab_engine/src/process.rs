@@ -112,7 +112,6 @@ fn resolve_on_path(command: &str, search_path: &str, cwd: &str) -> Option<PathBu
         .find(|candidate| is_executable_file(candidate))
 }
 
-#[cfg(unix)]
 fn is_executable_file(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
@@ -121,11 +120,6 @@ fn is_executable_file(path: &Path) -> bool {
     };
     // SAFETY: `c_path` is a NUL-terminated path that outlives the call.
     path.is_file() && unsafe { libc::access(c_path.as_ptr(), libc::X_OK) } == 0
-}
-
-#[cfg(not(unix))]
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,7 +177,6 @@ pub fn execute_full(
     for (key, value) in env {
         cmd.env(key, value);
     }
-    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
@@ -195,7 +188,6 @@ pub fn execute_full(
     result
 }
 
-#[cfg(unix)]
 fn wait_child_output(mut child: Child, timeout: Duration) -> Result<CommandOutput, CommandError> {
     use std::io::ErrorKind;
     use std::os::fd::AsRawFd;
@@ -303,7 +295,6 @@ fn wait_child_output(mut child: Child, timeout: Duration) -> Result<CommandOutpu
     result
 }
 
-#[cfg(unix)]
 fn poll_exit_until(
     timeout: Duration,
     mut try_wait: impl FnMut() -> std::io::Result<bool>,
@@ -328,7 +319,6 @@ fn poll_exit_until(
     }
 }
 
-#[cfg(unix)]
 fn drain_full_pipe(
     pipe: &mut impl std::io::Read,
     tmp: &mut [u8; 4096],
@@ -358,49 +348,6 @@ fn drain_full_pipe(
         }
     }
     Ok(false)
-}
-
-#[cfg(not(unix))]
-fn wait_child_output(child: Child, timeout: Duration) -> Result<CommandOutput, CommandError> {
-    use std::sync::mpsc;
-    use std::thread;
-
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    let started = std::time::Instant::now();
-    let received = loop {
-        if crate::cancellation::is_cancelled() {
-            kill_process_group(pid);
-            return Err(CommandError::Cancelled);
-        }
-        let remaining = timeout.saturating_sub(started.elapsed());
-        match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
-            Err(mpsc::RecvTimeoutError::Timeout) if !remaining.is_zero() => continue,
-            result => break result,
-        }
-    };
-    match received {
-        Ok(Ok(output)) => {
-            let status = output.status.code().unwrap_or(-1);
-            let mut stdout = output.stdout;
-            stdout.truncate(MAX_STDOUT);
-            let mut stderr = output.stderr;
-            stderr.truncate(MAX_STDOUT);
-            Ok(CommandOutput {
-                status,
-                stdout: String::from_utf8_lossy(&stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            })
-        },
-        Ok(Err(_)) => Err(CommandError::Failed),
-        Err(_) => {
-            kill_process_group(pid);
-            Err(CommandError::TimedOut)
-        },
-    }
 }
 
 /// [`execute`] that yields `None` on timeout or spawn failure so callers do not cache empties.
@@ -488,7 +435,6 @@ fn run_in(
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
     }
-    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         if isolated {
@@ -521,17 +467,9 @@ fn run_in(
 }
 
 fn wait_child(child: Child, timeout: Duration, require_success: bool) -> RunResult {
-    #[cfg(unix)]
-    {
-        wait_child_unix(child, timeout, require_success)
-    }
-    #[cfg(not(unix))]
-    {
-        wait_child_threaded(child, timeout, require_success)
-    }
+    wait_child_unix(child, timeout, require_success)
 }
 
-#[cfg(unix)]
 fn wait_child_unix(mut child: Child, timeout: Duration, require_success: bool) -> RunResult {
     use std::io::ErrorKind;
     use std::os::fd::AsRawFd;
@@ -643,7 +581,6 @@ fn wait_child_unix(mut child: Child, timeout: Duration, require_success: bool) -
 
 /// Observe an exited leader without releasing its PID for reuse. Both macOS
 /// and Linux support WNOWAIT; only the following Child::wait consumes status.
-#[cfg(unix)]
 fn child_has_exited(pid: u32) -> std::io::Result<bool> {
     let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
     // SAFETY: info is writable, pid names our unreaped direct child, and the
@@ -663,7 +600,6 @@ fn child_has_exited(pid: u32) -> std::io::Result<bool> {
     Ok(unsafe { info.assume_init().si_pid() } != 0)
 }
 
-#[cfg(unix)]
 fn drain_stdout(stdout: &mut impl std::io::Read, tmp: &mut [u8], buf: &mut Vec<u8>) -> bool {
     use std::io::ErrorKind;
     loop {
@@ -681,51 +617,6 @@ fn drain_stdout(stdout: &mut impl std::io::Read, tmp: &mut [u8], buf: &mut Vec<u
     }
 }
 
-#[cfg(not(unix))]
-fn wait_child_threaded(child: Child, timeout: Duration, require_success: bool) -> RunResult {
-    use std::sync::mpsc;
-    use std::thread;
-
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    let started = std::time::Instant::now();
-    let received = loop {
-        if crate::cancellation::is_cancelled() {
-            kill_process_group(pid);
-            return RunResult::Cancelled;
-        }
-        let remaining = timeout.saturating_sub(started.elapsed());
-        match rx.recv_timeout(remaining.min(Duration::from_millis(20))) {
-            Err(mpsc::RecvTimeoutError::Timeout) if !remaining.is_zero() => continue,
-            result => break result,
-        }
-    };
-    match received {
-        Ok(Ok(output)) => {
-            if require_success && !output.status.success() {
-                return RunResult::Failed;
-            }
-            let mut stdout = output.stdout;
-            stdout.truncate(MAX_STDOUT);
-            RunResult::Output(String::from_utf8_lossy(&stdout).into_owned())
-        },
-        Ok(Err(_)) => RunResult::Failed,
-        Err(_) => {
-            kill_process_group(pid);
-            RunResult::TimedOut
-        },
-    }
-}
-
-#[cfg(not(unix))]
-fn reap(child: &mut Child) {
-    let _ = child.wait();
-}
-
-#[cfg(unix)]
 fn reap_pid_in_background(pid: u32) {
     // SIGKILL need not take effect immediately (for example during an
     // uninterruptible kernel wait). Never turn a bounded command failure into
@@ -755,7 +646,6 @@ fn reap_pid_in_background(pid: u32) {
 fn kill_and_reap(child: &mut Child, pid: u32) {
     kill_process_group(pid);
     let _ = child.kill();
-    #[cfg(unix)]
     {
         use std::cell::Cell;
         use std::time::Instant;
@@ -786,31 +676,20 @@ fn kill_and_reap(child: &mut Child, pid: u32) {
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        reap(child);
-    }
 }
 
 fn kill_process_group(pid: u32) {
-    #[cfg(unix)]
-    {
-        #[cfg(test)]
-        GROUP_SIGNAL_OBSERVATIONS.with(|observations| {
-            if let Some(observations) = observations.borrow_mut().as_mut() {
-                observations.push(child_has_exited(pid).map_err(|error| error.raw_os_error()));
-            }
-        });
-        let pgid = pid as i32;
-        // SAFETY: the child was started with process_group(0) or setsid(), so its
-        // pgid equals pid. Negative pgid sends the signal to the whole group.
-        unsafe {
-            libc::kill(-pgid, libc::SIGKILL);
+    #[cfg(test)]
+    GROUP_SIGNAL_OBSERVATIONS.with(|observations| {
+        if let Some(observations) = observations.borrow_mut().as_mut() {
+            observations.push(child_has_exited(pid).map_err(|error| error.raw_os_error()));
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).status();
+    });
+    let pgid = pid as i32;
+    // SAFETY: the child was started with process_group(0) or setsid(), so its
+    // pgid equals pid. Negative pgid sends the signal to the whole group.
+    unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
     }
 }
 
@@ -941,7 +820,6 @@ pub(crate) mod mock {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn plain_exited_leader_keeps_pid_reserved_until_descendant_group_cleanup() {
         GROUP_SIGNAL_OBSERVATIONS.with(|observations| *observations.borrow_mut() = Some(Vec::new()));
@@ -965,7 +843,6 @@ mod tests {
         assert_eq!(observations, vec![Ok(true)]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn plain_escaped_descendant_does_not_delay_return_or_release_leader_before_signal() {
         use std::os::fd::AsRawFd;
@@ -1055,7 +932,6 @@ mod tests {
         assert_eq!(observations, vec![Ok(true)]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn observing_exit_does_not_consume_the_real_child_status() {
         let mut child = Command::new("/bin/sh").args(["-c", "exit 7"]).spawn().unwrap();
@@ -1072,7 +948,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn cancellation_after_child_handshake_kills_reaps_and_discards_partial_output() {
         for full_output in [false, true] {
@@ -1146,12 +1021,10 @@ mod tests {
         assert!(mock::calls().is_empty());
     }
 
-    #[cfg(unix)]
     fn full_shell(script: &str, timeout: Duration) -> Result<CommandOutput, CommandError> {
         execute_full("/bin/sh", &["-c".into(), script.into()], "/", &[], timeout)
     }
 
-    #[cfg(unix)]
     #[test]
     fn full_output_drains_beyond_stdout_limit_until_command_finishes() {
         let output = full_shell(
@@ -1170,7 +1043,6 @@ mod tests {
         assert_eq!(output.stderr, "done");
     }
 
-    #[cfg(unix)]
     #[test]
     fn full_output_drains_concurrent_large_pipes_and_preserves_nonzero_status() {
         let output = full_shell(
@@ -1187,7 +1059,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn full_timeout_kills_and_returns_with_bounded_cleanup() {
         let started = std::time::Instant::now();
@@ -1202,7 +1073,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn full_failed_pipe_setup_preserves_failure_after_cleanup() {
         use std::os::unix::process::CommandExt;
@@ -1227,7 +1097,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn full_signal_exit_remains_success_with_negative_status() {
         let output = full_shell("printf signalled; kill -KILL $$", Duration::from_secs(5))
@@ -1237,7 +1106,6 @@ mod tests {
         assert!(output.stderr.is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn cleanup_deadline_bounds_pending_children_and_repeated_eintr() {
         use std::cell::Cell;
@@ -1319,7 +1187,6 @@ mod tests {
     }
 
     /// Runs `run` as a completion for a terminal session exporting `variables`.
-    #[cfg(unix)]
     fn in_session<R>(variables: &[(&str, &str)], run: impl FnOnce() -> R) -> R {
         let exports: Vec<(String, String)> = variables
             .iter()
@@ -1336,7 +1203,6 @@ mod tests {
     /// no `PATH` but the one a test hands the session. A link, not a written
     /// script, so nothing ever holds the file open for writing while another
     /// test forks.
-    #[cfg(unix)]
     fn directory_linking(name: &str, target: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(target, dir.path().join(name)).unwrap();
@@ -1344,14 +1210,12 @@ mod tests {
     }
 
     /// `env`'s output, by name.
-    #[cfg(unix)]
     fn printed_variables(output: &str) -> std::collections::BTreeMap<&str, &str> {
         output.lines().filter_map(|line| line.split_once('=')).collect()
     }
 
     /// The desktop app's own `PATH` is the four system directories, so a
     /// generator's command has to be found, and run, as the terminal would.
-    #[cfg(unix)]
     #[test]
     fn a_generator_command_is_found_and_run_in_the_sessions_environment() {
         let dir = directory_linking("fastab-session-env", "/usr/bin/env");
@@ -1401,7 +1265,6 @@ mod tests {
     }
 
     /// What a hook passes to `executeCommand` goes on top, as it did in fterm.
-    #[cfg(unix)]
     #[test]
     fn a_hooks_own_variables_override_the_sessions() {
         let script = r#"printf '%s|%s|%s' "$FROM_SESSION" "$FROM_HOOK" "$NO_COLOR""#;
@@ -1419,7 +1282,6 @@ mod tests {
     /// A few variables handed over for hooks to read are not a shell's
     /// environment. Replacing ours with them would leave the command without
     /// a `PATH`, so it starts exactly as it does outside a session.
-    #[cfg(unix)]
     #[test]
     fn a_list_without_path_leaves_the_environment_alone() {
         let script = r#"printf '%s|%s' "${SESSION_ONLY-unset}" "${NO_COLOR-unset}""#;
@@ -1434,7 +1296,6 @@ mod tests {
     /// The shells that list a login shell's commands and the custom history
     /// source compute their own environment. Given the session's they would
     /// act as that session's shell.
-    #[cfg(unix)]
     #[test]
     fn a_shell_run_for_its_own_environment_does_not_get_the_sessions() {
         let dir = directory_linking("fastab-session-env", "/usr/bin/env");
@@ -1456,7 +1317,6 @@ mod tests {
         });
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_program_is_looked_up_as_the_shell_would() {
         use std::os::unix::fs::PermissionsExt;

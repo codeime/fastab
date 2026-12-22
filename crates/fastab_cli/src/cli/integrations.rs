@@ -73,7 +73,6 @@ impl IntegrationsSubcommands {
                 if let Integration::All = integration {
                     install(Integration::Dotfiles { shell: None }, silent).await?;
                     install(Integration::Ssh, silent).await?;
-                    #[cfg(target_os = "macos")]
                     install(Integration::InputMethod, silent).await?;
                 } else {
                     install(integration, silent).await?;
@@ -84,12 +83,7 @@ impl IntegrationsSubcommands {
                 if let Integration::All = integration {
                     uninstall(Integration::Dotfiles { shell: None }, silent).await?;
                     uninstall(Integration::Ssh, silent).await?;
-                    #[cfg(target_os = "macos")]
                     uninstall(Integration::InputMethod, silent).await?;
-                    #[cfg(target_os = "linux")]
-                    uninstall(Integration::AutostartEntry, silent).await?;
-                    #[cfg(target_os = "linux")]
-                    uninstall(Integration::GnomeShellExtension, silent).await?;
                 } else {
                     uninstall(integration, silent).await?;
                 }
@@ -100,11 +94,9 @@ impl IntegrationsSubcommands {
                 if let Integration::All = integration {
                     uninstall(Integration::Dotfiles { shell: None }, silent).await?;
                     uninstall(Integration::Ssh, silent).await?;
-                    #[cfg(target_os = "macos")]
                     uninstall(Integration::InputMethod, silent).await?;
                     install(Integration::Dotfiles { shell: None }, silent).await?;
                     install(Integration::Ssh, silent).await?;
-                    #[cfg(target_os = "macos")]
                     install(Integration::InputMethod, silent).await?;
                 } else {
                     uninstall(integration, silent).await?;
@@ -173,21 +165,16 @@ async fn install(integration: Integration, silent: bool) -> Result<()> {
             }
         },
         Integration::InputMethod => {
-            cfg_if::cfg_if! {
-                if #[cfg(target_os = "macos")] {
-                    fastab_settings::state::set_value("input-method.enabled", true).ok();
-                    fastab_integrations::input_method::InputMethod::default().install().await?;
-                    installed = true;
-                    // No restart prompt. An unchanged helper is never stopped, so
-                    // open terminals keep the IMK connection they already have.
-                    // A replacement cannot rebind those clients (a TIS disable
-                    // leaves the palette source dead), so it only enables itself.
-                    Ok(())
-                } else {
-                    errored = true;
-                    Err(eyre::eyre!("Input method integration is only supported on macOS"))
-                }
-            }
+            fastab_settings::state::set_value("input-method.enabled", true).ok();
+            fastab_integrations::input_method::InputMethod::default()
+                .install()
+                .await?;
+            installed = true;
+            // No restart prompt. An unchanged helper is never stopped, so
+            // open terminals keep the IMK connection they already have.
+            // A replacement cannot rebind those clients (a TIS disable
+            // leaves the palette source dead), so it only enables itself.
+            Ok(())
         },
         Integration::AutostartEntry => {
             errored = true;
@@ -269,15 +256,11 @@ async fn uninstall(integration: Integration, silent: bool) -> Result<()> {
             }
         },
         Integration::InputMethod => {
-            cfg_if::cfg_if! {
-                if #[cfg(target_os = "macos")] {
-                    fastab_integrations::input_method::InputMethod::default().uninstall().await?;
-                    uninstalled = true;
-                    Ok(())
-                } else {
-                    Err(eyre::eyre!("Input method integration is only supported on macOS"))
-                }
-            }
+            fastab_integrations::input_method::InputMethod::default()
+                .uninstall()
+                .await?;
+            uninstalled = true;
+            Ok(())
         },
         Integration::AutostartEntry => Err(eyre::eyre!("The autostart integration is only supported on Linux")),
         Integration::GnomeShellExtension => Err(eyre::eyre!("The GNOME Shell extension is only supported on Linux")),
@@ -390,21 +373,17 @@ async fn status(integration: Integration, format: OutputFormat) -> Result<ExitCo
             Ok(ExitCode::SUCCESS)
         },
         Integration::InputMethod => {
-            cfg_if::cfg_if! {
-                if #[cfg(target_os = "macos")] {
-                    let input_method = fastab_integrations::input_method::InputMethod::default();
-                    let installed = input_method.is_installed().await.is_ok();
-                    format.print(
-                        || if installed { "Installed" } else { "Not installed" },
-                        || json!({
-                            "installed": installed,
-                        })
-                    );
-                    Ok(ExitCode::SUCCESS)
-                } else {
-                    Err(eyre::eyre!("Input method integration is only supported on macOS"))
-                }
-            }
+            let input_method = fastab_integrations::input_method::InputMethod::default();
+            let installed = input_method.is_installed().await.is_ok();
+            format.print(
+                || if installed { "Installed" } else { "Not installed" },
+                || {
+                    json!({
+                        "installed": installed,
+                    })
+                },
+            );
+            Ok(ExitCode::SUCCESS)
         },
         Integration::AutostartEntry => Err(eyre::eyre!(
             "Checking the status of the autostart entry from the CLI is not supported"

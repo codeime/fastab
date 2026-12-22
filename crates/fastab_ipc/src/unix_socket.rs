@@ -19,49 +19,42 @@ impl std::fmt::Display for OctalU32 {
 /// thread, and fterm, whose stdin reader already holds one, started and retired
 /// another for every reconnect (each leaving its allocator pages behind).
 pub fn validate_socket_sync(socket: impl AsRef<Path>) -> Result<(), ConnectError> {
-    cfg_if::cfg_if! {
-            if #[cfg(unix)] {
-            use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt;
 
-            let socket = socket.as_ref();
+    let socket = socket.as_ref();
 
-            match std::fs::metadata(socket) {
-                Ok(metadata) => {
-                    let mode = metadata.permissions().mode();
-                    if validate_mode_bits(mode, 0o600) {
-                        debug!(?socket, mode =% OctalU32(mode), "Socket permissions are 0o600");
-                        return Ok(());
-                    }
-                    warn!(?socket, mode =% OctalU32(mode), "Socket permissions are not 0o600");
-                },
-                Err(err) => {
-                    warn!(%err, ?socket, "Failed to get socket metadata, checking parent folder permissions");
-                },
+    match std::fs::metadata(socket) {
+        Ok(metadata) => {
+            let mode = metadata.permissions().mode();
+            if validate_mode_bits(mode, 0o600) {
+                debug!(?socket, mode =% OctalU32(mode), "Socket permissions are 0o600");
+                return Ok(());
             }
-
-            if let Some(parent_path) = socket.parent() {
-                let metadata = std::fs::metadata(parent_path)?;
-                let mode = metadata.permissions().mode();
-                if validate_mode_bits(mode, 0o700) {
-                    debug!(?socket, mode =% OctalU32(mode), "Socket folder permissions are 0o700");
-                    return Ok(());
-                }
-                warn!(?socket, mode =% OctalU32(mode), "Socket folder permissions are not 0o700");
-            }
-
-            error!(?socket, "Incorrect socket permissions, not connecting to socket");
-            Err(ConnectError::IncorrectSocketPermissions)
-        } else {
-            compile_error!("Unsupported platform");
-        }
+            warn!(?socket, mode =% OctalU32(mode), "Socket permissions are not 0o600");
+        },
+        Err(err) => {
+            warn!(%err, ?socket, "Failed to get socket metadata, checking parent folder permissions");
+        },
     }
+
+    if let Some(parent_path) = socket.parent() {
+        let metadata = std::fs::metadata(parent_path)?;
+        let mode = metadata.permissions().mode();
+        if validate_mode_bits(mode, 0o700) {
+            debug!(?socket, mode =% OctalU32(mode), "Socket folder permissions are 0o700");
+            return Ok(());
+        }
+        warn!(?socket, mode =% OctalU32(mode), "Socket folder permissions are not 0o700");
+    }
+
+    error!(?socket, "Incorrect socket permissions, not connecting to socket");
+    Err(ConnectError::IncorrectSocketPermissions)
 }
 
 pub async fn validate_socket(socket: impl AsRef<Path>) -> Result<(), ConnectError> {
     validate_socket_sync(socket)
 }
 
-#[cfg(unix)]
 fn ensure_socket_mode_0600(socket_path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(metadata) = std::fs::metadata(socket_path) {
@@ -77,7 +70,6 @@ fn ensure_socket_mode_0600(socket_path: &Path) {
     }
 }
 
-#[cfg(unix)]
 pub fn socket_connect_sync(socket_path: impl AsRef<Path>) -> Result<std::os::unix::net::UnixStream, ConnectError> {
     let socket_path = socket_path.as_ref();
     validate_socket_sync(socket_path)?;
@@ -105,7 +97,6 @@ pub async fn socket_connect(socket_path: impl AsRef<Path>) -> Result<UnixStream,
     };
 
     // Set lower permissions bits to 0o600
-    #[cfg(unix)]
     ensure_socket_mode_0600(socket_path);
 
     trace!(?socket_path, "Connected");
@@ -164,7 +155,6 @@ mod tests {
 
         assert!(socket_connect(&socket_path).await.is_err());
 
-        #[cfg(unix)]
         {
             use std::fs::Permissions;
             use std::os::unix::fs::PermissionsExt;

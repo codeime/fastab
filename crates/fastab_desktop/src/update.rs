@@ -124,7 +124,6 @@ fn host_is_arm64() -> bool {
     cfg!(target_arch = "aarch64") || runs_under_rosetta()
 }
 
-#[cfg(target_os = "macos")]
 fn runs_under_rosetta() -> bool {
     let mut translated: libc::c_int = 0;
     let mut size = std::mem::size_of_val(&translated);
@@ -140,11 +139,6 @@ fn runs_under_rosetta() -> bool {
         )
     };
     status == 0 && translated == 1
-}
-
-#[cfg(not(target_os = "macos"))]
-fn runs_under_rosetta() -> bool {
-    false
 }
 
 /// The CPUs an executable holds code for, as `(arm64, x86_64)`.
@@ -229,7 +223,6 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 /// Whether macOS `major.minor` satisfies an `LSMinimumSystemVersion`. A value
 /// that cannot be read does not block the update.
-#[cfg(target_os = "macos")]
 fn meets_minimum_os(minimum: &str, major: i64, minor: i64) -> bool {
     let mut parts = minimum.trim().split('.').map(|part| part.parse::<i64>().ok());
     let Some(Some(minimum_major)) = parts.next() else {
@@ -460,7 +453,6 @@ pub fn current_app_bundle() -> Option<PathBuf> {
 }
 
 /// Whether the running `.app` bundle can be atomically replaced in place.
-#[cfg(target_os = "macos")]
 pub fn can_replace_current_app() -> Option<PathBuf> {
     let app = current_app_bundle()?;
     let parent = app.parent()?;
@@ -476,15 +468,9 @@ pub fn can_replace_current_app() -> Option<PathBuf> {
     (writable(&app) && writable(parent)).then_some(app)
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn can_replace_current_app() -> Option<PathBuf> {
-    None
-}
-
 /// Downloads `release`, unpacks it, verifies bundle ID, version, CPU,
 /// and code signature, clears quarantine, and checks whether the bundled IME
 /// code digest changed.
-#[cfg(target_os = "macos")]
 pub async fn download_and_stage<F>(
     release: &ReleaseInfo,
     target_app: PathBuf,
@@ -536,20 +522,6 @@ where
     staged
 }
 
-#[cfg(not(target_os = "macos"))]
-pub async fn download_and_stage<F>(
-    _release: &ReleaseInfo,
-    _target_app: PathBuf,
-    _cancel: Arc<AtomicBool>,
-    _on_progress: F,
-) -> Result<StagedApp, String>
-where
-    F: FnMut(u64, u64),
-{
-    Err("In-app updates are only supported on macOS".to_string())
-}
-
-#[cfg(target_os = "macos")]
 fn unpack_and_verify(
     archive: &std::path::Path,
     staging_dir: &std::path::Path,
@@ -652,7 +624,6 @@ fn unpack_and_verify(
     })
 }
 
-#[cfg(target_os = "macos")]
 fn read_plist_string(plist: &std::path::Path, key: &str) -> Option<String> {
     let output = std::process::Command::new("/usr/bin/plutil")
         .args(["-extract", key, "raw", "-o", "-", &plist.to_string_lossy()])
@@ -666,7 +637,6 @@ fn read_plist_string(plist: &std::path::Path, key: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-#[cfg(target_os = "macos")]
 fn run_tool(tool: &str, args: &[&str]) -> bool {
     std::process::Command::new(tool)
         .args(args)
@@ -680,7 +650,6 @@ fn run_tool(tool: &str, args: &[&str]) -> bool {
 /// Spawns a detached shell helper that waits for the running app processes to
 /// exit, swaps the staged `.app` bundle into place atomically (rolling back on
 /// failure), and launches the updated app.
-#[cfg(target_os = "macos")]
 pub fn spawn_swap_and_relaunch(staged: &StagedApp, wait_pids: &[u32]) -> Result<(), String> {
     let pids = wait_pids.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
     let restart_ime = if staged.restart_ime { "1" } else { "0" };
@@ -741,11 +710,6 @@ open "$1"
         .spawn()
         .map_err(|err| format!("Failed to start update installer: {err}"))?;
     Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn spawn_swap_and_relaunch(_staged: &StagedApp, _wait_pids: &[u32]) -> Result<(), String> {
-    Err("In-app updates are only supported on macOS".to_string())
 }
 
 /// Starts the lightweight background update checker in the desktop daemon.
@@ -835,7 +799,6 @@ mod tests {
         assert!(is_newer("1.2", "1.1"));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn an_update_that_needs_a_newer_macos_is_refused() {
         assert!(meets_minimum_os("13.0", 13, 0));
@@ -972,7 +935,6 @@ mod tests {
         assert_eq!(mach_o_archs(b""), (false, false));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn this_test_binary_is_built_for_the_cpu_it_runs_on() {
         let exe = std::env::current_exe().expect("test binary");

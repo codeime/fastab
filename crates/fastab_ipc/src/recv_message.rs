@@ -79,7 +79,6 @@ mod tests {
             "x".repeat(128 * 1024),
             0,
             0,
-            None,
         ))
         .encode_fastab_protobuf()
         .unwrap()
@@ -178,13 +177,7 @@ mod tests {
     }
 
     fn test_message_large() -> fastab_proto::local::LocalMessage {
-        fastab_proto::hooks::hook_to_message(fastab_proto::hooks::new_edit_buffer_hook(
-            None,
-            "A".repeat(10000),
-            0,
-            0,
-            None,
-        ))
+        fastab_proto::hooks::hook_to_message(fastab_proto::hooks::new_edit_buffer_hook(None, "A".repeat(10000), 0, 0))
     }
 
     #[tokio::test]

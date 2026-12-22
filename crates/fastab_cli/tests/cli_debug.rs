@@ -15,7 +15,6 @@ fn debug_drive_overlay_help() -> Result<()> {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
 fn debug_verify_codesign() -> Result<()> {
     cli()
         .args(["debug", "verify-codesign"])

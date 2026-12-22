@@ -69,10 +69,7 @@ where
     S: serde::Serializer,
 {
     match version {
-        Some(version) => match version {
-            OSVersion::Linux { .. } => version.serialize(serializer),
-            other => serializer.serialize_str(&other.to_string()),
-        },
+        Some(version) => serializer.serialize_str(&version.to_string()),
         None => serializer.serialize_none(),
     }
 }
@@ -174,8 +171,6 @@ pub struct CurrentEnvironment {
     #[serde(skip_serializing_if = "is_false")]
     pub in_ci: bool,
     #[serde(skip_serializing_if = "is_false")]
-    pub in_wsl: bool,
-    #[serde(skip_serializing_if = "is_false")]
     pub in_codespaces: bool,
 }
 
@@ -203,7 +198,6 @@ impl CurrentEnvironment {
         let in_cloudshell = fastab_util::system_info::in_cloudshell();
         let in_ssh = fastab_util::system_info::in_ssh();
         let in_ci = fastab_util::system_info::in_ci();
-        let in_wsl = fastab_util::system_info::in_wsl();
         let in_codespaces = fastab_util::system_info::in_codespaces();
 
         CurrentEnvironment {
@@ -216,7 +210,6 @@ impl CurrentEnvironment {
             in_cloudshell,
             in_ssh,
             in_ci,
-            in_wsl,
             in_codespaces,
         }
     }

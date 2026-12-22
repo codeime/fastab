@@ -144,17 +144,6 @@ impl<T: GridCell + Default + PartialEq + Clone> Grid<T> {
         }
     }
 
-    /// Update the size of the scrollback history.
-    pub fn update_history(&mut self, history_size: usize) {
-        let current_history_size = self.history_size();
-        if current_history_size > history_size {
-            self.raw
-                .shrink_lines(current_history_size - history_size, history_size + self.lines);
-        }
-        self.display_offset = min(self.display_offset, history_size);
-        self.max_scroll_limit = history_size;
-    }
-
     pub fn scroll_display(&mut self, scroll: Scroll) {
         self.display_offset = match scroll {
             Scroll::Delta(count) => min(
@@ -370,23 +359,6 @@ impl<T> Grid<T> {
         self.display_offset = 0;
     }
 
-    /// This is used only for initializing after loading ref-tests.
-    #[inline]
-    pub fn initialize_all(&mut self)
-    where
-        T: GridCell + Clone + Default,
-    {
-        // Remove all cached lines to clear them of any content.
-        self.truncate();
-
-        // Initialize everything with empty new lines.
-        self.raw.initialize(
-            self.max_scroll_limit - self.history_size(),
-            self.columns,
-            self.max_addressable_rows(),
-        );
-    }
-
     /// This is used only for truncating before saving ref-tests.
     #[inline]
     pub fn truncate(&mut self) {
@@ -400,47 +372,6 @@ impl<T> Grid<T> {
         GridIterator {
             grid: self,
             point,
-            end,
-            post_increment: false,
-        }
-    }
-
-    /// Iterate over all cells in the grid starting at a specific point.
-    #[inline]
-    pub fn iter_from_to(&self, point: Point, end: Point) -> GridIterator<'_, T> {
-        GridIterator {
-            grid: self,
-            point,
-            end,
-            post_increment: false,
-        }
-    }
-
-    /// Iterate over all cells in the grid starting at a specific point.
-    #[inline]
-    pub fn iter_from_to_post_increment(&self, point: Point, end: Point) -> GridIterator<'_, T> {
-        GridIterator {
-            grid: self,
-            point,
-            end,
-            post_increment: true,
-        }
-    }
-
-    /// Iterate over all visible cells.
-    ///
-    /// This is slightly more optimized than calling `Grid::iter_from` in combination with
-    /// `Iterator::take_while`.
-    #[inline]
-    pub fn display_iter(&self) -> GridIterator<'_, T> {
-        let last_column = self.last_column();
-        let start = Point::new(Line(-(self.display_offset() as i32) - 1), last_column);
-        let end_line = min(start.line + self.screen_lines(), self.bottommost_line());
-        let end = Point::new(end_line, last_column);
-
-        GridIterator {
-            grid: self,
-            point: start,
             end,
             post_increment: false,
         }

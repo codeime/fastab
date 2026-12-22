@@ -263,7 +263,6 @@ fn shell_init(shell: &Shell, when: &When, rcfile: &Option<String>) -> Result<Str
         }
     }
 
-    #[cfg(target_os = "macos")]
     if when == &When::Post
         && let Some(prompt) = input_method_prompt()
     {
@@ -298,7 +297,6 @@ fn single_quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-#[cfg(target_os = "macos")]
 struct InputMethodPrompt {
     state_key: String,
     count: i64,
@@ -306,7 +304,6 @@ struct InputMethodPrompt {
 }
 
 /// The input method prompt the post script shows at most twice per terminal.
-#[cfg(target_os = "macos")]
 fn input_method_prompt() -> Option<InputMethodPrompt> {
     if fastab_integrations::input_method::InputMethod::default()
         .is_enabled()
@@ -335,14 +332,7 @@ fn input_method_prompt() -> Option<InputMethodPrompt> {
 }
 
 fn prompts_for_input_method() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        input_method_prompt().is_some()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
+    input_method_prompt().is_some()
 }
 
 fn shell_integrations_disabled_code(shell: Shell) -> String {

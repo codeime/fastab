@@ -14,8 +14,9 @@ use nix::sys::stat::{Mode, umask};
 use portable_pty::unix::close_random_fds;
 use portable_pty::{Child, PtySize};
 use tokio::io::unix::AsyncFd;
+use tokio::io::{Interest, Ready};
 
-use crate::pty::{AsyncMasterPty, CommandBuilder, MasterPty, PtyPair, SlavePty};
+use crate::pty::{AsyncMasterPty, CommandBuilder, MasterPty, PtyPair, PtyTransfer, SlavePty};
 
 nix::ioctl_write_ptr_bad!(ioctl_tiocswinsz, libc::TIOCSWINSZ, Winsize);
 
@@ -48,13 +49,7 @@ pub fn open_pty(pty_size: &PtySize) -> Result<PtyPair> {
     // The pseudoterminal must be initialized with O_NONBLOCK since on macOS, the
     // it can not be safely set with fcntl() later on.
     // https://github.com/pkgw/stund/blob/master/tokio-pty-process/src/lib.rs#L127-L133
-    cfg_if::cfg_if! {
-        if #[cfg(any(target_os = "macos", target_os = "linux"))] {
-            let oflag = OFlag::O_RDWR | OFlag::O_NONBLOCK;
-        } else if #[cfg(target_os = "freebsd")] {
-            let oflag = OFlag::O_RDWR;
-        }
-    }
+    let oflag = OFlag::O_RDWR | OFlag::O_NONBLOCK;
     let master_pty = posix_openpt(oflag).context("Failed to openpt")?;
 
     // Allow pseudoterminal pair to be generated
@@ -77,9 +72,6 @@ pub fn open_pty(pty_size: &PtySize) -> Result<PtyPair> {
         ws_ypixel: pty_size.pixel_height,
     };
     unsafe { ioctl_tiocswinsz(slave_pty.as_raw_fd(), &winsize) }?;
-
-    #[cfg(target_os = "freebsd")]
-    set_nonblocking(&master_pty).context("Failed to set nonblocking")?;
 
     let master = UnixMasterPty { fd: master_pty };
     let slave = UnixSlavePty {
@@ -195,6 +187,38 @@ impl AsyncMasterPty for UnixAsyncMasterPty {
         }
     }
 
+    async fn read_or_write(&mut self, buff: &mut [u8], input: &[u8]) -> io::Result<PtyTransfer> {
+        if input.is_empty() {
+            return self.read(buff).await.map(PtyTransfer::Read);
+        }
+        loop {
+            let mut guard = self.fd.ready_mut(Interest::READABLE | Interest::WRITABLE).await?;
+
+            // Input first: a program that never stops printing would keep a
+            // Ctrl-C from it forever, while input is soon written or refused.
+            if guard.ready().is_writable() {
+                match guard.get_inner_mut().write(input) {
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        // Closed readiness never clears; do not spin on it.
+                        if guard.ready().is_write_closed() {
+                            return Ok(PtyTransfer::Wrote(Err(io::ErrorKind::BrokenPipe.into())));
+                        }
+                        guard.clear_ready_matching(Ready::WRITABLE);
+                    },
+                    result => return Ok(PtyTransfer::Wrote(result)),
+                }
+            }
+            if guard.ready().is_readable() {
+                match guard.get_inner_mut().read(buff) {
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        guard.clear_ready_matching(Ready::READABLE);
+                    },
+                    result => return result.map(PtyTransfer::Read),
+                }
+            }
+        }
+    }
+
     fn resize(&self, size: PtySize) -> Result<()> {
         let ws_size = Winsize {
             ws_row: size.rows,
@@ -229,20 +253,6 @@ impl AsRawFd for UnixMasterPty {
     }
 }
 
-/// Set `fd` into non-blocking mode using `O_NONBLOCKING`
-#[cfg(target_os = "freebsd")]
-fn set_nonblocking(fd: impl AsFd) -> Result<()> {
-    use nix::fcntl;
-
-    let old_oflag_c_int = fcntl::fcntl(&fd, FcntlArg::F_GETFL).context("Failed to get flags for fd")?;
-
-    let old_oflag = OFlag::from_bits_truncate(old_oflag_c_int);
-
-    fcntl::fcntl(&fd, FcntlArg::F_SETFL(old_oflag | OFlag::O_NONBLOCK)).context("Failed to set O_NONBLOCK for fd")?;
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +260,85 @@ mod tests {
     #[test]
     fn test_openpty() {
         open_pty(&PtySize::default()).unwrap();
+    }
+
+    /// The terminal as a full-screen program opens it. In the default mode the
+    /// kernel drops input it has no room for instead of making the writer wait.
+    fn raw_tty(pair: &PtyPair) -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        use nix::sys::termios::{SetArg, cfmakeraw, tcgetattr, tcsetattr};
+
+        let tty = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOCTTY)
+            .open(pair.slave.get_name().unwrap())
+            .unwrap();
+        let mut termios = tcgetattr(&tty).unwrap();
+        cfmakeraw(&mut termios);
+        tcsetattr(&tty, SetArg::TCSANOW, &termios).unwrap();
+        tty
+    }
+
+    /// The program in front echoes what it reads and stops reading while its
+    /// output has no room, so waiting to write without reading never ends.
+    #[tokio::test]
+    async fn input_larger_than_the_kernel_buffers_reaches_a_program_that_echoes_it() {
+        use std::time::Duration;
+
+        use crate::pty::{AsyncMasterPtyExt, PtyEvent, QueuedPty};
+
+        let pair = open_pty(&PtySize::default()).unwrap();
+        let mut tty = raw_tty(&pair);
+
+        let input: Vec<u8> = (0..256 * 1024_u32).map(|n| (n % 251) as u8).collect();
+        let total = input.len();
+        std::thread::spawn(move || {
+            let mut buffer = [0; 512];
+            let mut echoed = 0;
+            while echoed < total {
+                let Ok(size) = tty.read(&mut buffer) else { return };
+                if size == 0 || tty.write_all(&buffer[..size]).is_err() {
+                    return;
+                }
+                echoed += size;
+            }
+        });
+
+        let mut master = QueuedPty::new(pair.master.get_async_master_pty().unwrap());
+        master.write_all(&input).await.unwrap();
+        assert!(!master.has_room());
+        let mut output = Vec::new();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            let mut buffer = [0; 4096];
+            while output.len() < total {
+                match master.next(&mut buffer).await.unwrap() {
+                    PtyEvent::Output(0) => break,
+                    PtyEvent::Output(size) => output.extend_from_slice(&buffer[..size]),
+                    PtyEvent::InputWritten => {},
+                }
+            }
+        })
+        .await
+        .expect("the PTY hung");
+        assert!(output == input, "the echo differs from the input");
+        assert_eq!(master.input.capacity(), 0, "a large paste must not stay allocated");
+        assert!(master.has_room());
+    }
+
+    #[tokio::test]
+    async fn closing_does_not_wait_for_a_program_that_never_reads() {
+        use std::time::Duration;
+
+        use crate::pty::{AsyncMasterPtyExt, QueuedPty};
+
+        let pair = open_pty(&PtySize::default()).unwrap();
+        let _tty = raw_tty(&pair);
+        let mut master = QueuedPty::new(pair.master.get_async_master_pty().unwrap());
+        master.write_all(&[b'x'; 64 * 1024]).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), master.finish_input(Duration::from_millis(100)))
+            .await
+            .expect("closing hung");
     }
 }

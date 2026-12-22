@@ -1535,7 +1535,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn fifo_initialization_and_clear_caches_recover_after_removal() {
         use std::os::unix::ffi::OsStrExt;
@@ -1684,7 +1683,6 @@ mod tests {
         assert!(matches!(rx.recv().unwrap().kind, JobKind::EndInput { .. }));
     }
 
-    #[cfg(unix)]
     #[test]
     fn saturated_controls_cannot_swallow_the_committed_owners_end() {
         let dir = tempfile::tempdir().unwrap();
@@ -1768,7 +1766,6 @@ mod tests {
         assert!(!engine.registry().is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn rebuilding_engine_does_not_reuse_a_stale_registry_template() {
         let root = tempfile::tempdir().unwrap();
@@ -2059,7 +2056,6 @@ mod tests {
         assert_eq!(client.inspect_idle("child").unwrap().mark, Some(None));
     }
 
-    #[cfg(unix)]
     #[test]
     fn end_input_cancels_the_running_owner_and_old_completion_cannot_restore_activity() {
         let dir = tempfile::tempdir().unwrap();
@@ -2087,7 +2083,6 @@ mod tests {
         assert_eq!(client.inspect_idle("slow").unwrap().mark, Some(None));
     }
 
-    #[cfg(unix)]
     #[test]
     fn cancelled_new_session_cannot_swallow_the_active_sessions_end() {
         let dir = tempfile::tempdir().unwrap();
@@ -2132,7 +2127,6 @@ mod tests {
         assert_eq!(counts.cancelled, 1);
     }
 
-    #[cfg(unix)]
     #[test]
     fn committed_session_wins_over_older_end_after_an_interrupted_attempt() {
         let dir = tempfile::tempdir().unwrap();
@@ -2172,7 +2166,6 @@ mod tests {
         assert!(client.inspect_idle("fast").unwrap().mark.unwrap().is_some());
     }
 
-    #[cfg(unix)]
     fn slow_fixture(dir: &Path) {
         let body = serde_json::json!({
             "names": ["slow"], "args": [{
@@ -2190,7 +2183,6 @@ mod tests {
         .unwrap();
     }
 
-    #[cfg(unix)]
     fn await_fixture_start(dir: &Path) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !dir.join("started").exists() {
@@ -2199,7 +2191,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn fixture_request(dir: &Path, buffer: &str) -> CompleteRequest {
         CompleteRequest {
             buffer: buffer.into(),
@@ -2208,7 +2199,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn newer_input_cancels_a_running_script_without_resetting_engine_or_caching_empty_rows() {
         let dir = tempfile::tempdir().unwrap();
@@ -2246,7 +2236,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn dropping_a_running_task_releases_its_new_tree_without_another_completion() {
         let dir = tempfile::tempdir().unwrap();
@@ -2667,7 +2656,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn late_checkpoint_cannot_replace_a_newer_clear_caches_generation() {
         let root = tempfile::tempdir().unwrap();
@@ -2940,7 +2928,6 @@ mod tests {
         assert_eq!(lines(), 2);
     }
 
-    #[cfg(unix)]
     #[test]
     fn supervisor_releases_an_idle_file_without_another_completion() {
         let dir = tempfile::tempdir().unwrap();
@@ -2970,7 +2957,6 @@ mod tests {
         assert!(released.mark.is_none());
     }
 
-    #[cfg(unix)]
     #[test]
     fn hook_results_wake_idle_maintenance_without_any_file_deadline() {
         let dir = tempfile::tempdir().unwrap();
@@ -3094,7 +3080,6 @@ mod tests {
         assert!(engine.next_idle_deadline(grace).is_none());
     }
 
-    #[cfg(unix)]
     #[test]
     fn cancelling_the_first_input_releases_results_cached_before_cancellation() {
         let dir = tempfile::tempdir().unwrap();
@@ -3142,7 +3127,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn cached_hooks_follow_committed_session_across_history_and_cancelled_submission() {
         let dir = tempfile::tempdir().unwrap();

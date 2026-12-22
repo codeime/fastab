@@ -73,7 +73,8 @@ fn yarn_workspaces(exec: &AdapterExec<'_>) -> AdapterResult {
             Ok(result) => {
                 let start = result.stdout.find('{').unwrap_or(0);
                 let end = result.stdout.rfind('}').map(|index| index + 1).unwrap_or(0);
-                parse_json(&result.stdout[start..end])?
+                // An error or a cut output can hold a `{` and no `}` behind it.
+                parse_json(result.stdout.get(start..end).unwrap_or_default())?
             },
             Err(_) => return Ok(json!({"name": "workspaces"})),
         }

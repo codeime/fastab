@@ -1,6 +1,4 @@
 mod child_exit;
-#[cfg(target_os = "linux")]
-mod cleanup;
 pub mod cli;
 mod event_handler;
 pub mod history;
@@ -16,7 +14,6 @@ pub mod update;
 
 use std::collections::VecDeque;
 use std::env;
-#[cfg(unix)]
 use std::ffi::{CString, OsStr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -28,18 +25,16 @@ use alacritty_terminal::event::EventListener;
 use alacritty_terminal::term::{ShellState, SizeInfo};
 use anyhow::{Context as _, Result, anyhow};
 use bytes::BytesMut;
-use cfg_if::cfg_if;
 use clap::Parser;
 use cli::Cli;
 use fastab_log::{LogArgs, initialize_logging};
 use fastab_os_shim::{Context, Env};
-use fastab_proto::local::{self, EnvironmentVariable, TerminalCursorCoordinates};
+use fastab_proto::local::{self, EnvironmentVariable};
 use fastab_proto::remote_hooks::{hook_to_message, new_edit_buffer_hook};
 use fastab_settings::state;
 use fastab_util::env_var::{Q_LOG_LEVEL, Q_SHELL, Q_TERM, QTERM_SESSION_ID};
 use fastab_util::process_info::{Pid, PidExt};
 use fastab_util::{PRODUCT_NAME, PTY_BINARY_NAME, directories, terminal::current_terminal};
-#[cfg(unix)]
 use nix::unistd::execvp;
 use portable_pty::PtySize;
 use tokio::io::AsyncWriteExt;
@@ -55,11 +50,8 @@ use crate::ipc::{
     spawn_figterm_ipc, spawn_remote_ipc,
 };
 use crate::message::{process_figterm_message, process_remote_message};
-#[cfg(unix)]
 use crate::pty::unix::open_pty;
-#[cfg(windows)]
-use crate::pty::win::open_pty;
-use crate::pty::{AsyncMasterPty, AsyncMasterPtyExt, CommandBuilder};
+use crate::pty::{AsyncMasterPty, AsyncMasterPtyExt, CommandBuilder, PtyEvent, QueuedPty};
 use crate::term::{SystemTerminal, Terminal};
 
 pub(crate) struct DeferredInsert {
@@ -76,7 +68,7 @@ enum MainLoopReady {
     KeyDeliveryChanged,
     Control(std::result::Result<MainLoopEvent, flume::RecvError>),
     Input(std::result::Result<term::InputEventResult, flume::RecvError>),
-    Pty(std::io::Result<usize>),
+    Pty(std::io::Result<PtyEvent>),
     Remote(std::result::Result<RemoteIncoming, flume::RecvError>),
     Local(std::result::Result<LocalIncoming, flume::RecvError>),
     InsertionRetry,
@@ -93,7 +85,7 @@ async fn select_main_loop_ready(
     ordinary_io: (
         impl std::future::Future<Output = std::result::Result<MainLoopEvent, flume::RecvError>>,
         impl std::future::Future<Output = std::result::Result<term::InputEventResult, flume::RecvError>>,
-        impl std::future::Future<Output = std::io::Result<usize>>,
+        impl std::future::Future<Output = std::io::Result<PtyEvent>>,
         impl std::future::Future<Output = std::result::Result<RemoteIncoming, flume::RecvError>>,
         impl std::future::Future<Output = std::result::Result<LocalIncoming, flume::RecvError>>,
         impl std::future::Future<Output = ()>,
@@ -447,6 +439,8 @@ async fn finish_pty_sync(
 }
 
 const BUFFER_SIZE: usize = 16384;
+/// How long the last input may take to reach the shell once the terminal is gone.
+const FINISH_INPUT_LIMIT: Duration = Duration::from_secs(1);
 
 pub(crate) struct PendingInsertion {
     text: String,
@@ -488,7 +482,6 @@ static USER_ENABLED_SHELLS: LazyLock<Vec<String>> = LazyLock::new(|| {
 static HOSTNAME: LazyLock<Option<String>> = LazyLock::new(hostname);
 
 fn hostname() -> Option<String> {
-    #[cfg(unix)]
     {
         let mut buf = [0u8; 256];
         let rc = unsafe { nix::libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
@@ -497,10 +490,6 @@ fn hostname() -> Option<String> {
         }
         let nul = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
         std::str::from_utf8(&buf[..nul]).ok().map(str::to_owned)
-    }
-    #[cfg(windows)]
-    {
-        std::env::var("COMPUTERNAME").ok()
     }
 }
 
@@ -661,27 +650,6 @@ fn cached_host_label(username: Option<&str>) -> Option<String> {
     Some(LABEL.get_or_init(|| label).clone())
 }
 
-#[allow(clippy::needless_return)]
-fn get_cursor_coordinates(terminal: &dyn Terminal) -> Option<TerminalCursorCoordinates> {
-    cfg_if! {
-        if #[cfg(target_os = "windows")] {
-            use term::cast;
-
-            let coordinate = terminal.get_cursor_coordinate().ok()?;
-            let screen_size = terminal.get_screen_size().ok()?;
-            return Some(TerminalCursorCoordinates {
-                x: cast(coordinate.cols).ok()?,
-                y: cast(coordinate.rows).ok()?,
-                xpixel: cast(screen_size.xpixel).ok()?,
-                ypixel: cast(screen_size.ypixel).ok()?,
-            });
-        } else {
-            let _terminal = terminal;
-            return None;
-        }
-    }
-}
-
 /// Process titles from the pre hook are `zsh (fterm)`. Older and sibling PTYs
 /// also wrap shell names; matching must see the inner name.
 fn without_pty_wrapper_suffix(name: &str) -> &str {
@@ -751,11 +719,7 @@ fn autocomplete_enabled(env: &Env) -> bool {
 
 static AUTOCOMPLETE_ENABLED: LazyLock<bool> = LazyLock::new(|| autocomplete_enabled(&Env::new()));
 
-fn send_edit_buffer<T>(
-    term: &Term<T>,
-    sender: &RemoteSender,
-    cursor_coordinates: Option<TerminalCursorCoordinates>,
-) -> Result<()>
+fn send_edit_buffer<T>(term: &Term<T>, sender: &RemoteSender) -> Result<()>
 where
     T: EventListener,
 {
@@ -785,8 +749,7 @@ where
                     edit_buffer_context(term.shell_state(), include_environment)
                 };
 
-                let edit_buffer_hook =
-                    new_edit_buffer_hook(Some(context), edit_buffer.buffer, cursor_idx, 0, cursor_coordinates);
+                let edit_buffer_hook = new_edit_buffer_hook(Some(context), edit_buffer.buffer, cursor_idx, 0);
                 let message = hook_to_message(edit_buffer_hook);
 
                 trace!("Sending: {message:?}");
@@ -869,7 +832,6 @@ fn build_shell_command(command: Option<&[String]>) -> Result<CommandBuilder> {
     Ok(builder)
 }
 
-#[cfg(unix)]
 fn launch_shell(command: Option<&[String]>) -> Result<()> {
     let cmd = build_shell_command(command)?.as_command()?;
     let mut args: Vec<&OsStr> = std::vec![cmd.get_program()];
@@ -953,7 +915,6 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
     logger::stdio_debug_log(format!("pty name: {pty_name}"));
     logger::stdio_debug_log("Forking child shell process");
 
-    #[cfg(unix)]
     {
         let pid = nix::unistd::getpid();
         logger::stdio_debug_log(format!("Parent pid: {pid}"));
@@ -1009,7 +970,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
         let mut deferred_inserts = VecDeque::new();
 
         let mut stdout = DirectStdout(std::io::stdout());
-        let mut master = pty.master.get_async_master_pty()?;
+        let mut master = QueuedPty::new(pty.master.get_async_master_pty()?);
 
         let mut processor = Processor::new();
         let size = SizeInfo::new(pty_size.rows as usize, pty_size.cols as usize);
@@ -1021,9 +982,6 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
             fastab_settings::settings::get_bool_or("qterm.csi-u.enabled", false),
         );
         let mut term = alacritty_terminal::Term::new(size, event_sender, 1, session_id.clone());
-
-        #[cfg(target_os = "windows")]
-        term.set_windows_delay_end_prompt(true);
 
         let mut pty_read_buffer: Vec<u8> = vec![0; BUFFER_SIZE];
 
@@ -1037,10 +995,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
         let input_rx = terminal.read_input()?;
 
         let key_code_encode_mode = KeyCodeEncodeModes {
-            #[cfg(unix)]
             encoding: KeyboardEncoding::Xterm,
-            #[cfg(windows)]
-            encoding: KeyboardEncoding::Win32,
             application_cursor_keys: false,
             newline_mode: false,
         };
@@ -1064,7 +1019,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
             () => {
                 MainLoopControl {
                     remote_sender: &remote_sender,
-                    master: master.as_mut(),
+                    master: &mut master,
                     deferred_pty_input: &mut deferred_pty_input,
                     deferred_inserts: &mut deferred_inserts,
                     key_interceptor: &mut key_interceptor,
@@ -1092,14 +1047,21 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
 
             insertion_retry.update(INSERTION_LOCK.lock().unwrap().as_ref().map(|lock| lock.at));
             let sync_deadline = processor.sync_timeout().copied();
+            let accepts_input = master.has_room();
             let ready = select_main_loop_ready(
                 wait_for_pty_sync_timeout(sync_deadline),
                 remote_state_changes.changed(),
                 remote_sender.key_delivery_changed(),
                 (
                     main_loop_rx.recv_async(),
-                    input_rx.recv_async(),
-                    master.read(&mut pty_read_buffer),
+                    async {
+                        if accepts_input {
+                            input_rx.recv_async().await
+                        } else {
+                            std::future::pending().await
+                        }
+                    },
+                    master.next(&mut pty_read_buffer),
                     remote_receiver.recv_async(),
                     incoming_receiver.recv_async(),
                     async {
@@ -1118,8 +1080,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                     let mut control = main_loop_control!();
                     finish_pty_sync(&mut processor, &mut term, &local_events, &mut control).await?;
                     if can_send_edit_buffer(&term) {
-                        let cursor_coordinates = get_cursor_coordinates(&terminal);
-                        if let Err(err) = send_edit_buffer(&term, &remote_sender, cursor_coordinates) {
+                        if let Err(err) = send_edit_buffer(&term, &remote_sender) {
                             warn!("Failed to send edit buffer after synchronized output: {err}");
                         }
                     }
@@ -1129,7 +1090,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                     reconcile_remote_state(&remote_sender, &mut key_interceptor);
                     flush_settled_pty_input(
                         &remote_sender,
-                        master.as_mut(),
+                        &mut master,
                         &mut deferred_pty_input,
                         &mut deferred_inserts,
                         &mut key_interceptor,
@@ -1198,7 +1159,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                                                 }
                                                 flush_settled_pty_input(
                                                     &remote_sender,
-                                                    master.as_mut(),
+                                                    &mut master,
                                                     &mut deferred_pty_input,
                                                     &mut deferred_inserts,
                                                     &mut key_interceptor,
@@ -1311,7 +1272,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                             }
                             flush_settled_pty_input(
                                 &remote_sender,
-                                master.as_mut(),
+                                &mut master,
                                 &mut deferred_pty_input,
                                 &mut deferred_inserts,
                                 &mut key_interceptor,
@@ -1321,25 +1282,27 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                             if input_res.is_err() {
                                 finish_pty_input(
                                     &remote_sender,
-                                    master.as_mut(),
+                                    &mut master,
                                     &mut deferred_pty_input,
                                     &mut deferred_inserts,
                                     &mut key_interceptor,
                                     bracketed_paste_enabled(&term),
                                 )
                                 .await?;
+                                master.finish_input(FINISH_INPUT_LIMIT).await;
                             }
                         },
                         Err(_) => {
                             finish_pty_input(
                                 &remote_sender,
-                                master.as_mut(),
+                                &mut master,
                                 &mut deferred_pty_input,
                                 &mut deferred_inserts,
                                 &mut key_interceptor,
                                 bracketed_paste_enabled(&term),
                             )
                             .await?;
+                            master.finish_input(FINISH_INPUT_LIMIT).await;
                             break 'select_loop Ok(());
                         },
                     };
@@ -1349,11 +1312,12 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                     #[cfg(feature = "profiling_early_exit")]
                     break 'select_loop Ok(());
                     match res {
-                        Ok(0) => {
+                        Ok(PtyEvent::InputWritten) => Ok(()),
+                        Ok(PtyEvent::Output(0)) => {
                             trace!("EOF from master");
                             break 'select_loop Ok(());
                         },
-                        Ok(size) => {
+                        Ok(PtyEvent::Output(size)) => {
                             trace!("Read {size} bytes from master");
 
                             let mut control = main_loop_control!();
@@ -1367,8 +1331,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                             .await?;
 
                             if can_send_edit_buffer(&term) {
-                                let cursor_coordinates = get_cursor_coordinates(&terminal);
-                                if let Err(err) = send_edit_buffer(&term, &remote_sender, cursor_coordinates) {
+                                if let Err(err) = send_edit_buffer(&term, &remote_sender) {
                                     warn!("Failed to send edit buffer: {err}");
                                 }
                             }
@@ -1454,8 +1417,7 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
                     reconcile_remote_state(&remote_sender, &mut key_interceptor);
                     let send_eb = INSERTION_LOCK.lock().unwrap().is_some();
                     if send_eb && can_send_edit_buffer(&term) {
-                        let cursor_coordinates = get_cursor_coordinates(&terminal);
-                        if let Err(err) = send_edit_buffer(&term, &remote_sender, cursor_coordinates) {
+                        if let Err(err) = send_edit_buffer(&term, &remote_sender) {
                             warn!(%err, "Failed to send edit buffer");
                         }
                     }
@@ -1485,8 +1447,6 @@ fn figterm_main(command: Option<&[String]>) -> Result<()> {
     runtime.shutdown_background();
 
     // attempt cleanup
-    #[cfg(target_os = "linux")]
-    cleanup::cleanup()?;
 
     runtime_result
 }
@@ -1518,7 +1478,6 @@ fn main() {
             // capture_anyhow(&err);
 
             // Fallback to normal shell
-            #[cfg(unix)]
             if let Err(err) = launch_shell(command) {
                 // capture_anyhow(&err);
                 logger::stdio_debug_log(err.to_string());
@@ -1531,7 +1490,6 @@ fn main() {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     mod resource_regressions {
         use std::future::Future;
         use std::task::Poll;
@@ -1555,6 +1513,10 @@ mod tests {
 
             async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
                 self.0.write(buf).await
+            }
+
+            async fn read_or_write(&mut self, _: &mut [u8], _: &[u8]) -> std::io::Result<crate::pty::PtyTransfer> {
+                unreachable!("these tests write directly")
             }
 
             fn resize(&self, _: PtySize) -> Result<()> {
@@ -2106,7 +2068,7 @@ mod tests {
                     })
                     .unwrap();
                 let (socket, mut peer) = UnixStream::pair().unwrap();
-                let mut master: Box<dyn AsyncMasterPty + Send + Sync> = Box::new(SocketMaster(socket));
+                let mut master = SocketMaster(socket);
                 let mut buffer = [0; 16];
                 let mut deferred = BytesMut::from(b"ordinary".as_slice());
                 let mut inserts = VecDeque::new();
@@ -2122,7 +2084,7 @@ mod tests {
                         (
                             std::future::pending(),
                             std::future::pending(),
-                            master.read(&mut buffer),
+                            async { master.read(&mut buffer).await.map(PtyEvent::Output) },
                             remotes.recv_async(),
                             std::future::pending(),
                             std::future::pending(),
@@ -2135,7 +2097,7 @@ mod tests {
                             reconcile_remote_state(&sender, &mut interceptor);
                             flush_settled_pty_input(
                                 &sender,
-                                master.as_mut(),
+                                &mut master,
                                 &mut deferred,
                                 &mut inserts,
                                 &mut interceptor,
@@ -2203,7 +2165,7 @@ mod tests {
                         (
                             std::future::pending(),
                             std::future::pending(),
-                            master.read(&mut buffer),
+                            async { master.read(&mut buffer).await.map(PtyEvent::Output) },
                             std::future::pending(),
                             std::future::pending(),
                             std::future::pending(),
@@ -2212,7 +2174,7 @@ mod tests {
                     )
                     .await;
                     match ready {
-                        MainLoopReady::Pty(Ok(size)) if size > 0 => {
+                        MainLoopReady::Pty(Ok(PtyEvent::Output(size))) if size > 0 => {
                             let mut control = MainLoopControl {
                                 remote_sender: &sender,
                                 master: &mut master,

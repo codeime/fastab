@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 use std::{fmt, str};
 
-use cfg_if::cfg_if;
-
-#[cfg(target_os = "macos")]
 mod macos;
 // #[cfg(target_os = "macos")]
 // pub use macos::*;
@@ -39,25 +36,19 @@ macro_rules! pid_decl {
     };
 }
 
-cfg_if! {
-    if #[cfg(unix)] {
-        use nix::libc::pid_t;
+use nix::libc::pid_t;
 
-        pid_decl!(pid_t);
+pid_decl!(pid_t);
 
-        impl From<nix::unistd::Pid> for Pid {
-            fn from(pid: nix::unistd::Pid) -> Self {
-                Pid(pid.as_raw())
-            }
-        }
+impl From<nix::unistd::Pid> for Pid {
+    fn from(pid: nix::unistd::Pid) -> Self {
+        Pid(pid.as_raw())
+    }
+}
 
-        impl From<Pid> for nix::unistd::Pid {
-            fn from(pid: Pid) -> Self {
-                nix::unistd::Pid::from_raw(pid.0)
-            }
-        }
-    } else if #[cfg(windows)] {
-        pid_decl!(u32);
+impl From<Pid> for nix::unistd::Pid {
+    fn from(pid: Pid) -> Self {
+        nix::unistd::Pid::from_raw(pid.0)
     }
 }
 

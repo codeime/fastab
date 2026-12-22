@@ -75,7 +75,6 @@ impl Trimmer {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn relieve() {
     unsafe extern "C" {
         /// `<malloc/malloc.h>`. A null zone means every registered zone; a zero
@@ -87,9 +86,6 @@ fn relieve() {
     let released = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     tracing::debug!(released, "Returned free heap pages to the system");
 }
-
-#[cfg(not(target_os = "macos"))]
-fn relieve() {}
 
 #[cfg(test)]
 mod tests {

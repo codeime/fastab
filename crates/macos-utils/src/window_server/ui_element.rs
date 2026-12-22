@@ -343,11 +343,6 @@ impl UIElement {
         tree.push(self.clone());
         Ok(tree)
     }
-
-    pub fn window_info(&self, _all_windows: bool) -> Option<CGWindowInfo> {
-        let window_id = unsafe { self.get_window_id() }.ok()?;
-        window_info_for_id(window_id)
-    }
 }
 
 /// Fetches WindowServer bounds, owner PID, and layer for a single `window_id`

@@ -71,11 +71,6 @@ pub fn current_terminal() -> Option<&'static Terminal> {
         .as_ref()
 }
 
-pub fn current_terminal_version() -> Option<&'static str> {
-    static CURRENT_TERMINAL_VERSION: OnceLock<Option<String>> = OnceLock::new();
-    CURRENT_TERMINAL_VERSION.get_or_init(Terminal::version).as_deref()
-}
-
 /// Checks if the current process is inside of one of the pseudoterminals listed under
 /// [`SPECIAL_TERMINALS`], returning the terminal if true.
 pub fn in_special_terminal(ctx: &Context) -> Option<Terminal> {
@@ -256,7 +251,6 @@ impl Terminal {
     pub fn parent_terminal(ctx: &Context) -> Option<Self> {
         let env = ctx.env();
 
-        #[cfg(target_os = "macos")]
         {
             if let Ok(bundle_id) = env.get("__CFBundleIdentifier") {
                 if let Some(term) = Self::from_bundle_id(bundle_id) {
@@ -626,44 +620,6 @@ impl Terminal {
         }
     }
 
-    /// Returns the "Class" part of the WM_CLASS property.
-    pub fn wm_class(&self) -> Option<&'static str> {
-        match self {
-            Terminal::VSCode => Some("Code"),
-            Terminal::VSCodeInsiders => Some("Vscode-insiders"),
-            Terminal::GnomeConsole => Some("Kgx"),
-            Terminal::GnomeTerminal => Some("Gnome-terminal"),
-            Terminal::Guake => Some("Guake"),
-            Terminal::Hyper => Some("Hyper"),
-            Terminal::Konsole => Some("konsole"),
-            Terminal::Tilix => Some("Tilix"),
-            Terminal::Alacritty => Some("Alacritty"),
-            Terminal::Kitty => Some("kitty"),
-            Terminal::XfceTerminal => Some("Xfce4-terminal"),
-            Terminal::Terminator => Some("Terminator"),
-            Terminal::Terminology => Some("terminology"),
-            Terminal::WezTerm => Some("org.wezfurlong.wezterm"),
-            Terminal::Tabby => Some("tabby"),
-            Terminal::IntelliJ(Some(IntelliJVariant::IdeaCE)) => Some("jetbrains-idea-ce"),
-            _ => None,
-        }
-    }
-
-    /// Returns the "Instance" part of the WM_CLASS property.
-    pub fn wm_class_instance(&self) -> Option<&'static str> {
-        match self {
-            Terminal::GnomeConsole => Some("org.gnome.Console"),
-            Terminal::GnomeTerminal => Some("gnome-terminal-server"),
-            Terminal::Guake => Some("guake"),
-            Terminal::Hyper => Some("hyper"),
-            Terminal::Terminator => Some("terminator"),
-            Terminal::Tilix => Some("tilix"),
-            // Many terminals seem to use the same name for both, falling back to Class name
-            // as a default.
-            _ => self.wm_class(),
-        }
-    }
-
     pub fn is_jetbrains_terminal() -> bool {
         // Handles all official JetBrain IDEs + Android Studio
         match std::env::var("TERMINAL_EMULATOR") {
@@ -693,13 +649,6 @@ impl Terminal {
         )
     }
 
-    pub fn positioning_kind(&self) -> PositioningKind {
-        match self {
-            Terminal::Konsole => PositioningKind::Logical,
-            _ => PositioningKind::Physical,
-        }
-    }
-
     /// Other pseudoterminal that we want to launch within
     pub fn is_special(&self) -> bool {
         matches!(
@@ -714,12 +663,6 @@ impl Terminal {
             _ => None,
         }
     }
-}
-
-#[derive(Debug)]
-pub enum PositioningKind {
-    Logical,
-    Physical,
 }
 
 macro_rules! intellij_variants {
@@ -884,17 +827,6 @@ intellij_variants! {
         name: "Android Studio",
         bundle: "com.google.android.studio"
     },
-}
-
-impl IntelliJVariant {
-    pub fn from_product_code(from: &str) -> Option<Self> {
-        Some(match from {
-            "IU" => IntelliJVariant::IdeaUltimate,
-            "IC" => IntelliJVariant::IdeaCE,
-            "PC" => IntelliJVariant::PyCharmCE,
-            _ => return None,
-        })
-    }
 }
 
 #[cfg(test)]

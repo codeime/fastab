@@ -500,7 +500,6 @@ mod tests {
         assert!(bmp_private_use.as_bytes() < supplementary.as_bytes());
     }
 
-    #[cfg(unix)]
     #[test]
     fn snapshot_pair_digest_reuses_the_captured_file_hashes() {
         let (root, _source, ir) = make_pair();
@@ -532,7 +531,6 @@ mod tests {
         verify_pair(Some(&root.join("source")), &root.join("specs-ir")).expect("compiler-generated pair");
     }
 
-    #[cfg(unix)]
     #[test]
     fn symlink_in_a_marked_tree_is_rejected() {
         let (_root, source, ir) = make_pair();

@@ -50,26 +50,14 @@ struct BlockCatalog {
 
 /// Built once per snapshot generation and kept by the snapshot, so the
 /// engine's idle reset of this owner costs a block read, not a rescan.
-#[cfg(unix)]
 struct IndexedSidecar {
     file: crate::snapshot::PinnedFile,
     index: TypedHookCatalogIndex,
 }
 
-#[cfg(not(unix))]
-struct IndexedSidecar {
-    index: TypedHookCatalogIndex,
-}
-
 impl IndexedSidecar {
-    #[cfg(unix)]
     fn is_intact(&self) -> bool {
         self.file.is_intact()
-    }
-
-    #[cfg(not(unix))]
-    fn is_intact(&self) -> bool {
-        true
     }
 }
 
@@ -79,7 +67,6 @@ impl BlockCatalog {
         self.blocks[position].get_or_init(|| self.load(position)).as_ref()
     }
 
-    #[cfg(unix)]
     fn load(&self, position: usize) -> Option<RuntimeTypedHookCatalog> {
         let (hooks, adapters) = self.sidecar.index.ranges(position);
         let read = |range: Option<std::ops::Range<usize>>| match range {
@@ -103,11 +90,6 @@ impl BlockCatalog {
                 None
             },
         }
-    }
-
-    #[cfg(not(unix))]
-    fn load(&self, _position: usize) -> Option<RuntimeTypedHookCatalog> {
-        None
     }
 
     fn descriptor_counts(&self) -> (usize, usize) {
@@ -139,7 +121,6 @@ impl CatalogView {
 
 /// The generation's block index over `typed-hooks.json`, if it has one. The
 /// build reads the file again through a descriptor it keeps.
-#[cfg(unix)]
 fn indexed_sidecar(snapshot: &DirectorySnapshot) -> Option<Arc<IndexedSidecar>> {
     let path = Path::new(TYPED_HOOKS_FILE);
     if !snapshot.is_file(path) {
@@ -159,11 +140,6 @@ fn indexed_sidecar(snapshot: &DirectorySnapshot) -> Option<Arc<IndexedSidecar>> 
             },
         }
     })
-}
-
-#[cfg(not(unix))]
-fn indexed_sidecar(_snapshot: &DirectorySnapshot) -> Option<Arc<IndexedSidecar>> {
-    None
 }
 
 struct NativeHookSource {

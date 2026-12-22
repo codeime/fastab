@@ -1441,7 +1441,6 @@ mod tests {
         assert!(engine.diagnostics().hook_catalog.loaded);
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_ownerless_generation_rebind_also_schedules_catalog_release() {
         let root = tempfile::tempdir().unwrap();
@@ -1473,7 +1472,6 @@ mod tests {
         assert!(!engine.diagnostics().hook_catalog.load_attempted);
     }
 
-    #[cfg(unix)]
     #[test]
     fn hook_diagnostics_survive_clear_failure_and_generation_rebind() {
         use crate::ir::Spec;
@@ -1519,7 +1517,6 @@ mod tests {
         assert_preserved(&engine, &cache, 3);
     }
 
-    #[cfg(unix)]
     #[test]
     fn engine_rejects_cross_generation_lazy_reads_and_rebinds_after_publish() {
         fn write_generation(dir: &std::path::Path, child_description: &str, hook_name: &str) {
@@ -1629,7 +1626,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn identical_file_content_can_be_read_across_a_generation_replacement() {
         let root = tempfile::tempdir().unwrap();
@@ -2204,7 +2200,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("fakecobra");
         std::fs::write(&bin, "#!/bin/sh\nprintf 'alpha\\tfirst\\nalpaca\\n:4\\n'\n").unwrap();
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();

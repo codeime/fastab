@@ -3,7 +3,6 @@ use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use cfg_if::cfg_if;
 use clap::ValueEnum;
 use fastab_os_shim::Env;
 use fastab_util::{CLI_BINARY_NAME, INTEGRATION_MARKER_NAME, PTY_BINARY_NAME, Shell, directories};
@@ -331,7 +330,6 @@ impl ShellScriptShellIntegration {
         FileIntegration {
             path: self.path.clone(),
             contents: self.get_contents(),
-            #[cfg(unix)]
             mode: None,
         }
     }
@@ -348,47 +346,27 @@ impl ShellScriptShellIntegration {
             Some(name) => format!(" --rcfile {name}"),
             None => "".into(),
         };
-        cfg_if!(
-            if #[cfg(target_os = "macos")] {
-                // The pre run usually hands over the post script already; the
-                // CLI only runs again when it did not (an older pre, or an
-                // input method prompt that the post run has to count).
-                // Skip launching `ftab` completely in pure shell for non-interactive
-                // shells and when the desktop app is not running (no `desktop.running`
-                // marker and no remote/force env vars). Keep each shim on one line so
-                // `is_fastab_shell_line` matches the whole statement during uninstall.
-                let handoff = post_handoff_variable(prefix);
-                let active_posix = "[[ $- == *i* && ( -e \"$HOME/Library/Application Support/fastab/desktop.running\" || -n \"${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}\" ) ]]";
-                return match (self.shell, when) {
-                    (Shell::Bash | Shell::Zsh, When::Pre) => format!("{active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ] && eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\""),
-                    (Shell::Bash | Shell::Zsh, When::Post) => format!("if [ -n \"${{{handoff}+x}}\" ]; then eval \"${handoff}\"; unset {handoff}; elif {active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ]; then eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\"; fi"),
-                    (Shell::Fish, _) => format!("status is-interactive; and test -x ~/.local/bin/{CLI_BINARY_NAME}; and begin; test -e \"$HOME/Library/Application Support/fastab/desktop.running\"; or test -n \"$Q_FORCE_FIGTERM_LAUNCH$SSH_CONNECTION$SSH_CLIENT$SSH_TTY$Q_SET_PARENT$Q_PARENT\"; end; and eval (~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile} | string split0)"),
-                    (Shell::Nu, _) => "".into(),
-                }
-            } else {
-                let add_to_path_line = match self.shell {
-                    Shell::Bash | Shell::Zsh => indoc::indoc! {r#"
-                        _Q_LOCAL_BIN="$HOME/.local/bin"
-                        [[ ":$PATH:" != *":$_Q_LOCAL_BIN:"* ]] && PATH="${PATH:+"$PATH:"}$_Q_LOCAL_BIN"
-                        unset _Q_LOCAL_BIN
-                    "#},
-                    Shell::Fish => "contains $HOME/.local/bin $PATH; or set -a PATH $HOME/.local/bin",
-                    Shell::Nu => "",
-                };
-
-                let source_line = match self.shell {
-                    Shell::Fish => format!("command -qv {CLI_BINARY_NAME}; and eval ({CLI_BINARY_NAME} init {shell} {when}{rcfile} | string split0)"),
-                    Shell::Bash | Shell::Zsh => {
-                        // Check that the current shell is bash
-                        let bash_pre = if self.shell.is_bash() { "[ -n \"$BASH_VERSION\" ] && " } else { "" };
-                        format!("{bash_pre}command -v {CLI_BINARY_NAME} >/dev/null 2>&1 && eval \"$({CLI_BINARY_NAME} init {shell} {when}{rcfile})\"")
-                    }
-                    Shell::Nu => "".into(),
-                };
-
-                return format!("{add_to_path_line}\n{source_line}\n");
-            }
-        );
+        // The pre run usually hands over the post script already; the
+        // CLI only runs again when it did not (an older pre, or an
+        // input method prompt that the post run has to count).
+        // Skip launching `ftab` completely in pure shell for non-interactive
+        // shells and when the desktop app is not running (no `desktop.running`
+        // marker and no remote/force env vars). Keep each shim on one line so
+        // `is_fastab_shell_line` matches the whole statement during uninstall.
+        let handoff = post_handoff_variable(prefix);
+        let active_posix = "[[ $- == *i* && ( -e \"$HOME/Library/Application Support/fastab/desktop.running\" || -n \"${Q_FORCE_FIGTERM_LAUNCH:-}${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}${Q_SET_PARENT:-}${Q_PARENT:-}\" ) ]]";
+        match (self.shell, when) {
+            (Shell::Bash | Shell::Zsh, When::Pre) => format!(
+                "{active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ] && eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\""
+            ),
+            (Shell::Bash | Shell::Zsh, When::Post) => format!(
+                "if [ -n \"${{{handoff}+x}}\" ]; then eval \"${handoff}\"; unset {handoff}; elif {active_posix} && [ -x ~/.local/bin/{CLI_BINARY_NAME} ]; then eval \"$(~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile})\"; fi"
+            ),
+            (Shell::Fish, _) => format!(
+                "status is-interactive; and test -x ~/.local/bin/{CLI_BINARY_NAME}; and begin; test -e \"$HOME/Library/Application Support/fastab/desktop.running\"; or test -n \"$Q_FORCE_FIGTERM_LAUNCH$SSH_CONNECTION$SSH_CLIENT$SSH_TTY$Q_SET_PARENT$Q_PARENT\"; end; and eval (~/.local/bin/{CLI_BINARY_NAME} init {shell} {when}{rcfile} | string split0)"
+            ),
+            (Shell::Nu, _) => "".into(),
+        }
     }
 }
 
@@ -1824,35 +1802,5 @@ eval "$(ec init zsh pre --rcfile zshrc)""#,
             integration.matches_text(&filter_like_is_installed(&contents), When::Post),
             Err(Error::ImproperInstallation(_))
         ));
-    }
-
-    #[cfg(target_os = "linux")]
-    fn all_dotfile_shell_integrations() -> Vec<ShellScriptShellIntegration> {
-        Shell::all()
-            .iter()
-            .flat_map(|shell| shell.get_script_integrations().unwrap())
-            .collect()
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn dotfile_shell_integrations_snapshot() {
-        for integration in all_dotfile_shell_integrations() {
-            let integration_name = format!(
-                "{} {}",
-                integration.describe(),
-                integration.path.file_name().unwrap().to_str().unwrap()
-            )
-            .replace(' ', "_");
-            insta::assert_snapshot!(integration_name, integration.get_contents());
-        }
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn dotfile_shell_integrations_shellcheck() {
-        for integration in all_dotfile_shell_integrations() {
-            run_shellcheck(integration.get_contents());
-        }
     }
 }

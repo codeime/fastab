@@ -28,7 +28,7 @@ use eyre::{Result, WrapErr, bail};
 use fastab_ipc::local::open_ui_element;
 use fastab_log::{LogArgs, initialize_logging};
 use fastab_proto::local::UiElement;
-use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME, directories, manifest, system_info};
+use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME, directories, system_info};
 use serde::Serialize;
 use tracing::{Level, debug};
 
@@ -243,12 +243,12 @@ impl Cli {
 }
 
 async fn launch_dashboard(help_fallback: bool) -> Result<ExitCode> {
-    if manifest::is_minimal() || system_info::is_remote() {
+    if system_info::is_remote() {
         if help_fallback {
             Cli::command().print_help()?;
             return Ok(ExitCode::SUCCESS);
         } else {
-            bail!("Opening Settings is not supported in minimal mode");
+            bail!("Opening Settings is not supported from a remote session");
         }
     }
 
@@ -336,7 +336,6 @@ mod test {
 
     /// This test validates that the internal input method installation command maintains the same
     /// CLI facing definition
-    #[cfg(target_os = "macos")]
     #[test]
     fn test_input_method_installation() {
         use internal::InternalSubcommand;

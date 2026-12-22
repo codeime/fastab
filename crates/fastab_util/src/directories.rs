@@ -3,15 +3,12 @@ use std::fmt::Display;
 use std::path::PathBuf;
 
 use camino::Utf8PathBuf;
-use fastab_os_shim::{Context, EnvProvider, FsProvider, Os, PlatformProvider, Shim};
+use fastab_os_shim::{Context, EnvProvider, FsProvider, Os, PlatformProvider};
 use thiserror::Error;
 use time::OffsetDateTime;
 
-#[cfg(unix)]
 use crate::RUNTIME_DIR_NAME;
 use crate::env_var::{Q_BUNDLE_METADATA_PATH, Q_PARENT};
-#[cfg(target_os = "linux")]
-use crate::linux::PACKAGE_NAME;
 use crate::system_info::{in_cloudshell, is_remote};
 use crate::{BACKUP_DIR_NAME, DATA_DIR_NAME, TAURI_PRODUCT_NAME};
 
@@ -52,8 +49,6 @@ pub enum DirectoryError {
     IntoString(#[from] std::ffi::IntoStringError),
     #[error("{Q_PARENT} env variable not set")]
     QParentNotSet,
-    #[error("must be ran from an appimage executable")]
-    NotAppImage,
 }
 
 type Result<T, E = DirectoryError> = std::result::Result<T, E>;
@@ -67,38 +62,11 @@ pub fn home_dir() -> Result<PathBuf> {
     dirs::home_dir().ok_or(DirectoryError::NoHomeDirectory)
 }
 
-pub fn home_dir_ctx<Ctx: FsProvider + EnvProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    if ctx.env().is_real() {
-        home_dir()
-    } else {
-        ctx.env()
-            .get("HOME")
-            .map_err(|_err| DirectoryError::NoHomeDirectory)
-            .and_then(|h| {
-                if h.is_empty() {
-                    Err(DirectoryError::NoHomeDirectory)
-                } else {
-                    Ok(h)
-                }
-            })
-            .map(PathBuf::from)
-            .map(|p| ctx.fs().chroot_path(p))
-    }
-}
-
 /// The directory of the users `$HOME/.local/bin` directory
 ///
 /// MacOS and Linux path: `$HOME/.local/bin``
-#[cfg(unix)]
 pub fn home_local_bin() -> Result<PathBuf> {
     let mut path = home_dir()?;
-    path.push(".local/bin");
-    Ok(path)
-}
-
-#[cfg(unix)]
-pub fn home_local_bin_ctx(ctx: &Context) -> Result<PathBuf> {
-    let mut path = home_dir_ctx(ctx)?;
     path.push(".local/bin");
     Ok(path)
 }
@@ -145,31 +113,6 @@ pub fn fig_data_dir_ctx(fs: &impl FsProvider) -> Result<PathBuf> {
     Ok(fs.fs().chroot_path(fig_data_dir()?))
 }
 
-/// The user's local data directory.
-///
-/// - Linux: `$XDG_DATA_HOME` or `$HOME/.local/share`
-/// - MacOS: `$HOME/Library/Application Support`
-/// - Windows: `%LOCALAPPDATA%`
-pub fn local_data_dir<Ctx: FsProvider + EnvProvider + PlatformProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    let env = ctx.env();
-    match ctx.platform().os() {
-        Os::Linux => {
-            if let Some(path) = env.get_os("XDG_DATA_HOME") {
-                return Ok(path.into());
-            }
-            Ok(home_dir_ctx(ctx)?.join(".local/share"))
-        },
-        Os::Mac => Ok(home_dir_ctx(ctx)?.join("Library/Application Support")),
-        Os::Windows => {
-            if let Some(path) = env.get_os("LOCALAPPDATA") {
-                return Ok(path.into());
-            }
-            Ok(home_dir_ctx(ctx)?.join("AppData").join("Local"))
-        },
-        os => Err(DirectoryError::UnsupportedOs(os)),
-    }
-}
-
 /// The q cache directory
 ///
 /// - Linux: `$XDG_CACHE_HOME/{data_dir}` or `$HOME/.cache/{data_dir}`
@@ -184,7 +127,6 @@ pub fn cache_dir() -> Result<PathBuf> {
 /// Get the macos tempdir from the `confstr` function
 ///
 /// See: <https://man7.org/linux/man-pages/man3/confstr.3.html>
-#[cfg(target_os = "macos")]
 fn macos_tempdir() -> Result<PathBuf> {
     let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, std::ptr::null::<i8>().cast_mut(), 0) };
     let mut buf: Vec<u8> = vec![0; len];
@@ -201,26 +143,14 @@ fn macos_tempdir() -> Result<PathBuf> {
 /// if this is not set such as on macOS it will fallback to TMPDIR which is secure on macOS
 /// On Windows, it uses the TEMP directory
 pub fn runtime_dir() -> Result<PathBuf> {
-    cfg_if::cfg_if! {
-        if #[cfg(unix)] {
-            let mut dir = dirs::runtime_dir();
-            dir = dir.or_else(|| std::env::var_os("TMPDIR").map(PathBuf::from));
+    let mut dir = dirs::runtime_dir();
+    dir = dir.or_else(|| std::env::var_os("TMPDIR").map(PathBuf::from));
 
-            cfg_if::cfg_if! {
-                if #[cfg(target_os = "macos")] {
-                    if dir.is_none() {
-                        dir = Some(macos_tempdir()?);
-                    }
-                } else {
-                    dir = dir.or_else(|| Some(std::env::temp_dir()));
-                }
-            }
-
-            dir.ok_or(DirectoryError::NoRuntimeDirectory)
-        } else if #[cfg(windows)] {
-            Ok(std::env::temp_dir())
-        }
+    if dir.is_none() {
+        dir = Some(macos_tempdir()?);
     }
+
+    dir.ok_or(DirectoryError::NoRuntimeDirectory)
 }
 
 /// The q sockets directory of the local q installation
@@ -229,13 +159,7 @@ pub fn runtime_dir() -> Result<PathBuf> {
 /// - MacOS: $TMPDIR/fastabrun
 /// - Windows: %TEMP%\{data_dir}\sockets
 pub fn sockets_dir() -> Result<PathBuf> {
-    cfg_if::cfg_if! {
-        if #[cfg(unix)] {
-            Ok(runtime_dir()?.join(RUNTIME_DIR_NAME))
-        } else if #[cfg(windows)] {
-            Ok(runtime_dir()?.join(DATA_DIR_NAME).join("sockets"))
-        }
-    }
+    Ok(runtime_dir()?.join(RUNTIME_DIR_NAME))
 }
 
 /// The directory on the host machine where socket files are stored
@@ -276,14 +200,8 @@ pub fn themes_dir(ctx: &Context) -> Result<PathBuf> {
 /// - MacOS: `$TMPDIR/logs`
 /// - Windows: `%TEMP%\{data_dir}\logs`
 pub fn logs_dir() -> Result<PathBuf> {
-    cfg_if::cfg_if! {
-        if #[cfg(unix)] {
-            use crate::CLI_BINARY_NAME;
-            Ok(runtime_dir()?.join(format!("{CLI_BINARY_NAME}log")))
-        } else if #[cfg(windows)] {
-            Ok(std::env::temp_dir().join(DATA_DIR_NAME).join("logs"))
-        }
-    }
+    use crate::CLI_BINARY_NAME;
+    Ok(runtime_dir()?.join(format!("{CLI_BINARY_NAME}log")))
 }
 
 /// The directory where fig places all data-sensitive backups
@@ -303,19 +221,6 @@ pub fn utc_backup_dir() -> Result<PathBuf> {
     ))?;
 
     Ok(backups_dir()?.join(now))
-}
-
-/// The directory to the directory containing config for the `/context` feature in `q chat`.
-pub fn chat_global_context_path<Ctx: FsProvider + EnvProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    Ok(home_dir_ctx(ctx)?
-        .join(".aws")
-        .join("amazonq")
-        .join("global_context.json"))
-}
-
-/// The directory to the directory containing config for the `/context` feature in `q chat`.
-pub fn chat_profiles_dir<Ctx: FsProvider + EnvProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    Ok(home_dir_ctx(ctx)?.join(".aws").join("amazonq").join("profiles"))
 }
 
 /// Marker file created while the desktop app is running so shell shims can
@@ -377,20 +282,10 @@ pub fn figterm_socket_path(session_id: impl Display) -> Result<PathBuf> {
 /// Dual-install: `Q_TERM` / `QTERM_SESSION_ID` are shared names. Doctor must
 /// not treat an `ecterm` socket under `ecrun` as a live Fastab PTY.
 pub fn previous_product_figterm_socket_path(session_id: impl Display) -> Result<PathBuf> {
-    cfg_if::cfg_if! {
-        if #[cfg(unix)] {
-            Ok(runtime_dir()?
-                .join(crate::PREVIOUS_PRODUCT_RUNTIME_DIR_NAME)
-                .join("t")
-                .join(format!("{session_id}.sock")))
-        } else if #[cfg(windows)] {
-            Ok(runtime_dir()
-                ?.join("easy-complete")
-                .join("sockets")
-                .join("t")
-                .join(format!("{session_id}.sock")))
-        }
-    }
+    Ok(runtime_dir()?
+        .join(crate::PREVIOUS_PRODUCT_RUNTIME_DIR_NAME)
+        .join("t")
+        .join(format!("{session_id}.sock")))
 }
 
 /// The path to the resources directory
@@ -399,15 +294,7 @@ pub fn previous_product_figterm_socket_path(session_id: impl Display) -> Result<
 /// - Linux: "/usr/share/fig"
 /// - Windows: "%LOCALAPPDATA%\{data_dir}\resources"
 pub fn resources_path() -> Result<PathBuf> {
-    cfg_if::cfg_if! {
-        if #[cfg(all(unix, not(target_os = "macos")))] {
-            Ok(std::path::Path::new("/usr/share").join(PACKAGE_NAME))
-        } else if #[cfg(target_os = "macos")] {
-            Ok(crate::app_bundle_path().join(crate::macos::BUNDLE_CONTENTS_RESOURCE_PATH))
-        } else if #[cfg(windows)] {
-            Ok(fig_data_dir()?.join("resources"))
-        }
-    }
+    Ok(crate::app_bundle_path().join(crate::macos::BUNDLE_CONTENTS_RESOURCE_PATH))
 }
 
 pub fn resources_path_ctx<Ctx: EnvProvider + PlatformProvider>(ctx: &Ctx) -> Result<PathBuf> {
@@ -435,13 +322,7 @@ pub fn resources_path_ctx<Ctx: EnvProvider + PlatformProvider>(ctx: &Ctx) -> Res
 /// - Linux: "/usr/share/fig/manifest.json"
 /// - Windows: "%LOCALAPPDATA%\{data_dir}\resources\bin\manifest.json"
 pub fn manifest_path() -> Result<PathBuf> {
-    cfg_if::cfg_if! {
-        if #[cfg(unix)] {
-            Ok(resources_path()?.join("manifest.json"))
-        } else if #[cfg(target_os = "windows")] {
-            Ok(resources_path()?.join("bin").join("manifest.json"))
-        }
-    }
+    Ok(resources_path()?.join("manifest.json"))
 }
 
 /// The path to the metadata.json file included with a Linux desktop bundle.
@@ -474,71 +355,7 @@ pub fn update_lock_path(ctx: &impl FsProvider) -> Result<PathBuf> {
     Ok(fig_data_dir_ctx(ctx)?.join("update.lock"))
 }
 
-/// The path to the .zip bundle containing the GNOME Shell Extension identified by
-/// `extension_uuid`.
-pub fn bundled_gnome_extension_zip_path<Ctx: EnvProvider + PlatformProvider>(
-    ctx: &Ctx,
-    extension_uuid: &str,
-) -> Result<PathBuf> {
-    let os = ctx.platform().os();
-    if os != Os::Linux {
-        return Err(DirectoryError::UnsupportedOs(os));
-    }
-    Ok(resources_path_ctx(ctx)?
-        .join(extension_uuid)
-        .join(format!("{}.zip", extension_uuid)))
-}
-
-/// The path to the text file containing the version of the bundled GNOME Shell Extension.
-/// identified by `extension_uuid`.
-pub fn bundled_gnome_extension_version_path<Ctx: EnvProvider + PlatformProvider>(
-    ctx: &Ctx,
-    extension_uuid: &str,
-) -> Result<PathBuf> {
-    let os = ctx.platform().os();
-    if os != Os::Linux {
-        return Err(DirectoryError::UnsupportedOs(os));
-    }
-    Ok(resources_path_ctx(ctx)?
-        .join(extension_uuid)
-        .join(format!("{}.version.txt", extension_uuid)))
-}
-
-/// The path to the desktop entry bundled with the AppImage.
-///
-/// Only applicable to the desktop app binary when ran as an AppImage.
-pub fn appimage_desktop_entry_path<Ctx: EnvProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    if !ctx.env().in_appimage() {
-        return Err(DirectoryError::NotAppImage);
-    }
-    Ok(ctx.env().current_dir()?.join("share/applications/q-desktop.desktop"))
-}
-
-/// The path to the icon bundled with the AppImage to be used for the desktop entry file.
-///
-/// Only applicable to the desktop app binary when ran as an AppImage.
-pub fn appimage_desktop_entry_icon_path<Ctx: EnvProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    if !ctx.env().in_appimage() {
-        return Err(DirectoryError::NotAppImage);
-    }
-    Ok(ctx
-        .env()
-        .current_dir()?
-        .join("share/icons/hicolor/128x128/apps/q-desktop.png"))
-}
-
-/// The path to the data directory auto-created by the Linux windowing application.
-#[cfg(target_os = "linux")]
-pub fn local_webview_data_dir<Ctx: FsProvider + EnvProvider + PlatformProvider>(ctx: &Ctx) -> Result<PathBuf> {
-    let os = ctx.platform().os();
-    if os != Os::Linux {
-        return Err(DirectoryError::UnsupportedOs(os));
-    }
-    Ok(local_data_dir(ctx)?.join(crate::consts::linux::DESKTOP_APP_WM_CLASS))
-}
-
 utf8_dir!(home_dir);
-#[cfg(unix)]
 utf8_dir!(home_local_bin);
 utf8_dir!(fig_data_dir);
 utf8_dir!(sockets_dir);
@@ -557,7 +374,6 @@ mod linux_tests {
     fn all_paths() {
         let ctx = Context::new();
         assert!(home_dir().is_ok());
-        #[cfg(unix)]
         assert!(home_local_bin().is_ok());
         assert!(fig_data_dir().is_ok());
         assert!(sockets_dir().is_ok());
@@ -593,25 +409,11 @@ mod tests {
     /// own otherwise we will set permissions of directories we shouldn't
     #[test]
     fn test_socket_paths() {
-        #[cfg(unix)]
         assert_eq!(
             host_sockets_dir().unwrap().file_name().unwrap().to_str().unwrap(),
             format!("fastabrun")
         );
 
-        #[cfg(windows)]
-        assert_eq!(
-            host_sockets_dir().unwrap().file_name().unwrap().to_str().unwrap(),
-            format!("sockets")
-        );
-
-        #[cfg(unix)]
-        assert_eq!(
-            figterm_socket_path("").unwrap().parent().unwrap().file_name().unwrap(),
-            "t"
-        );
-
-        #[cfg(windows)]
         assert_eq!(
             figterm_socket_path("").unwrap().parent().unwrap().file_name().unwrap(),
             "t"
@@ -629,23 +431,16 @@ mod tests {
 
     macro_rules! macos {
         ($value:expr, @$snapshot:literal) => {
-            #[cfg(target_os = "macos")]
             assert_directory!($value, @$snapshot)
         };
     }
 
     macro_rules! linux {
-        ($value:expr, @$snapshot:literal) => {
-            #[cfg(target_os = "linux")]
-            assert_directory!($value, @$snapshot)
-        };
+        ($value:expr, @$snapshot:literal) => {};
     }
 
     macro_rules! windows {
-        ($value:expr, @$snapshot:literal) => {
-            #[cfg(target_os = "windows")]
-            assert_directory!($value, @$snapshot)
-        };
+        ($value:expr, @$snapshot:literal) => {};
     }
 
     fn sanitized_directory_path(path: Result<PathBuf>) -> String {
@@ -665,7 +460,6 @@ mod tests {
             path = path.replace(tmpdir, "$TMPDIR");
         }
 
-        #[cfg(target_os = "macos")]
         {
             if let Ok(tmpdir) = macos_tempdir() {
                 let tmpdir = tmpdir.to_str().unwrap();
@@ -679,20 +473,11 @@ mod tests {
             path = path.replace(xdg_runtime_dir, "$XDG_RUNTIME_DIR");
         }
 
-        #[cfg(target_os = "linux")]
-        {
-            path = path.replace("/tmp", "$TMPDIR");
-        }
-
         path
     }
 
-    #[cfg(unix)]
     #[test]
     fn snapshot_home_local_bin() {
-        #[cfg(target_os = "linux")]
-        linux!(home_local_bin(), @"$HOME/.local/bin");
-        #[cfg(target_os = "macos")]
         macos!(home_local_bin(), @"$HOME/.local/bin");
     }
 
@@ -788,7 +573,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn socket_path_length() {
         use std::os::unix::ffi::OsStrExt;
         /// Sockets are bounded at 100 bytes, why, because legacy compat
@@ -809,7 +593,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
     fn macos_tempdir_test() {
         let tmpdir = macos_tempdir().unwrap();
         println!("{:?}", tmpdir);

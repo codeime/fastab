@@ -7,7 +7,7 @@ use fastab_ipc::local::open_ui_element;
 use fastab_os_shim::Os;
 use fastab_proto::local::UiElement;
 use fastab_settings::JsonStore;
-use fastab_util::{CLI_BINARY_NAME, directories, manifest, system_info};
+use fastab_util::{CLI_BINARY_NAME, directories, system_info};
 use globset::Glob;
 use serde_json::json;
 
@@ -153,7 +153,7 @@ impl SettingsArgs {
                         ));
                     }
 
-                    if manifest::is_minimal() || system_info::is_remote() {
+                    if system_info::is_remote() {
                         Cli::parse_from([CLI_BINARY_NAME, "settings", "--help"]);
                         return Ok(ExitCode::SUCCESS);
                     }

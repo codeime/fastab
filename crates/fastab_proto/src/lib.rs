@@ -303,7 +303,7 @@ mod tests {
             osc_lock: Some(true),
             alias: Some("alias abc='abc d'\n".into()),
         };
-        let hook = hooks::new_edit_buffer_hook(Some(ctx), "test", 2, 3, None);
+        let hook = hooks::new_edit_buffer_hook(Some(ctx), "test", 2, 3);
         hooks::hook_to_message(hook)
     }
 

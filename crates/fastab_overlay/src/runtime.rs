@@ -49,7 +49,6 @@ impl App {
     }
 
     /// The application's own instance, driven by the main dispatch queue.
-    #[cfg(target_os = "macos")]
     pub(crate) fn on_main_queue() -> Rc<RefCell<Self>> {
         Self::create(Executor(Arc::new(MainQueue)), true)
     }
@@ -97,7 +96,6 @@ impl App {
 
     /// Ends the process once the current work is done.
     pub fn quit(&self) {
-        #[cfg(target_os = "macos")]
         if self.can_open_windows {
             crate::application::terminate();
         }
@@ -112,7 +110,6 @@ pub(crate) fn enter<R>(app: &RefCell<App>, work: impl FnOnce(&mut App) -> R) -> 
 }
 
 /// Like [`enter`], for callbacks AppKit may deliver while `App` is in use.
-#[cfg(target_os = "macos")]
 pub(crate) fn try_enter(app: &RefCell<App>, work: impl FnOnce(&mut App)) -> bool {
     let Ok(mut app) = app.try_borrow_mut() else {
         return false;
@@ -274,10 +271,8 @@ impl Future for Timer {
     }
 }
 
-#[cfg(target_os = "macos")]
 struct MainQueue;
 
-#[cfg(target_os = "macos")]
 impl Dispatch for MainQueue {
     fn run(&self, task: Runnable) {
         // AppKit drains its own pool per event, and a block is not one: what it

@@ -9,12 +9,10 @@ use num_traits::NumCast;
 
 use crate::input::InputEvent;
 
-#[cfg(unix)]
 pub mod unix;
 
 pub mod istty;
 
-#[cfg(unix)]
 pub use self::unix::UnixTerminal;
 
 /// Represents the size of the terminal screen.
@@ -35,18 +33,6 @@ pub struct ScreenSize {
     /// The height of a cell in pixels.  Some implementations never
     /// set this to anything other than zero.
     pub ypixel: usize,
-}
-
-/// Coordinates of a cell on the terminal screen.
-pub struct CellCoordinate {
-    pub rows: usize,
-    pub cols: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Blocking {
-    DoNotWait,
-    Wait,
 }
 
 pub type InputEventResult = Vec<Result<(Option<Bytes>, InputEvent)>>;
@@ -74,9 +60,6 @@ pub trait Terminal {
 
     fn read_input(&mut self) -> Result<Receiver<InputEventResult>>;
 
-    #[cfg(windows)]
-    fn get_cursor_coordinate(&mut self) -> Result<CellCoordinate>;
-
     /// Passes through the input without any delay on input, the delay
     /// is used to batch input since some terminals will send multiple
     /// writes for a single keypress.
@@ -87,10 +70,7 @@ pub trait Terminal {
 /// Ideally you wouldn't reference `SystemTerminal` in consuming
 /// code.  This type is exposed for convenience if you are doing
 /// something unusual and want easier access to the constructors.
-#[cfg(unix)]
 pub type SystemTerminal = UnixTerminal;
-#[cfg(windows)]
-pub type SystemTerminal = WindowsTerminal;
 
 pub fn cast<T: NumCast + Display + Copy, U: NumCast>(n: T) -> Result<U> {
     num_traits::cast(n).ok_or_else(|| anyhow::anyhow!("{} is out of bounds for this system", n))

@@ -358,7 +358,6 @@ fn read_json_object(path: &Path) -> Result<Map> {
 
     let mut create = File::options();
     create.write(true).create_new(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         create.mode(0o600);
@@ -422,7 +421,6 @@ fn write_json_object_atomically(path: &Path, map: &Map) -> Result<()> {
 /// `F_FULLFSYNC`, a drive-cache flush, and the Settings window writes on the
 /// UI thread.
 fn flush_to_storage(file: &File) -> std::io::Result<()> {
-    #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
         loop {
@@ -435,10 +433,6 @@ fn flush_to_storage(file: &File) -> std::io::Result<()> {
                 return Err(err);
             }
         }
-    }
-    #[cfg(not(unix))]
-    {
-        file.sync_all()
     }
 }
 
@@ -760,7 +754,6 @@ mod file_tests {
         assert_eq!(names, vec![std::ffi::OsString::from("settings.json")]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn atomic_write_keeps_permissions_and_a_symlinked_file() {
         use std::os::unix::fs::PermissionsExt;
@@ -779,7 +772,6 @@ mod file_tests {
         assert_eq!(fs::metadata(target).unwrap().permissions().mode() & 0o777, 0o640);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_dangling_symlink_gets_its_target_created_and_written() {
         let dir = tempfile::tempdir().unwrap();
@@ -856,7 +848,6 @@ mod file_tests {
         assert_eq!(kept, expected);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_new_file_is_private() {
         use std::os::unix::fs::PermissionsExt;

@@ -52,14 +52,7 @@ pub fn overlay_enabled() -> bool {
 
 /// Live TCC state: the cached flag behind `ReloadAccessibility` can lag.
 fn accessibility_grant_missing() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        !macos_utils::accessibility::accessibility_is_enabled()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
-    }
+    !macos_utils::accessibility::accessibility_is_enabled()
 }
 
 /// IME-only terminals keep every split in one AX element, so a new pane's
@@ -67,12 +60,12 @@ fn accessibility_grant_missing() -> bool {
 /// already arrives as a focus change.
 fn frontmost_reports_pane_switches() -> bool {
     // Tests must not depend on whichever app is frontmost on the host.
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(not(test))]
     {
         macos_utils::window_server::frontmost_application()
             .is_none_or(|app| crate::platform::hide_overlay_on_element_change(&app.bundle_id))
     }
-    #[cfg(any(not(target_os = "macos"), test))]
+    #[cfg(test)]
     {
         true
     }
@@ -224,7 +217,6 @@ pub struct OverlayController {
     disabled_by_accessibility: bool,
     /// The platform's sample turned completion off for a reason other than the
     /// grant. Only a confirmed sample for the frontmost app survives a keystroke.
-    #[cfg(target_os = "macos")]
     terminal_disable: Option<TerminalDisable>,
     /// Last applied saved preference, separate from the temporary shortcut mode.
     configured_fuzzy_search: bool,
@@ -353,7 +345,6 @@ impl OverlayController {
                 && !fastab_settings::settings::get_bool_or("autocomplete.disable", false)
                 && accessibility_enabled,
             disabled_by_accessibility: !accessibility_enabled,
-            #[cfg(target_os = "macos")]
             terminal_disable: None,
             configured_fuzzy_search,
             figterm_state,
@@ -532,7 +523,6 @@ impl OverlayController {
     /// `enabled` and `accessibility_missing` were sampled together for `app`; a
     /// later live read could disagree with the reason that state was computed.
     /// `sample_uncertain` means part of that state could not be read.
-    #[cfg(target_os = "macos")]
     pub fn set_terminal_enabled(
         &mut self,
         app: macos_utils::window_server::ApplicationSpecifier,
@@ -550,16 +540,11 @@ impl OverlayController {
     }
 
     fn terminal_disable_is_stale(&self) -> bool {
-        #[cfg(target_os = "macos")]
         {
             disable_sample_is_stale(
                 self.terminal_disable.as_ref(),
                 macos_utils::window_server::frontmost_application,
             )
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
         }
     }
 
@@ -568,7 +553,6 @@ impl OverlayController {
         self.enabled = enabled && overlay_enabled();
         self.disabled_by_accessibility =
             !self.enabled && accessibility_missing.unwrap_or_else(accessibility_grant_missing);
-        #[cfg(target_os = "macos")]
         {
             self.terminal_disable = None;
         }
@@ -854,7 +838,6 @@ impl OverlayController {
     }
 
     fn has_showable_input(&self) -> bool {
-        #[cfg(target_os = "macos")]
         if self.platform_state.inner().terminal_completion_disabled() {
             return false;
         }
@@ -1162,27 +1145,21 @@ impl OverlayController {
         let previous_buffer = previous_input.as_ref().map(|input| input.buffer.as_str());
         // What we inserted is neither typing nor a paste.
         let typed_from = inserted.as_deref().or(previous_buffer);
-        #[cfg(target_os = "macos")]
         let terminal_disabled = self.platform_state.inner().terminal_completion_disabled();
-        #[cfg(not(target_os = "macos"))]
-        let terminal_disabled = false;
         // A missing grant, a sample taken for an app that is no longer
         // frontmost, or one whose state could not be read is undone here. A
         // terminal turned off for its own reason (e.g. an IME terminal without
         // the input method) stays off.
         if !self.enabled && !terminal_disabled && (self.disabled_by_accessibility || self.terminal_disable_is_stale()) {
-            #[cfg(target_os = "macos")]
+            // AX grant can land while the cached `enabled` flag is still false (notification
+            // lag). Re-read the live TCC flag so the first keystroke after granting works.
+            if overlay_enabled()
+                && !fastab_settings::settings::get_bool_or("autocomplete.disable", false)
+                && macos_utils::accessibility::accessibility_is_enabled()
             {
-                // AX grant can land while the cached `enabled` flag is still false (notification
-                // lag). Re-read the live TCC flag so the first keystroke after granting works.
-                if overlay_enabled()
-                    && !fastab_settings::settings::get_bool_or("autocomplete.disable", false)
-                    && macos_utils::accessibility::accessibility_is_enabled()
-                {
-                    self.enabled = true;
-                    self.disabled_by_accessibility = false;
-                    self.terminal_disable = None;
-                }
+                self.enabled = true;
+                self.disabled_by_accessibility = false;
+                self.terminal_disable = None;
             }
         }
         let input_ended = buffer.trim().is_empty();
@@ -2696,7 +2673,6 @@ fn action_inserts_from_rows(action: &str) -> bool {
     )
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TerminalDisable {
     /// The app's own state, e.g. an IME terminal without the input method.
@@ -2706,7 +2682,6 @@ enum TerminalDisable {
 }
 
 /// An unknown frontmost app cannot confirm the sample either.
-#[cfg(target_os = "macos")]
 fn disable_sample_is_stale(
     disable: Option<&TerminalDisable>,
     frontmost: impl FnOnce() -> Option<macos_utils::window_server::ApplicationSpecifier>,
@@ -2943,8 +2918,6 @@ mod tests {
             last_receive: tokio::time::Instant::now(),
             context: None,
             flattened_env: Arc::new(Vec::new()),
-            terminal_cursor_coordinates: None,
-            current_session_metrics: None,
             intercept: InterceptMode::Unlocked,
             intercept_global: InterceptMode::Unlocked,
         });
@@ -3052,8 +3025,6 @@ mod tests {
             last_receive: tokio::time::Instant::now(),
             context: None,
             flattened_env: Arc::new(Vec::new()),
-            terminal_cursor_coordinates: None,
-            current_session_metrics: None,
             intercept: InterceptMode::Unlocked,
             intercept_global: InterceptMode::Unlocked,
         });
@@ -3183,7 +3154,6 @@ mod tests {
         proxy
             .send_event(Event::PlatformBoundEvent(
                 crate::platform::PlatformBoundEvent::ExternalWindowFocusChanged {
-                    #[cfg(target_os = "macos")]
                     app: macos_utils::window_server::ApplicationSpecifier {
                         pid: 1,
                         bundle_id: "test.terminal".into(),
@@ -3613,7 +3583,6 @@ mod tests {
         assert_eq!(snapshot().requests.submitted, 6);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn only_a_disable_sampled_for_the_frontmost_app_survives_a_keystroke() {
         use super::TerminalDisable::{Confirmed, Unconfirmed};

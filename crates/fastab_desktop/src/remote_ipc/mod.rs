@@ -4,8 +4,7 @@ use std::time::Duration;
 use anyhow::Result;
 use fastab_proto::local::{EditBufferHook, InterceptedKeyHook, PostExecHook, PreExecHook, PromptHook};
 use fastab_proto::remote::clientbound;
-use fastab_remote_ipc::figterm::{FigtermState, SessionMetrics};
-use time::OffsetDateTime;
+use fastab_remote_ipc::figterm::FigtermState;
 use tracing::debug;
 use uuid::Uuid;
 
@@ -35,30 +34,10 @@ impl fastab_remote_ipc::RemoteHookHandler for RemoteHook {
         // accepted native focus must still supersede this input.
         let input_sequence = self.proxy.begin_overlay_input();
         let mut redraw = false;
-        let _old_metrics = figterm_state.with_update(session_id, |session| {
+        figterm_state.with_update(session_id, |session| {
             redraw = session.edit_buffer.text == hook.text && session.edit_buffer.cursor == hook.cursor;
             session.edit_buffer.update(&hook.text, hook.cursor);
-            session
-                .terminal_cursor_coordinates
-                .clone_from(&hook.terminal_cursor_coordinates);
             session.apply_context(hook.context.clone());
-
-            let received_at = OffsetDateTime::now_utc();
-            let current_session_expired = session
-                .current_session_metrics
-                .as_ref()
-                .is_some_and(|metrics| received_at > metrics.end_time + Duration::from_secs(5));
-
-            if current_session_expired {
-                let previous = session.current_session_metrics.clone();
-                session.current_session_metrics = Some(SessionMetrics::new(received_at));
-                previous
-            } else {
-                if let Some(ref mut metrics) = session.current_session_metrics {
-                    metrics.end_time = received_at;
-                }
-                None
-            }
         });
 
         let cwd = figterm_state

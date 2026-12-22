@@ -3272,45 +3272,6 @@ fn evaluate_expr_with_effects(
 }
 
 #[allow(dead_code)]
-fn safe_length(length: usize) -> TypedHookResult<TypedValue> {
-    let value = i64::try_from(length).map_err(|error| TypedHookError::new(format!("length is too large: {error}")))?;
-    ensure_safe_integer(value, "length")?;
-    Ok(TypedValue::Integer(value))
-}
-
-#[allow(dead_code)]
-fn evaluate_string(expression: &TypedExpr, arguments: &[TypedValue], label: &str) -> TypedHookResult<Utf16String> {
-    match evaluate_expr(expression, arguments)? {
-        TypedValue::String(value) => Ok(value),
-        _ => Err(TypedHookError::new(format!("{label} is not a string"))),
-    }
-}
-
-#[allow(dead_code)]
-fn evaluate_array(expression: &TypedExpr, arguments: &[TypedValue], label: &str) -> TypedHookResult<Vec<Utf16String>> {
-    match evaluate_expr(expression, arguments)? {
-        TypedValue::StringArray(value) => Ok(value),
-        _ => Err(TypedHookError::new(format!("{label} is not a string array"))),
-    }
-}
-
-#[allow(dead_code)]
-fn evaluate_integer(expression: &TypedExpr, arguments: &[TypedValue], label: &str) -> TypedHookResult<i64> {
-    match evaluate_expr(expression, arguments)? {
-        TypedValue::Integer(value) => Ok(value),
-        _ => Err(TypedHookError::new(format!("{label} is not an integer"))),
-    }
-}
-
-#[allow(dead_code)]
-fn evaluate_bool(expression: &TypedExpr, arguments: &[TypedValue], label: &str) -> TypedHookResult<bool> {
-    match evaluate_expr(expression, arguments)? {
-        TypedValue::Bool(value) => Ok(value),
-        _ => Err(TypedHookError::new(format!("{label} is not a bool"))),
-    }
-}
-
-#[allow(dead_code)]
 fn strict_equal(left: &TypedValue, right: &TypedValue) -> TypedHookResult<bool> {
     match (left, right) {
         (TypedValue::String(left), TypedValue::String(right)) => Ok(left == right),
@@ -3856,7 +3817,6 @@ mod tests {
     use std::io::Read;
     use std::path::{Component, Path, PathBuf};
 
-    #[cfg(unix)]
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     const TYPED_TRIGGER_REFERENCE: &[u8] = include_bytes!(concat!(
@@ -5115,22 +5075,16 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct ReferenceFileIdentity {
         length: u64,
-        #[cfg(unix)]
         device: u64,
-        #[cfg(unix)]
         inode: u64,
-        #[cfg(unix)]
         mode: u32,
     }
 
     fn reference_file_identity(metadata: &Metadata) -> ReferenceFileIdentity {
         ReferenceFileIdentity {
             length: metadata.len(),
-            #[cfg(unix)]
             device: metadata.dev(),
-            #[cfg(unix)]
             inode: metadata.ino(),
-            #[cfg(unix)]
             mode: metadata.mode(),
         }
     }
@@ -5209,7 +5163,6 @@ mod tests {
 
         let mut options = OpenOptions::new();
         options.read(true);
-        #[cfg(unix)]
         options.custom_flags(libc::O_NOFOLLOW);
         let mut file = options
             .open(&path)
@@ -5380,7 +5333,6 @@ mod tests {
         assert!(read_reference_file(&root_path, "base", "../ok.txt").is_err());
         assert!(read_reference_file(&root_path, "base", "missing.txt").is_err());
 
-        #[cfg(unix)]
         {
             std::os::unix::fs::symlink(base.join("ok.txt"), base.join("link.txt")).expect("file symlink");
             assert!(read_reference_file(&root_path, "base", "link.txt").is_err());

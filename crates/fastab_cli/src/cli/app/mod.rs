@@ -8,7 +8,7 @@ use eyre::{Result, bail};
 use fastab_install::InstallComponents;
 use fastab_ipc::local::update_command;
 use fastab_settings::{settings, state};
-use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME, manifest};
+use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME};
 use tracing::{info, trace};
 
 use crate::util::desktop::{LaunchArgs, desktop_app_running, launch_fastab_desktop, wait_for_desktop_app_exit};
@@ -140,8 +140,7 @@ impl AppSubcommand {
                 }
             },
             AppSubcommand::Prompts => {
-                if fastab_util::manifest::is_minimal() {
-                } else if desktop_app_running() {
+                if desktop_app_running() {
                     let new_version = state::get_string("NEW_VERSION_AVAILABLE").ok().flatten();
                     if let Some(version) = new_version {
                         info!("New version {} is available", version);
@@ -184,7 +183,7 @@ impl AppSubcommand {
                         }
                     }
                 } else {
-                    let no_autolaunch = settings::get_bool_or("app.disableAutolaunch", false) || manifest::is_minimal();
+                    let no_autolaunch = settings::get_bool_or("app.disableAutolaunch", false);
                     let user_quit_app = state::get_bool_or("APP_TERMINATED_BY_USER", false);
                     if !no_autolaunch && !user_quit_app && !fastab_util::system_info::in_ssh() {
                         let already_seen_hint: bool =
@@ -207,14 +206,11 @@ impl AppSubcommand {
                     }
                 }
             },
-            #[cfg(target_os = "macos")]
             AppSubcommand::Uninstall(args) => {
                 if !args.only_open {
                     fastab_install::uninstall(args.into(), fastab_os_shim::Context::new()).await?;
                 }
             },
-            #[cfg(not(target_os = "macos"))]
-            AppSubcommand::Uninstall(_) => {},
             AppSubcommand::Restart => restart_fig().await?,
             AppSubcommand::Quit => {
                 let _ = crate::util::quit_fig(true).await?;

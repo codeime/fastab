@@ -87,11 +87,6 @@ impl SizeInfo {
             columns: max(columns, MIN_COLUMNS),
         }
     }
-
-    #[inline]
-    pub fn reserve_lines(&mut self, count: usize) {
-        self.screen_lines = max(self.screen_lines.saturating_sub(count), MIN_SCREEN_LINES);
-    }
 }
 
 impl Dimensions for SizeInfo {
@@ -123,6 +118,8 @@ pub struct CommandInfo {
     pub end_time: Option<SystemTime>,
     pub username: Option<String>,
     pub exit_code: Option<i32>,
+    /// Typed with a space in front, which asks for it not to be remembered.
+    pub leading_space: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -333,6 +330,11 @@ impl<T> Term<T> {
         if let Some(inactive_grid) = &mut self.inactive_grid {
             inactive_grid.resize(is_alt, num_lines, num_cols);
         }
+        // The alternate grid is dropped while it is not shown, so nothing else
+        // brings its saved cursor back inside the window.
+        let alt_saved = &mut self.alt_saved_cursor.point;
+        alt_saved.line = min(alt_saved.line, Line(num_lines as i32 - 1));
+        alt_saved.column = min(alt_saved.column, Column(num_cols - 1));
 
         // Reset scrolling region.
         self.scroll_region = Line(0)..Line(self.screen_lines() as i32);
@@ -1527,11 +1529,15 @@ impl<T: EventListener> Handler for Term<T> {
         self.event_proxy.send_event(Event::PreExec, &self.shell_state);
         trace!("PreExec event sent");
 
-        let buffer = self.get_current_buffer().map(|b| b.buffer.trim().to_owned());
+        let buffer = self.get_current_buffer().map(|b| b.buffer);
+        // The workaround moves the start of the command into the prompt, so a
+        // space there says nothing.
+        let leading_space = buffer.as_deref().is_some_and(|buffer| buffer.starts_with(' '))
+            && fastab_os_shim::Env::new().q_prompt_offset_workaround().is_err();
 
         let context = self.shell_state.get_context();
         self.shell_state.command_info = Some(CommandInfo {
-            command: buffer,
+            command: buffer.map(|buffer| buffer.trim().to_owned()),
             shell: context.shell.clone(),
             pid: context.pid,
             session_id: context.session_id.clone(),
@@ -1540,6 +1546,7 @@ impl<T: EventListener> Handler for Term<T> {
             username: context.username.clone(),
             exit_code: None,
             end_time: None,
+            leading_space,
         });
     }
 
@@ -1892,6 +1899,20 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_saved_on_the_alternate_screen_survives_a_smaller_window() {
+        let mut term = Term::new_test(SizeInfo::new(10, 40), VoidListener, 1);
+        term.swap_alt();
+        term.goto(Line(9), Column(39));
+        term.save_cursor_position();
+        term.swap_alt();
+        term.resize(SizeInfo::new(5, 20));
+        term.swap_alt();
+        term.restore_cursor_position();
+        assert_eq!(term.grid.cursor.point, Point::new(Line(4), Column(19)));
+        term.input('x');
+    }
+
+    #[test]
     fn scroll_display_page_up() {
         let size = SizeInfo::new(10, 5);
         let mut term = Term::new_test(size, VoidListener, 10_000);
@@ -2132,6 +2153,26 @@ mod tests {
         let buf = term.get_current_buffer().expect("buffer should be present");
         assert_eq!(buf.buffer, "git st");
         assert_eq!(buf.cursor_idx, Some(6));
+    }
+
+    #[test]
+    fn a_command_typed_with_a_space_in_front_is_marked() {
+        for (typed, leading_space) in [("export TOKEN=x", false), (" export TOKEN=x", true)] {
+            let mut term = Term::new_test(SizeInfo::new(10, 40), VoidListener, 1);
+            term.start_prompt();
+            for c in "$ ".chars() {
+                term.input(c);
+            }
+            term.end_prompt();
+            term.new_cmd("test-session-123");
+            for c in typed.chars() {
+                term.input(c);
+            }
+            term.pre_exec();
+            let command = term.shell_state().command_info.clone().unwrap();
+            assert_eq!(command.command.as_deref(), Some("export TOKEN=x"));
+            assert_eq!(command.leading_space, leading_space, "{typed:?}");
+        }
     }
 
     #[test]

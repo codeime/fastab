@@ -146,6 +146,9 @@ impl EventListener for EventHandler {
                     ))
                 });
 
+                if command_info.leading_space {
+                    return;
+                }
                 if let Err(err) = self.history_sender.send(HistoryCommand::Insert(command_info.clone())) {
                     error!(%err, "Sender error");
                 }
@@ -198,7 +201,7 @@ mod tests {
             Some(MainLoopEvent::SetImmediateMode(true))
         ));
         assert!(matches!(local_events.pop(), Some(MainLoopEvent::UnsetCsiU)));
-        let command = CommandInfo {
+        let mut command = CommandInfo {
             command: Some("fixture".into()),
             shell: None,
             pid: None,
@@ -208,9 +211,13 @@ mod tests {
             end_time: None,
             username: None,
             exit_code: Some(0),
+            leading_space: false,
         };
         handler.send_event(Event::CommandInfo(&command), &shell_state);
         assert!(matches!(history.try_recv(), Ok(HistoryCommand::Insert(saved)) if saved.command == command.command));
+        command.leading_space = true;
+        handler.send_event(Event::CommandInfo(&command), &shell_state);
+        assert!(history.try_recv().is_err());
         assert!(local_events.pop().is_none());
     }
 }

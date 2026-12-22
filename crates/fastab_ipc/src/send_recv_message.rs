@@ -10,21 +10,6 @@ use crate::{BufferedReader, Error, RecvMessage, SendMessage};
 
 #[async_trait]
 pub trait SendRecvMessage: SendMessage + RecvMessage {
-    async fn send_recv_message_filtered<M, R, F>(&mut self, message: M, filter: F) -> Result<Option<R>, Error>
-    where
-        M: FigProtobufEncodable,
-        R: Message + Default,
-        F: Fn(&R) -> bool + Send,
-    {
-        self.send_message(message).await?;
-        while let Some(received) = self.recv_message().await? {
-            if filter(&received) {
-                return Ok(Some(received));
-            }
-        }
-        Ok(None)
-    }
-
     async fn send_recv_message_timeout<M, R>(&mut self, message: M, timeout: Duration) -> Result<Option<R>, Error>
     where
         M: FigProtobufEncodable,
@@ -38,28 +23,6 @@ pub trait SendRecvMessage: SendMessage + RecvMessage {
                 return Err(Error::Timeout);
             },
         })
-    }
-
-    async fn send_recv_message_timeout_filtered<M, R, F>(
-        &mut self,
-        message: M,
-        timeout: Duration,
-        filter: F,
-    ) -> Result<Option<R>, Error>
-    where
-        M: FigProtobufEncodable,
-        R: Message + Default,
-        F: Fn(&R) -> bool + Send,
-    {
-        Ok(
-            match tokio::time::timeout(timeout, self.send_recv_message_filtered(message, filter)).await {
-                Ok(result) => result?,
-                Err(_) => {
-                    error!("Timeout while receiving response from message");
-                    return Err(Error::Timeout);
-                },
-            },
-        )
     }
 }
 

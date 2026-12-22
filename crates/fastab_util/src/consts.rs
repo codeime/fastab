@@ -1,14 +1,7 @@
 pub const APP_BUNDLE_ID: &str = "app.fastab";
 pub const APP_BUNDLE_NAME: &str = "Fastab.app";
 
-#[cfg(target_os = "macos")]
 pub const APP_PROCESS_NAME: &str = "fastab";
-
-#[cfg(target_os = "linux")]
-pub const APP_PROCESS_NAME: &str = "fastab";
-
-#[cfg(windows)]
-pub const APP_PROCESS_NAME: &str = "fastab.exe";
 
 /// The name configured under `"package.productName"` in the tauri.conf.json file.
 pub const TAURI_PRODUCT_NAME: &str = "Fastab";
@@ -40,9 +33,6 @@ pub const RUNTIME_DIR_NAME: &str = "fastabrun";
 pub const PREVIOUS_PRODUCT_RUNTIME_DIR_NAME: &str = "ecrun";
 
 /// Data directory name used in paths like ~/.local/share/{DATA_DIR_NAME}
-#[cfg(unix)]
-pub const DATA_DIR_NAME: &str = "fastab";
-#[cfg(windows)]
 pub const DATA_DIR_NAME: &str = "fastab";
 
 /// Backup directory name
@@ -93,15 +83,6 @@ pub mod macos {
     /// Distinct from Easy Complete / Amazon Q (`com.amazon.codewhisperer.edit_buffer_updated`)
     /// so dual-install does not poke the sibling helper.
     pub const EDIT_BUFFER_UPDATED_NOTIFICATION: &str = "app.fastab.edit_buffer_updated";
-}
-
-/// Linux-specific constants. `directories.rs` and the leftover desktop Linux
-/// branch both import these; they were dropped during the rebrand and the
-/// crate no longer compiled on the CI ubuntu job.
-pub mod linux {
-    pub const DESKTOP_ENTRY_NAME: &str = "fastab.desktop";
-    pub const PACKAGE_NAME: &str = "fastab";
-    pub const DESKTOP_APP_WM_CLASS: &str = "Fastab";
 }
 
 pub mod env_var {

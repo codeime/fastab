@@ -3,12 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastab_proto::fig::EnvironmentVariable;
-use fastab_proto::local::{ShellContext, TerminalCursorCoordinates};
+use fastab_proto::local::ShellContext;
 use fastab_proto::remote::hostbound;
 use parking_lot::lock_api::MutexGuard;
 use parking_lot::{FairMutex, MappedFairMutexGuard, RawFairMutex};
 use serde::Serialize;
-use time::OffsetDateTime;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -34,25 +33,6 @@ impl EditBuffer {
 
     pub fn end_input(&mut self) {
         self.update("", 0);
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SessionMetrics {
-    pub start_time: OffsetDateTime,
-    pub end_time: OffsetDateTime,
-    pub num_insertions: i64,
-    pub num_popups: i64,
-}
-
-impl SessionMetrics {
-    pub fn new(start: OffsetDateTime) -> Self {
-        Self {
-            start_time: start,
-            end_time: start,
-            num_insertions: 0,
-            num_popups: 0,
-        }
     }
 }
 
@@ -100,18 +80,6 @@ impl FigtermState {
         res
     }
 
-    pub fn with_most_recent<T>(&self, f: impl FnOnce(&mut FigtermSession) -> T) -> Option<T> {
-        let mut guard = self.inner.lock();
-        let id = guard.most_recent?;
-        guard
-            .linked_sessions
-            .get_mut(&id)
-            .and_then(|session| match session.dead_since {
-                Some(_) => None,
-                None => Some(f(session)),
-            })
-    }
-
     /// Gets mutable reference to the given session id
     pub fn with<T>(&self, session_id: &Uuid, f: impl FnOnce(&mut FigtermSession) -> T) -> Option<T> {
         let mut guard = self.inner.lock();
@@ -137,13 +105,6 @@ impl FigtermState {
             },
         )
         .ok()
-    }
-
-    pub fn with_maybe_id<T>(&self, session_id: &Option<Uuid>, f: impl FnOnce(&mut FigtermSession) -> T) -> Option<T> {
-        match session_id {
-            Some(session_id) => self.with(session_id, f),
-            None => self.with_most_recent(f),
-        }
     }
 
     pub fn remove_id(&self, session_id: &Uuid) -> Option<FigtermSession> {
@@ -198,42 +159,17 @@ pub struct FigtermSession {
     /// rebuilding the pair list on every keystroke.
     #[serde(skip)]
     pub flattened_env: Arc<Vec<(String, String)>>,
-    #[serde(skip)]
-    pub terminal_cursor_coordinates: Option<TerminalCursorCoordinates>,
-    pub current_session_metrics: Option<SessionMetrics>,
     pub intercept: InterceptMode,
     pub intercept_global: InterceptMode,
 }
 
 impl FigtermSession {
     pub fn send(&mut self, command: FigtermCommand) -> Result<(), crate::outbox::SendError> {
-        let insertion = matches!(&command, FigtermCommand::InsertText { .. });
-        self.sender.send(command)?;
-        if insertion {
-            if let Some(metrics) = &mut self.current_session_metrics {
-                metrics.num_insertions += 1;
-                metrics.end_time = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
-            }
-        }
-        Ok(())
+        self.sender.send(command)
     }
-}
-
-#[derive(Debug)]
-pub struct FigtermSessionInfo {
-    pub edit_buffer: EditBuffer,
-    pub context: Option<ShellContext>,
 }
 
 impl FigtermSession {
-    #[allow(dead_code)]
-    pub fn get_info(&self) -> FigtermSessionInfo {
-        FigtermSessionInfo {
-            edit_buffer: self.edit_buffer.clone(),
-            context: self.context.clone(),
-        }
-    }
-
     /// Merge session context. Edit-buffer frames send cwd / process / shell
     /// path, and env/alias only after `UpdateShellContext`; a `None`
     /// incoming hook is a no-op so a missing frame cannot wipe a prompt.
@@ -388,8 +324,6 @@ mod tests {
             last_receive: Instant::now(),
             context: None,
             flattened_env: Arc::new(Vec::new()),
-            terminal_cursor_coordinates: None,
-            current_session_metrics: None,
             intercept: InterceptMode::Unlocked,
             intercept_global: InterceptMode::Unlocked,
         }

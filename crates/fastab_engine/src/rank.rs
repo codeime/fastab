@@ -1170,19 +1170,6 @@ pub(crate) fn history_prefix_from_buffer(
     }
 }
 
-/// Load the complete local history database.  This remains public for the
-/// headless/diagnostic callers; the engine uses [`load_commands_for`] so the
-/// selected source follows the legacy custom-command and shell settings.
-#[allow(dead_code)]
-pub fn load_commands() -> Vec<(String, u64)> {
-    load_commands_for(&HistorySourceConfig {
-        custom_command: None,
-        all_shells: true,
-        current_shell: HistoryShell::Unknown,
-        files: crate::shell_history::HistoryFiles::default(),
-    })
-}
-
 /// Load history for the source selected by the current request and settings.
 ///
 /// A configured custom command is run through the same default zsh path as
@@ -2285,15 +2272,12 @@ mod tests {
 
     fn insert_history(history: &fastab_settings::history::History, shell: &str, command: &str, started: u64) {
         history
-            .insert_command_history(
-                &fastab_settings::history::CommandInfo {
-                    command: Some(command.into()),
-                    shell: Some(shell.into()),
-                    start_time: Some(UNIX_EPOCH + Duration::from_secs(started)),
-                    ..fastab_settings::history::CommandInfo::default()
-                },
-                false,
-            )
+            .insert_command_history(&fastab_settings::history::CommandInfo {
+                command: Some(command.into()),
+                shell: Some(shell.into()),
+                start_time: Some(UNIX_EPOCH + Duration::from_secs(started)),
+                ..fastab_settings::history::CommandInfo::default()
+            })
             .unwrap();
     }
 

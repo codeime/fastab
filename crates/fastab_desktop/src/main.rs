@@ -7,7 +7,6 @@ mod geometry;
 mod heap_trim;
 mod host;
 mod http;
-#[cfg(target_os = "macos")]
 mod ime_watch;
 mod install;
 mod local_ipc;
@@ -25,8 +24,6 @@ mod tray;
 mod update;
 
 use std::io::IsTerminal as _;
-#[cfg(target_os = "linux")]
-use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -34,14 +31,8 @@ use clap::Parser;
 use event::Event;
 use fastab_log::{LogArgs, initialize_logging};
 use fastab_os_shim::Context;
-#[cfg(target_os = "linux")]
-use fastab_util::consts::APP_PROCESS_NAME;
 use fastab_util::consts::PRODUCT_NAME;
 use fastab_util::{directories, is_product_url_scheme};
-#[cfg(target_os = "linux")]
-use sysinfo::get_current_pid;
-#[cfg(target_os = "linux")]
-use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 use tracing::{error, warn};
 use url::Url;
 
@@ -91,7 +82,6 @@ fn write_desktop_running_marker() {
     }
     let _ = std::fs::write(&marker, format!("{}\n", std::process::id()));
 
-    #[cfg(target_os = "macos")]
     {
         extern "C" fn cleanup_desktop_running_marker() {
             let Ok(marker) = directories::desktop_running_marker_path() else {
@@ -129,10 +119,7 @@ fn main() -> ExitCode {
     // pools. Drain its temporaries before entering the long-lived UI loop.
     // `block_on` polls its root future here; the pool never migrates with a
     // spawned worker future or spans `NSApplication::run`.
-    #[cfg(target_os = "macos")]
     let launch = objc2::rc::autoreleasepool(|_| runtime.block_on(async_main(cli)));
-    #[cfg(not(target_os = "macos"))]
-    let launch = runtime.block_on(async_main(cli));
     let Launch {
         setup,
         proxy,
@@ -163,7 +150,6 @@ fn main() -> ExitCode {
 /// SQLite, logs, Metal and the pipes of running hook scripts share it, so a
 /// large session could hit EMFILE and lose completions in new panes. Raise
 /// the soft limit toward the hard one; `OPEN_MAX` is the most macOS accepts.
-#[cfg(target_os = "macos")]
 fn raise_open_file_limit() {
     const OPEN_MAX: libc::rlim_t = 10_240;
 
@@ -193,7 +179,6 @@ fn raise_open_file_limit() {
 /// Everything that has to happen before the UI loop starts. `Err` carries the
 /// exit code for the paths that stop short of launching.
 async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
-    #[cfg(target_os = "macos")]
     if cli.unregister_login_item {
         return Err(match fastab_integrations::login_item::set_enabled(false) {
             Ok(()) => ExitCode::SUCCESS,
@@ -218,13 +203,11 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     })
     .expect("Failed to init logging");
 
-    #[cfg(target_os = "macos")]
     raise_open_file_limit();
 
     // macOS Tahoe's autofill heuristic controller attaches an "AutoFill (…)" helper to
     // any app with text input. SMS / contact autofill is not useful here, and the helper
     // is pure overhead — same rationale as Ghostty.
-    #[cfg(target_os = "macos")]
     {
         use objc2_foundation::{NSUserDefaults, ns_string};
         // SAFETY: standardUserDefaults and setBool_forKey are thread-safe Foundation APIs.
@@ -239,7 +222,6 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     }
 
     let mut launch_on_startup = fastab_settings::settings::get_bool_or("app.launchOnStartup", false);
-    #[cfg(target_os = "macos")]
     {
         const LOGIN_ITEM_MIGRATED_KEY: &str = "desktop.loginItemMigratedToSMAppService";
 
@@ -284,22 +266,11 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     let page = parse_url_page(cli.url_link.as_deref())?;
 
     if !cli.allow_multiple {
-        #[cfg(target_os = "macos")]
         if let Some(exit_code) = allow_multiple_running_check(std::process::id(), cli.kill_old, page.clone()).await {
             return Err(exit_code);
         }
-        #[cfg(target_os = "linux")]
-        match get_current_pid() {
-            Ok(current_pid) => {
-                if let Some(exit_code) = allow_multiple_running_check(current_pid, cli.kill_old, page.clone()).await {
-                    return Err(exit_code);
-                }
-            },
-            Err(err) => warn!(%err, "Failed to get pid"),
-        }
     }
 
-    #[cfg(target_os = "macos")]
     if let Ok(current_exe) = fastab_util::current_exe_origin() {
         if let Ok(statvfs) = nix::sys::statvfs::statvfs(&current_exe) {
             if statvfs.flags().contains(nix::sys::statvfs::FsFlags::ST_RDONLY) {
@@ -318,28 +289,17 @@ async fn async_main(cli: cli::Cli) -> Result<Launch, ExitCode> {
     let ctx = Context::new();
     install::run_install(Arc::clone(&ctx), cli.ignore_immediate_update, !cli.no_dashboard).await;
 
-    #[cfg(target_os = "linux")]
-    {
-        match fastab_os_shim::Env::new().q_backend().ok().as_deref() {
-            Some("default") => {},
-            // SAFETY: we are calling set_var in a single-threaded context.
-            Some(backend) => unsafe { std::env::set_var("GDK_BACKEND", backend) },
-            None => unsafe { std::env::set_var("GDK_BACKEND", "x11") },
-        }
-
-        platform::gtk::init().expect("Failed initializing GTK");
+    if let Err(err) = fastab_settings::sqlite::hold_database_open() {
+        warn!(%err, "Failed to keep the database open");
     }
 
     // A deep link names the page to open, so it outranks the setting.
     let silent_launch = page.is_none() && fastab_settings::settings::get_bool_or("app.silentLaunch", false);
 
-    #[cfg(target_os = "macos")]
     let defer_dashboard_for_modern_login_item = !cli.no_dashboard
         && !silent_launch
         && launch_on_startup
         && fastab_integrations::login_item::supports_modern_login_item();
-    #[cfg(not(target_os = "macos"))]
-    let defer_dashboard_for_modern_login_item = false;
 
     let (setup, proxy) = bootstrap::prepare(defer_dashboard_for_modern_login_item)
         .await
@@ -378,73 +338,10 @@ fn parse_url_page(url: Option<&str>) -> Result<Option<String>, ExitCode> {
     }))
 }
 
-#[cfg(target_os = "linux")]
-#[must_use]
-async fn allow_multiple_running_check(
-    current_pid: sysinfo::Pid,
-    kill_old: bool,
-    page: Option<String>,
-) -> Option<ExitCode> {
-    use std::ffi::OsString;
-
-    use tracing::debug;
-
-    if kill_old {
-        eprintln!("Option kill-old is not supported on Linux.");
-        return Some(ExitCode::SUCCESS);
-    }
-
-    let system = System::new_with_specifics(
-        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().with_user(sysinfo::UpdateKind::Always)),
-    );
-    let app_process_name = OsString::from(APP_PROCESS_NAME);
-    let processes = system.processes_by_exact_name(&app_process_name);
-
-    let processes = processes.collect::<Vec<_>>();
-    debug!("Checking for already running desktop instance: {:?}", processes);
-
-    let current_user_id = nix::unistd::getuid().as_raw();
-    for process in processes {
-        let pid = process.pid();
-        let uid = process.user_id().map(|uid| uid as &u32);
-        match (process.parent(), uid) {
-            // The Linux desktop app returns multiple processes with the same name for some reason.
-            (Some(parent_pid), Some(uid))
-                if pid != current_pid && parent_pid != current_pid && *uid == current_user_id =>
-            {
-                let exe = process.exe().unwrap_or(Path::new("")).display();
-                eprintln!("{PRODUCT_NAME} is already running: {exe} (pid={pid}, uid={uid})");
-
-                match &page {
-                    Some(page) => {
-                        eprintln!("Opening /{page}...");
-                        Some(page)
-                    },
-                    None => {
-                        eprintln!("Opening {PRODUCT_NAME} Window...");
-                        None
-                    },
-                };
-
-                if let Err(err) =
-                    fastab_ipc::local::open_ui_element(fastab_proto::local::UiElement::MissionControl, page).await
-                {
-                    eprintln!("Failed to open {PRODUCT_NAME}: {err}");
-                }
-
-                return Some(ExitCode::SUCCESS);
-            },
-            _ => (),
-        }
-    }
-    None
-}
-
 /// True once every one of `pids` is gone, false if `timeout` runs out first.
 ///
 /// `kill(pid, 0)` for liveness: these are other app instances, not children, so
 /// there is nothing to reap and no zombie to mistake for a live process.
-#[cfg(target_os = "macos")]
 async fn wait_for_exit(pids: &[i32], timeout: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + timeout;
     loop {
@@ -467,7 +364,6 @@ async fn wait_for_exit(pids: &[i32], timeout: std::time::Duration) -> bool {
 /// `--kill-old` is immediately followed by this process binding the desktop
 /// socket, and the old instance holds it until it exits. Signalling without
 /// waiting reads as "it killed the old app but the new one never came up".
-#[cfg(target_os = "macos")]
 async fn stop_instances(pids: &[i32]) {
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
@@ -491,12 +387,9 @@ async fn stop_instances(pids: &[i32]) {
 /// How long a process that shares our bundle id but does not answer on the
 /// desktop socket gets to exit, or to start answering. Longer than the Settings
 /// process's forced-exit grace (`settings_process::FORCED_EXIT_GRACE`).
-#[cfg(target_os = "macos")]
 const OTHER_INSTANCE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
-#[cfg(target_os = "macos")]
 const OTHER_INSTANCE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
-#[cfg(target_os = "macos")]
 #[must_use]
 async fn allow_multiple_running_check(current_pid: u32, kill_old: bool, page: Option<String>) -> Option<ExitCode> {
     // AppKit already knows our bundle. Enumerating every process through

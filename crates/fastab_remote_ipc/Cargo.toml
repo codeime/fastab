@@ -19,7 +19,6 @@ fastab_proto.workspace = true
 fastab_util.workspace = true
 parking_lot = { workspace = true, features = ["serde"] }
 serde.workspace = true
-time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true

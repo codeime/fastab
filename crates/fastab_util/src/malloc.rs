@@ -28,7 +28,6 @@ pub fn clear_space_efficient() {
 /// itself unless it already has the setting, and then clears the variable. If
 /// the replacement fails, the process carries on with the default allocator.
 pub fn start_space_efficient() {
-    #[cfg(target_os = "macos")]
     {
         use std::os::unix::process::CommandExt;
 

@@ -220,29 +220,24 @@ fn footprint(enabled: bool) -> Value {
     if !enabled {
         return Value::Null;
     }
-    #[cfg(target_os = "macos")]
-    {
-        // Read this process's ledger directly. Spawning a diagnostic child
-        // during every sample can perturb the allocator we are measuring.
-        let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
-        // SAFETY: the flavor matches the fully sized output buffer; only read
-        // initialized fields after a successful kernel call for our own PID.
-        let status = unsafe {
-            libc::proc_pid_rusage(
-                std::process::id() as libc::c_int,
-                libc::RUSAGE_INFO_V4,
-                usage.as_mut_ptr().cast(),
-            )
-        };
-        if status != 0 {
-            return json!({"available":false});
-        }
-        let usage = unsafe { usage.assume_init() };
-        json!({"phys_footprint_bytes":usage.ri_phys_footprint,
-            "phys_footprint_peak_bytes":usage.ri_lifetime_max_phys_footprint})
+    // Read this process's ledger directly. Spawning a diagnostic child
+    // during every sample can perturb the allocator we are measuring.
+    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
+    // SAFETY: the flavor matches the fully sized output buffer; only read
+    // initialized fields after a successful kernel call for our own PID.
+    let status = unsafe {
+        libc::proc_pid_rusage(
+            std::process::id() as libc::c_int,
+            libc::RUSAGE_INFO_V4,
+            usage.as_mut_ptr().cast(),
+        )
+    };
+    if status != 0 {
+        return json!({"available":false});
     }
-    #[cfg(not(target_os = "macos"))]
-    Value::Null
+    let usage = unsafe { usage.assume_init() };
+    json!({"phys_footprint_bytes":usage.ri_phys_footprint,
+            "phys_footprint_peak_bytes":usage.ri_lifetime_max_phys_footprint})
 }
 
 fn self_check_fixture() -> anyhow::Result<tempfile::TempDir> {

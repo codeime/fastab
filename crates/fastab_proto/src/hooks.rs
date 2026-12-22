@@ -48,11 +48,10 @@ pub fn new_edit_buffer_hook(
     text: impl Into<String>,
     cursor: i64,
     histno: i64,
-    coords: impl Into<Option<TerminalCursorCoordinates>>,
 ) -> Hook {
     hook_enum_to_hook(hook::Hook::EditBuffer(EditBufferHook {
         context: context.into(),
-        terminal_cursor_coordinates: coords.into(),
+        terminal_cursor_coordinates: None,
         text: text.into(),
         cursor,
         histno,
@@ -185,7 +184,7 @@ mod tests {
     fn new_hooks() {
         let context = generate_shell_context(1, "tty", Some("session_id")).unwrap();
 
-        let _ = new_edit_buffer_hook(context.clone(), "text", 0, 0, None);
+        let _ = new_edit_buffer_hook(context.clone(), "text", 0, 0);
         let _ = new_init_hook(context.clone()).unwrap();
         let _ = new_prompt_hook(context.clone());
         let _ = new_preexec_hook(context.clone());

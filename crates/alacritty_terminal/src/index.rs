@@ -17,15 +17,6 @@ pub enum Direction {
     Right,
 }
 
-impl Direction {
-    pub fn opposite(self) -> Self {
-        match self {
-            Side::Right => Side::Left,
-            Side::Left => Side::Right,
-        }
-    }
-}
-
 /// Terminal grid boundaries.
 pub enum Boundary {
     /// Cursor's range of motion in the grid.

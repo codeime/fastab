@@ -75,7 +75,7 @@ impl HookSubcommand {
                 ..
             } => {
                 let context = hooks::generate_shell_context(*pid, tty, Some(session_id.clone()))?;
-                Ok(hooks::new_edit_buffer_hook(context, text, *histno, *cursor, None))
+                Ok(hooks::new_edit_buffer_hook(context, text, *cursor, *histno))
             },
             HookSubcommand::Hide => Ok(hooks::new_hide_hook()),
             HookSubcommand::Init { pid, tty } => {

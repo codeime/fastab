@@ -14,7 +14,6 @@ workspace = true
 async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true
-cfg-if.workspace = true
 fastab_proto.workspace = true
 fastab_util.workspace = true
 flate2.workspace = true

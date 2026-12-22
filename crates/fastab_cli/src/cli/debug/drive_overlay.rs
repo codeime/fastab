@@ -250,7 +250,7 @@ async fn send_edit_buffer<W>(writer: &mut W, nonce: u64, context: ShellContext, 
 where
     W: SendMessage + Send,
 {
-    let mut request = new_edit_buffer_hook(context, text, text.len() as i64, nonce as i64, None);
+    let mut request = new_edit_buffer_hook(context, text, text.len() as i64, nonce as i64);
     request.nonce = Some(nonce);
     writer
         .send_message(hook_to_message(request))

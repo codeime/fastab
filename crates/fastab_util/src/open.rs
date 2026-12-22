@@ -10,33 +10,9 @@ pub enum Error {
 /// multiplies per tab, so the macOS path must stay a `/usr/bin/open` spawn.
 /// An in-process workspace call pulled AppKit + Metal into every PTY.
 fn open_command(url: impl AsRef<str>) -> std::process::Command {
-    cfg_if::cfg_if! {
-        if #[cfg(target_os = "macos")] {
-            let mut command = std::process::Command::new("/usr/bin/open");
-            command.arg(url.as_ref());
-            command
-        } else if #[cfg(target_os = "windows")] {
-            use std::os::windows::process::CommandExt;
-
-            let detached = 0x8;
-            let mut command = std::process::Command::new("cmd");
-            command.creation_flags(detached);
-            command.args(["/c", "start", url.as_ref()]);
-            command
-        } else if #[cfg(any(target_os = "linux", target_os = "freebsd"))] {
-            let executable = if crate::system_info::in_wsl() {
-                "wslview"
-            } else {
-                "xdg-open"
-            };
-
-            let mut command = std::process::Command::new(executable);
-            command.arg(url.as_ref());
-            command
-        } else {
-            compile_error!("open_url is not implemented for this target");
-        }
-    }
+    let mut command = std::process::Command::new("/usr/bin/open");
+    command.arg(url.as_ref());
+    command
 }
 
 fn status_from_output(output: std::process::Output) -> Result<(), Error> {
@@ -79,7 +55,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn macos_uses_the_open_binary() {
         let program = format!("{:?}", open_command("https://example.com"));

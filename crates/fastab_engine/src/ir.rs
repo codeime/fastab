@@ -1697,22 +1697,6 @@ impl Registry {
         self.command_names_matching_with(query, false)
     }
 
-    /// First-token completion mirrors the shell command generator, which
-    /// keeps the exact current command in the result so the legacy
-    /// auto-execute wrapper can offer Enter on an already-complete token.
-    /// The normal command-name lookup intentionally omits exact matches for
-    /// subcommand-style completion, so expose this narrow variant instead of
-    /// changing that established behavior.
-    pub fn command_names_matching_including_exact_with(&self, query: &str, fuzzy: bool) -> Vec<(String, String)> {
-        let mut matches = self.command_names_matching_with(query, fuzzy);
-        if !query.is_empty()
-            && let Some(name) = self.names.iter().find(|name| name.eq_ignore_ascii_case(query))
-        {
-            matches.insert(0, (name.to_string(), String::new()));
-        }
-        matches
-    }
-
     pub fn command_names_matching_with(&self, query: &str, fuzzy: bool) -> Vec<(String, String)> {
         if query.is_empty() {
             return self
@@ -2680,7 +2664,6 @@ mod tests {
         assert!(spec.find_subcommand("sub").is_some());
     }
 
-    #[cfg(unix)]
     #[test]
     fn cancelled_version_detection_is_not_cached_as_a_failure() {
         let dir = tempfile::tempdir().unwrap();
@@ -3833,7 +3816,6 @@ mod tests {
         assert!(walked.spec.find_subcommand("b").is_some());
     }
 
-    #[cfg(unix)]
     #[test]
     fn changed_nested_snapshot_file_does_not_cache_a_partial_parent() {
         fn write_generation(root: &Path, nested_description: &str) {
@@ -3885,7 +3867,6 @@ mod tests {
         assert!(registry.needs_refresh());
     }
 
-    #[cfg(unix)]
     #[test]
     fn changed_argument_load_spec_does_not_cache_parent() {
         fn write_generation(root: &Path, nested_description: &str) {

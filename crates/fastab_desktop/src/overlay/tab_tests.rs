@@ -291,8 +291,6 @@ fn default_tab_preserves_action_guards_and_normal_completion() {
         last_receive: tokio::time::Instant::now(),
         context: None,
         flattened_env: Arc::new(Vec::new()),
-        terminal_cursor_coordinates: None,
-        current_session_metrics: None,
         intercept: InterceptMode::Unlocked,
         intercept_global: InterceptMode::Unlocked,
     });
@@ -404,8 +402,6 @@ fn rejected_insert_clears_prediction_and_does_not_advance_intercept_state() {
         last_receive: tokio::time::Instant::now(),
         context: None,
         flattened_env: Arc::new(Vec::new()),
-        terminal_cursor_coordinates: None,
-        current_session_metrics: None,
         intercept: InterceptMode::Unlocked,
         intercept_global: InterceptMode::Unlocked,
     });
@@ -474,8 +470,6 @@ fn cold_tab_requests_current_rows_and_settles_without_stale_insertions() {
         last_receive: tokio::time::Instant::now(),
         context: None,
         flattened_env: Arc::new(Vec::new()),
-        terminal_cursor_coordinates: None,
-        current_session_metrics: None,
         intercept: InterceptMode::Unlocked,
         intercept_global: InterceptMode::Unlocked,
     });
@@ -704,8 +698,6 @@ fn show_outbox_fixture(
         last_receive: tokio::time::Instant::now(),
         context: None,
         flattened_env: Arc::new(Vec::new()),
-        terminal_cursor_coordinates: None,
-        current_session_metrics: None,
         intercept: InterceptMode::Unlocked,
         intercept_global: InterceptMode::Unlocked,
     });

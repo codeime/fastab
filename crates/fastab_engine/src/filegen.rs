@@ -541,7 +541,6 @@ fn environment_value(name: &str, env: &[(String, String)]) -> Option<String> {
     std::env::var(name).ok()
 }
 
-#[cfg(unix)]
 fn user_home_dir(username: &str) -> Option<PathBuf> {
     let username = CString::new(username).ok()?;
     // `getpwnam` uses process-global storage and can race when several
@@ -583,11 +582,6 @@ fn user_home_dir(username: &str) -> Option<PathBuf> {
             .ok()
             .map(PathBuf::from);
     }
-}
-
-#[cfg(not(unix))]
-fn user_home_dir(_username: &str) -> Option<PathBuf> {
-    None
 }
 
 fn dir_prefix(prefix: &str) -> String {
@@ -944,7 +938,6 @@ mod tests {
         assert_eq!(names, vec!["Alpha", "beta", "zeta", ".Alpha", ".zeta", "../"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn follows_symlink_directories() {
         let dir = tempfile::tempdir().unwrap();
@@ -1221,7 +1214,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn expands_existing_local_user_home_and_leaves_unknown_user_literal() {
         let Some(root_home) = user_home_dir("root") else {

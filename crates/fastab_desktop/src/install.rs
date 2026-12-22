@@ -3,20 +3,16 @@ use std::sync::Arc;
 use fastab_integrations::Integration;
 use fastab_integrations::ssh::SshIntegration;
 use fastab_os_shim::Context;
-#[cfg(target_os = "macos")]
 use fastab_util::directories::fig_data_dir;
-#[cfg(target_os = "macos")]
 use macos_utils::bundle::get_bundle_path_for_executable;
 use tracing::error;
 
 /// Tracks whether macOS has ever actually granted us Accessibility, so a grant that silently stops
 /// working can be told apart from one that was never given.
-#[cfg(target_os = "macos")]
 const ACCESSIBILITY_GRANTED_KEY: &str = "desktop.accessibilityGranted";
 
 /// Notes that macOS has actually granted Accessibility. Idempotent, and safe to call from the
 /// runtime permission-change handler as well as at launch.
-#[cfg(target_os = "macos")]
 pub fn record_accessibility_grant() {
     use tracing::warn;
 
@@ -36,7 +32,6 @@ pub fn record_accessibility_grant() {
 ///
 /// A grant that silently stops working is surfaced in the tray. System Settings
 /// is opened only when the user clicks Grant on the settings page.
-#[cfg(target_os = "macos")]
 fn reconcile_accessibility_permission() {
     use macos_utils::accessibility::accessibility_is_enabled;
     use tracing::{info, warn};
@@ -60,13 +55,11 @@ fn reconcile_accessibility_permission() {
 /// Run items at launch
 #[allow(unused_variables)]
 pub async fn run_install(ctx: Arc<Context>, ignore_immediate_update: bool, prompt_for_permissions: bool) {
-    #[cfg(target_os = "macos")]
     {
         initialize_fig_dir(&fastab_os_shim::Env::new()).await.ok();
     }
 
     // Runs on every launch.
-    #[cfg(target_os = "macos")]
     reconcile_accessibility_permission();
 
     // update ssh integration
@@ -78,7 +71,6 @@ pub async fn run_install(ctx: Arc<Context>, ignore_immediate_update: bool, promp
 }
 
 /// Symlink, and overwrite if it already exists and is invalid or not a symlink
-#[cfg(target_os = "macos")]
 async fn symlink(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::Path>) -> Result<(), std::io::Error> {
     use std::io::ErrorKind;
 
@@ -109,7 +101,6 @@ async fn symlink(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::Pa
 }
 
 /// Leave unrelated PTY executables and links intact when the short name collides.
-#[cfg(target_os = "macos")]
 async fn symlink_pty(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
     match tokio::fs::symlink_metadata(dst).await {
         Ok(metadata) => {
@@ -148,7 +139,6 @@ async fn symlink_pty(src: &std::path::Path, dst: &std::path::Path) -> std::io::R
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 fn file_sha256(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
     use std::io::Read;
 
@@ -166,7 +156,6 @@ fn file_sha256(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub async fn initialize_fig_dir(env: &fastab_os_shim::Env) -> anyhow::Result<()> {
     use std::fs;
 
@@ -291,7 +280,6 @@ mod test {
         );
     }
 
-    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn test_symlink() {
         use tempfile::tempdir;

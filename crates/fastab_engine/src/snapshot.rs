@@ -19,13 +19,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 
-#[cfg(unix)]
 use std::ffi::{CStr, CString};
-#[cfg(unix)]
 use std::fs::File;
-#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 /// Files the opener already read while hashing the tree. The first hook
@@ -75,13 +71,11 @@ impl fmt::Debug for SidecarIndexSlot {
 /// A file read and verified against this generation's digest, kept open for
 /// ranged reads of that same inode. A read refuses once the inode's size or
 /// change times moved, which an in-place write cannot avoid.
-#[cfg(unix)]
 pub(crate) struct PinnedFile {
     file: File,
     identity: FileIdentity,
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileIdentity {
     inode: u64,
@@ -90,7 +84,6 @@ struct FileIdentity {
     changed: (i64, i64),
 }
 
-#[cfg(unix)]
 impl FileIdentity {
     fn of(stat: &libc::stat) -> Self {
         Self {
@@ -102,7 +95,6 @@ impl FileIdentity {
     }
 }
 
-#[cfg(unix)]
 impl PinnedFile {
     /// The inode still has the size and change times it had when verified.
     pub(crate) fn is_intact(&self) -> bool {
@@ -144,14 +136,10 @@ impl fmt::Debug for CapturedFiles {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Generation {
-    #[cfg(unix)]
     root_identity: RootIdentity,
-    #[cfg(not(unix))]
-    canonical_path: PathBuf,
     marker_digest: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RootIdentity {
     device: u64,
@@ -168,7 +156,6 @@ impl DirectorySnapshot {
     /// Open and validate the directory shape while recording a digest for
     /// every regular file. No per-file descriptor survives this call.
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        #[cfg(unix)]
         {
             let root_fd = open_root(path)?;
             let root_stat = fstat_fd(root_fd.as_raw_fd())?;
@@ -199,44 +186,6 @@ impl DirectorySnapshot {
                 }),
             })
         }
-
-        #[cfg(not(unix))]
-        {
-            let metadata = std::fs::symlink_metadata(path)?;
-            if !metadata.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotADirectory,
-                    format!("{} is not a directory", path.display()),
-                ));
-            }
-            let canonical_path = std::fs::canonicalize(path)?;
-            let mut entries = HashMap::new();
-            entries.insert(PathBuf::new(), EntryKind::Directory);
-            let mut file_digests = HashMap::new();
-            let mut captured_files = HashMap::new();
-            capture_tree_path(
-                path,
-                Path::new(""),
-                &mut entries,
-                &mut file_digests,
-                &mut captured_files,
-            )?;
-            let marker_digest = file_digests.get(Path::new(".spec-pair.json")).cloned();
-            Ok(Self {
-                inner: Arc::new(SnapshotInner {
-                    display_path: path.to_path_buf(),
-                    entries,
-                    file_digests,
-                    captured_files: CapturedFiles(Mutex::new(captured_files)),
-                    generation: Generation {
-                        canonical_path,
-                        marker_digest,
-                    },
-                    stale: AtomicBool::new(false),
-                    sidecar_index: SidecarIndexSlot::default(),
-                }),
-            })
-        }
     }
 
     pub(crate) fn display_path(&self) -> &Path {
@@ -256,7 +205,6 @@ impl DirectorySnapshot {
             ));
         };
 
-        #[cfg(unix)]
         let bytes = {
             let root_fd = match open_root(&self.inner.display_path) {
                 Ok(fd) => fd,
@@ -293,41 +241,6 @@ impl DirectorySnapshot {
                 return Err(error);
             }
             bytes
-        };
-
-        #[cfg(not(unix))]
-        let bytes = {
-            if std::fs::canonicalize(&self.inner.display_path).ok().as_deref()
-                != Some(&self.inner.generation.canonical_path)
-            {
-                self.mark_stale();
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "specs directory generation was replaced",
-                ));
-            }
-            let path = self.inner.display_path.join(relative);
-            let metadata = match std::fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    self.mark_stale();
-                    return Err(error);
-                },
-            };
-            if !metadata.is_file() {
-                self.mark_stale();
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} is not a regular file", relative.display()),
-                ));
-            }
-            match std::fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.mark_stale();
-                    return Err(error);
-                },
-            }
         };
 
         if sha256_hex(&bytes) != *expected {
@@ -437,7 +350,6 @@ impl DirectorySnapshot {
 
     /// [`Self::read_file`], keeping the descriptor for ranged reads of the
     /// verified inode. Failures mark the snapshot stale, as reads do.
-    #[cfg(unix)]
     pub(crate) fn pin_file(&self, relative: &Path) -> io::Result<(PinnedFile, Vec<u8>)> {
         validate_relative_path(relative)?;
         let Some(expected) = self.inner.file_digests.get(relative) else {
@@ -454,7 +366,6 @@ impl DirectorySnapshot {
         pinned
     }
 
-    #[cfg(unix)]
     #[allow(clippy::verbose_file_reads)]
     fn read_pinned(&self, relative: &Path, expected: &str) -> io::Result<(PinnedFile, Vec<u8>)> {
         let root_fd = open_root(&self.inner.display_path)?;
@@ -503,20 +414,12 @@ impl DirectorySnapshot {
     /// request may still use identical files, while different files fail in
     /// `read_file` and force the next request to rebuild.
     pub(crate) fn generation_changed(&self) -> bool {
-        #[cfg(unix)]
         {
             let current = open_root(&self.inner.display_path)
                 .and_then(|fd| fstat_fd(fd.as_raw_fd()).map(|stat| root_identity(&stat)));
             if current.as_ref().ok() != Some(&self.inner.generation.root_identity) {
                 return true;
             }
-        }
-
-        #[cfg(not(unix))]
-        if std::fs::canonicalize(&self.inner.display_path).ok().as_deref()
-            != Some(&self.inner.generation.canonical_path)
-        {
-            return true;
         }
 
         if self.inner.generation.marker_digest.is_none() {
@@ -528,7 +431,6 @@ impl DirectorySnapshot {
     }
 }
 
-#[cfg(unix)]
 fn open_root(path: &Path) -> io::Result<OwnedFd> {
     let bytes = path.as_os_str().as_bytes();
     let path = CString::new(bytes).map_err(|error| {
@@ -545,7 +447,6 @@ fn open_root(path: &Path) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-#[cfg(unix)]
 fn open_relative(parent_fd: i32, relative: &Path) -> io::Result<OwnedFd> {
     let mut current = duplicate_fd(parent_fd)?;
     let components = relative_components(relative)?;
@@ -574,21 +475,17 @@ fn open_relative(parent_fd: i32, relative: &Path) -> io::Result<OwnedFd> {
 
 /// Files opened by the walk and waiting for a hashing thread. Bounds the
 /// descriptors held at once beyond the directory chain.
-#[cfg(unix)]
 const HASH_QUEUE: usize = 16;
 
 /// Hashing runs on up to this many threads while the walk continues.
-#[cfg(unix)]
 const MAX_HASH_THREADS: usize = 4;
 
-#[cfg(unix)]
 type HashedFile = (PathBuf, String, Option<Vec<u8>>);
 
 /// Walk the tree on this thread and hash its files on a few others. Opening
 /// a generation digested all ~880 IR files one after another: 126 ms of
 /// the first completion after launch on CI. The walk still opens and
 /// checks every entry in order; only reading and hashing are spread out.
-#[cfg(unix)]
 fn capture_tree(
     root_fd: i32,
     current: &Path,
@@ -639,7 +536,6 @@ fn capture_tree(
     })
 }
 
-#[cfg(unix)]
 fn hash_file(relative: PathBuf, fd: OwnedFd, buffer: &mut [u8]) -> io::Result<HashedFile> {
     let mut file = File::from(fd);
     let mut captured = HashMap::new();
@@ -648,7 +544,6 @@ fn hash_file(relative: PathBuf, fd: OwnedFd, buffer: &mut [u8]) -> io::Result<Ha
     Ok((relative, digest, bytes))
 }
 
-#[cfg(unix)]
 fn walk_tree(
     parent_fd: i32,
     current: &Path,
@@ -695,7 +590,6 @@ fn walk_tree(
     Ok(())
 }
 
-#[cfg(unix)]
 fn read_dir_fd(fd: i32) -> io::Result<Vec<std::ffi::OsString>> {
     let duplicate = duplicate_fd(fd)?;
     let raw = duplicate.into_raw_fd();
@@ -734,7 +628,6 @@ fn read_dir_fd(fd: i32) -> io::Result<Vec<std::ffi::OsString>> {
     Ok(names)
 }
 
-#[cfg(unix)]
 fn duplicate_fd(fd: i32) -> io::Result<OwnedFd> {
     let duplicate = unsafe { libc::dup(fd) };
     if duplicate < 0 {
@@ -743,7 +636,6 @@ fn duplicate_fd(fd: i32) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(duplicate) })
 }
 
-#[cfg(unix)]
 fn fstat_fd(fd: i32) -> io::Result<libc::stat> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } < 0 {
@@ -752,7 +644,6 @@ fn fstat_fd(fd: i32) -> io::Result<libc::stat> {
     Ok(unsafe { stat.assume_init() })
 }
 
-#[cfg(unix)]
 fn root_identity(stat: &libc::stat) -> RootIdentity {
     RootIdentity {
         // `st_dev` is already `u64` on Linux and a narrower type on some other Unix
@@ -763,17 +654,14 @@ fn root_identity(stat: &libc::stat) -> RootIdentity {
     }
 }
 
-#[cfg(unix)]
 fn is_regular_file(stat: &libc::stat) -> bool {
     (stat.st_mode & libc::S_IFMT) == libc::S_IFREG
 }
 
-#[cfg(unix)]
 fn is_directory(stat: &libc::stat) -> bool {
     (stat.st_mode & libc::S_IFMT) == libc::S_IFDIR
 }
 
-#[cfg(unix)]
 fn relative_components(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     let mut components = Vec::new();
     for component in path.components() {
@@ -795,66 +683,12 @@ fn relative_components(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     Ok(components)
 }
 
-#[cfg(not(unix))]
-fn capture_tree_path(
-    root: &Path,
-    current: &Path,
-    entries: &mut HashMap<PathBuf, EntryKind>,
-    file_digests: &mut HashMap<PathBuf, String>,
-    captured_files: &mut HashMap<PathBuf, Vec<u8>>,
-) -> io::Result<()> {
-    for entry in std::fs::read_dir(root.join(current))? {
-        let entry = entry?;
-        let relative = current.join(entry.file_name());
-        let metadata = std::fs::symlink_metadata(entry.path())?;
-        if metadata.is_dir() {
-            entries.insert(relative.clone(), EntryKind::Directory);
-            capture_tree_path(root, &relative, entries, file_digests, captured_files)?;
-        } else if metadata.is_file() {
-            let mut file = std::fs::File::open(entry.path())?;
-            let digest = capture_file_digest(&mut file, &relative, captured_files)?;
-            entries.insert(relative.clone(), EntryKind::File);
-            file_digests.insert(relative, digest);
-        } else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "snapshot contains a special entry",
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn validate_relative_path(path: &Path) -> io::Result<()> {
-    for component in path.components() {
-        if !matches!(component, std::path::Component::Normal(_)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("unsafe relative path: {}", path.display()),
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
 fn validate_relative_path(path: &Path) -> io::Result<()> {
     relative_components(path).map(|_| ())
 }
 
 fn should_capture_on_open(relative: &Path) -> bool {
     CAPTURED_ON_OPEN.iter().any(|name| relative == Path::new(name))
-}
-
-#[cfg(not(unix))]
-fn capture_file_digest(
-    file: &mut impl Read,
-    relative: &Path,
-    captured_files: &mut HashMap<PathBuf, Vec<u8>>,
-) -> io::Result<String> {
-    let mut buffer = vec![0u8; HASH_READ_BUFFER_SIZE];
-    capture_file_digest_with_buf(file, relative, captured_files, &mut buffer)
 }
 
 fn capture_file_digest_with_buf(
@@ -904,14 +738,12 @@ fn digest_hex(digest: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn fifo(path: &Path) {
         let path = CString::new(path.as_os_str().as_bytes()).unwrap();
         // SAFETY: the fixture path is a valid, terminated string.
         assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     }
 
-    #[cfg(unix)]
     fn rejects_fifo_without_a_writer(path: &Path, read: impl FnOnce() -> io::Result<()> + Send + 'static) {
         use std::os::unix::fs::OpenOptionsExt;
         use std::sync::mpsc;
@@ -938,7 +770,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn snapshot_rejects_unrelated_fifo_before_reading_it() {
         let root = tempfile::tempdir().unwrap();
@@ -948,7 +779,6 @@ mod tests {
         rejects_fifo_without_a_writer(&path, move || DirectorySnapshot::open(&directory).map(|_| ()));
     }
 
-    #[cfg(unix)]
     #[test]
     fn snapshot_rejects_a_regular_file_replaced_with_fifo_on_lazy_read() {
         let root = tempfile::tempdir().unwrap();
@@ -962,13 +792,11 @@ mod tests {
         assert!(observer.is_stale());
     }
 
-    #[cfg(unix)]
     fn open_fd_count() -> Option<usize> {
         std::fs::read_dir("/dev/fd").ok().map(|entries| entries.count())
     }
 
     #[test]
-    #[cfg(unix)]
     fn snapshot_does_not_retain_one_descriptor_per_file() {
         let root = tempfile::tempdir().expect("snapshot root");
         for index in 0..256 {

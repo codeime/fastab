@@ -81,7 +81,6 @@ pub async fn start_remote_ipc(
             std::fs::create_dir_all(parent).context("Failed creating socket path")?;
         }
 
-        #[cfg(unix)]
         {
             use std::fs::Permissions;
             use std::os::unix::fs::PermissionsExt;
@@ -204,8 +203,6 @@ pub async fn handle_remote_ipc(
                                     },
                                     context: None,
                                     flattened_env: Arc::new(Vec::new()),
-                                    terminal_cursor_coordinates: None,
-                                    current_session_metrics: None,
                                     intercept: InterceptMode::Unlocked,
                                     intercept_global: InterceptMode::Unlocked
                                 });

@@ -1,6 +1,4 @@
-use crate::proto::local::{
-    EditBufferHook, InterceptedKeyHook, PostExecHook, PreExecHook, PromptHook, ShellContext, TerminalCursorCoordinates,
-};
+use crate::proto::local::{EditBufferHook, InterceptedKeyHook, PostExecHook, PreExecHook, PromptHook, ShellContext};
 use crate::proto::remote::{Hostbound, hostbound};
 
 fn hook_enum_to_hook(request: hostbound::request::Request) -> hostbound::Request {
@@ -22,11 +20,10 @@ pub fn new_edit_buffer_hook(
     text: impl Into<String>,
     cursor: i64,
     histno: i64,
-    coords: impl Into<Option<TerminalCursorCoordinates>>,
 ) -> hostbound::Request {
     hook_enum_to_hook(hostbound::request::Request::EditBuffer(EditBufferHook {
         context: context.into(),
-        terminal_cursor_coordinates: coords.into(),
+        terminal_cursor_coordinates: None,
         text: text.into(),
         cursor,
         histno,
@@ -77,7 +74,7 @@ mod tests {
 
     #[test]
     fn test_new_hooks() {
-        new_edit_buffer_hook(None, "test", 0, 0, None);
+        new_edit_buffer_hook(None, "test", 0, 0);
         new_prompt_hook(None);
         new_preexec_hook(None);
         new_postexec_hook(None, None, None);

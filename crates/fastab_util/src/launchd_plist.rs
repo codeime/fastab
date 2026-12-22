@@ -171,12 +171,6 @@ impl LaunchdPlist {
         plist
     }
 
-    /// Set the label
-    pub fn _label(mut self, label: impl Into<String>) -> LaunchdPlist {
-        self.label = label.into();
-        self
-    }
-
     /// Set the program
     pub fn program(mut self, program: impl Into<String>) -> LaunchdPlist {
         self.program = Some(program.into());

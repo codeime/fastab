@@ -27,7 +27,6 @@ pub struct DiagnosticArgs {
 
 impl DiagnosticArgs {
     pub async fn execute(&self) -> Result<ExitCode> {
-        #[cfg(target_os = "macos")]
         if !self.force && !crate::util::desktop::desktop_app_running() {
             use fastab_util::{CLI_BINARY_NAME, PRODUCT_NAME};
             use owo_colors::OwoColorize;

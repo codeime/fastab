@@ -1,7 +1,7 @@
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use fastab_util::directories::fig_data_dir;
 use r2d2::{Pool, PooledConnection};
@@ -47,6 +47,20 @@ pub static DATABASE: LazyLock<Result<Db, DbOpenError>> = LazyLock::new(|| {
     db.migrate().map_err(|e| DbOpenError(e.to_string()))?;
     Ok(db)
 });
+
+/// See [`hold_database_open`].
+static HELD_OPEN: Mutex<Option<DbConnection>> = Mutex::new(None);
+
+/// Keeps one idle connection for the life of this process. Whoever closes the
+/// last connection to a WAL database checkpoints it and deletes the log. With
+/// none held, that is each `fterm` after each command it records.
+///
+/// For the desktop app, which outlives them and prefers direct connections too.
+pub fn hold_database_open() -> Result<()> {
+    let conn = database()?.hold_open()?;
+    *HELD_OPEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(conn);
+    Ok(())
+}
 
 pub fn database() -> Result<&'static Db, DbOpenError> {
     match DATABASE.as_ref() {
@@ -94,8 +108,8 @@ enum Backend {
     /// A connection per call; see [`prefer_direct_connections`]. Each costs an open
     /// and the two pragmas of [`init_connection`], a fraction of a millisecond
     /// at tab start and once per finished command. Closing the last connection
-    /// to a WAL database checkpoints it, but while the desktop runs its pool
-    /// holds a connection, so that only happens with the desktop gone.
+    /// to a WAL database checkpoints it, but the desktop holds one while it
+    /// runs ([`hold_database_open`]), so that only happens with it gone.
     Direct(Arc<Path>),
 }
 
@@ -158,7 +172,6 @@ impl Db {
 
         // Create/restrict the main file before SQLite opens it: WAL and SHM
         // inherit its mode. Repair existing sidecars before any secret write.
-        #[cfg(unix)]
         protect_database_files(path)?;
         Ok(())
     }
@@ -184,6 +197,14 @@ impl Db {
                 Ok(DbConnection::Direct(conn))
             },
         }
+    }
+
+    /// A connection that counts as open to the others. The read makes sure of
+    /// it: SQLite takes its lock on the file when it first reads.
+    fn hold_open(&self) -> Result<DbConnection> {
+        let conn = self.conn()?;
+        conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |_| Ok(()))?;
+        Ok(conn)
     }
 
     #[cfg(test)]
@@ -226,7 +247,6 @@ impl Db {
             .build(conn)?;
 
         // Also check sidecars created while the pool was initialized.
-        #[cfg(unix)]
         protect_database_files(path)?;
 
         Ok(Self {
@@ -420,7 +440,6 @@ impl Db {
     }
 }
 
-#[cfg(unix)]
 fn protect_database_files(path: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     use std::fs::OpenOptions;
@@ -584,6 +603,24 @@ mod tests {
     }
 
     #[test]
+    fn a_held_connection_spares_the_others_the_checkpoint() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let path = tempdir.path().join("data.sqlite3");
+        let log = tempdir.path().join("data.sqlite3-wal");
+        let db = Db::open_direct(&path).unwrap();
+        db.migrate().unwrap();
+        db.set_state_value("alone", true).unwrap();
+        assert!(!log.exists(), "the last connection to close removes the log");
+
+        let held = db.hold_open().unwrap();
+        db.set_state_value("held", true).unwrap();
+        assert!(log.exists());
+        assert_eq!(db.get_state_value("held").unwrap(), Some(serde_json::json!(true)));
+        drop(held);
+        assert!(!log.exists());
+    }
+
+    #[test]
     fn direct_storage_does_not_recreate_a_removed_data_directory() {
         let tempdir = tempfile::tempdir().unwrap();
         let dir = tempdir.path().join("fastab");
@@ -654,7 +691,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn permission_repairs_preserve_cross_process_sqlite_locks() {
         const CHILD_PATH: &str = "FASTAB_SQLITE_LOCK_TEST_PATH";
@@ -719,7 +755,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn database_and_live_sidecars_are_private_before_auth_writes() {
         use std::os::unix::fs::PermissionsExt;
@@ -735,7 +770,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn repairs_existing_sidecars_without_changing_directory_permissions() {
         use std::os::unix::fs::PermissionsExt;
@@ -760,7 +794,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn permission_repairs_reject_symlinks_without_changing_their_targets() {
         use std::os::unix::fs::{PermissionsExt, symlink};

@@ -263,7 +263,6 @@ pub enum WindowEvent {
         position: WindowPosition,
         source: CaretSource,
     },
-    #[cfg(target_os = "macos")]
     TerminalEnabled {
         app: macos_utils::window_server::ApplicationSpecifier,
         cache_identity: Option<(i32, u32)>,
@@ -274,7 +273,6 @@ pub enum WindowEvent {
         /// The input method state could not be read, so `enabled` is a guess.
         sample_uncertain: bool,
     },
-    #[cfg(target_os = "macos")]
     TerminalCaret {
         app: macos_utils::window_server::ApplicationSpecifier,
         cache_identity: Option<(i32, u32)>,
@@ -300,7 +298,6 @@ impl WindowEvent {
         match self {
             Self::NavigateRelative { path } => cow_capacity(path),
             Self::CaretPositionHook { source, .. } => source.bundle_id.as_ref().map_or(0, String::capacity),
-            #[cfg(target_os = "macos")]
             Self::TerminalEnabled { app, .. } | Self::TerminalCaret { app, .. } => app.bundle_id.capacity(),
             _ => 0,
         }

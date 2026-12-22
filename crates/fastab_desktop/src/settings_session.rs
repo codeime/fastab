@@ -11,8 +11,8 @@
 //! [`settings_process`](crate::settings_process). Both ends are pinned by
 //! `testdata/settings-protocol.json`, which the Swift tests read too.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use fastab_settings::settings;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,12 @@ use crate::update::{self, ReleaseInfo, StagedApp, UpdateState};
 /// Raised when a message changes in a way an older window could not read. Both
 /// ends ship in one bundle, so a mismatch means a half-replaced install.
 const PROTOCOL_VERSION: u32 = 2;
+
+/// The latest change of the login item asked for, by this window or an earlier
+/// one. Changes run on several threads; only the latest may have the last word.
+static LOGIN_ITEM_CHANGE: AtomicU64 = AtomicU64::new(0);
+/// Held while the login item is changed.
+static LOGIN_ITEM: Mutex<()> = Mutex::new(());
 
 /// A setting the window may read and write, with the value it has when unset.
 enum Kind {
@@ -387,10 +393,7 @@ fn popup(theme: &str) -> Popup {
 
 /// How to grant Accessibility on this macOS version, in one line.
 fn accessibility_hint() -> Localized {
-    #[cfg(target_os = "macos")]
     let drag = macos_utils::accessibility::current_os_supports_accessibility_drag();
-    #[cfg(not(target_os = "macos"))]
-    let drag = true;
     let (en, zh) = if drag {
         (
             "For Accessibility, drag Fastab from the card into the System Settings list. This page updates on its own.",
@@ -415,6 +418,8 @@ pub(crate) enum SessionEvent {
     /// `settings.json` changed, here or in another process.
     SettingsChanged,
     LoginItem {
+        /// The change it follows; an earlier one's news is out of date.
+        round: u64,
         enabled: bool,
         /// `None` for a plain read, which leaves an earlier refusal on show.
         change: Option<Result<(), String>>,
@@ -441,6 +446,9 @@ pub(crate) struct Session {
     guide_shown: Option<GuideKind>,
     merge: PermissionMergeState,
     login_item: LoginItem,
+    /// This window's last change of it, and whether the system still works on it.
+    login_item_round: u64,
+    login_item_changing: bool,
     update: UpdateState,
     update_cancel: Option<Arc<AtomicBool>>,
     update_round: u64,
@@ -474,6 +482,8 @@ impl Session {
             repairing: None,
             merge: PermissionMergeState::default(),
             login_item: LoginItem::default(),
+            login_item_round: 0,
+            login_item_changing: false,
             update: UpdateState::Idle,
             update_cancel: None,
             update_round: 0,
@@ -586,14 +596,12 @@ impl Session {
             },
             SessionEvent::Guide(kind) => self.guide_shown = kind,
             SessionEvent::SettingsChanged => {},
-            SessionEvent::LoginItem { enabled, change } => {
+            SessionEvent::LoginItem { round, .. } if round != self.login_item_round => {},
+            SessionEvent::LoginItem { enabled, change, .. } => {
                 self.login_item.enabled = enabled;
+                self.login_item_changing = false;
                 match change {
-                    Some(Ok(())) => {
-                        self.login_item.error = None;
-                        // The desktop app reads this at launch; keep it in step.
-                        self.store("app.launchOnStartup", enabled.into());
-                    },
+                    Some(Ok(())) => self.login_item.error = None,
                     Some(Err(message)) => self.login_item.error = Some(message),
                     None => {},
                 }
@@ -650,32 +658,48 @@ impl Session {
 
     fn set(&self, key: &str, value: &Value) {
         match accepted_setting(key, value) {
-            Some(value) => self.store(key, value),
+            Some(value) => store(&self.proxy, key, value),
             None => warn!(key, "Refusing a setting the Settings window may not write"),
         }
     }
 
-    fn store(&self, key: &str, value: Value) {
-        match settings::set_value(key, value) {
-            // The file watcher says so too, but only after the file system does.
-            Ok(()) => {
-                self.proxy.send_event(Event::ReloadCredentials).ok();
-            },
-            Err(err) => error!(%err, key, "Failed to write setting"),
-        }
-    }
-
     fn read_login_item(&self) {
+        // The change under way reports the result.
+        if self.login_item_changing {
+            return;
+        }
+        let round = self.login_item_round;
         let events = self.events.clone();
         tokio::task::spawn_blocking(move || {
             let enabled = pooled(login_item_enabled);
-            events.send(SessionEvent::LoginItem { enabled, change: None }).ok();
+            events
+                .send(SessionEvent::LoginItem {
+                    round,
+                    enabled,
+                    change: None,
+                })
+                .ok();
         });
     }
 
-    fn set_login_item(&self, enabled: bool) {
+    /// Shows the change before the system has made it: the answer to the request
+    /// goes out at once, and the old value in it would turn the switch back.
+    fn expect_login_item(&mut self, enabled: bool) -> u64 {
+        self.login_item_round = LOGIN_ITEM_CHANGE.fetch_add(1, Ordering::SeqCst) + 1;
+        self.login_item_changing = true;
+        self.login_item.enabled = enabled;
+        self.login_item_round
+    }
+
+    fn set_login_item(&mut self, enabled: bool) {
+        let round = self.expect_login_item(enabled);
         let events = self.events.clone();
+        let proxy = self.proxy.clone();
         tokio::task::spawn_blocking(move || {
+            let _one_at_a_time = LOGIN_ITEM.lock().unwrap_or_else(|err| err.into_inner());
+            if LOGIN_ITEM_CHANGE.load(Ordering::SeqCst) != round {
+                return;
+            }
             let (enabled, change) = pooled(|| {
                 let change = fastab_integrations::login_item::set_enabled(enabled).map_err(|err| {
                     error!(%err, "Failed to update login item");
@@ -683,8 +707,14 @@ impl Session {
                 });
                 (login_item_enabled(), change)
             });
+            if change.is_ok() {
+                // The desktop app reads this at launch; keep it in step, also
+                // when the window has closed meanwhile.
+                store(&proxy, "app.launchOnStartup", enabled.into());
+            }
             events
                 .send(SessionEvent::LoginItem {
+                    round,
                     enabled,
                     change: Some(change),
                 })
@@ -853,6 +883,16 @@ impl Session {
     }
 }
 
+fn store(proxy: &EventLoopProxy, key: &str, value: Value) {
+    match settings::set_value(key, value) {
+        // The file watcher says so too, but only after the file system does.
+        Ok(()) => {
+            proxy.send_event(Event::ReloadCredentials).ok();
+        },
+        Err(err) => error!(%err, key, "Failed to write setting"),
+    }
+}
+
 fn discard(event: SessionEvent) {
     if let SessionEvent::UpdateStaged { result: Ok(staged), .. } = event {
         staged.cleanup();
@@ -874,14 +914,7 @@ fn login_item_enabled() -> bool {
 
 /// These run on tokio's blocking threads, which have no autorelease pool.
 fn pooled<T>(work: impl FnOnce() -> T) -> T {
-    #[cfg(target_os = "macos")]
-    {
-        objc2::rc::autoreleasepool(|_| work())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        work()
-    }
+    objc2::rc::autoreleasepool(|_| work())
 }
 
 fn open_licenses() {
@@ -935,6 +968,8 @@ mod tests {
             repairing: None,
             merge: PermissionMergeState::default(),
             login_item: LoginItem::default(),
+            login_item_round: 0,
+            login_item_changing: false,
             update: UpdateState::Idle,
             update_cancel: None,
             update_round: 0,
@@ -1132,6 +1167,30 @@ mod tests {
             value: json!(true),
         });
         assert!(session.changed_state_line().is_some());
+    }
+
+    #[test]
+    fn the_login_item_switch_follows_the_last_change_only() {
+        let (mut session, _inbox, _app) = session();
+        let first = session.expect_login_item(true);
+        assert!(session.login_item.enabled, "the answer to the request shows the change");
+        let second = session.expect_login_item(false);
+        session.on_event(SessionEvent::LoginItem {
+            round: first,
+            enabled: true,
+            change: Some(Ok(())),
+        });
+        assert!(!session.login_item.enabled);
+        assert!(session.login_item_changing);
+        // The system refused, so the switch goes back.
+        session.on_event(SessionEvent::LoginItem {
+            round: second,
+            enabled: true,
+            change: Some(Err("refused".into())),
+        });
+        assert!(session.login_item.enabled);
+        assert!(!session.login_item_changing);
+        assert_eq!(session.login_item.error.as_deref(), Some("refused"));
     }
 
     #[test]

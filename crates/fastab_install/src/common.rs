@@ -26,13 +26,6 @@ bitflags::bitflags! {
     }
 }
 
-#[cfg(target_os = "linux")]
-impl InstallComponents {
-    pub fn all_linux_minimal() -> Self {
-        Self::SHELL_INTEGRATIONS | Self::BINARY | Self::SSH
-    }
-}
-
 pub async fn uninstall(components: InstallComponents, ctx: Arc<Context>) -> Result<(), Error> {
     let ssh_result = if components.contains(InstallComponents::SSH) {
         SshIntegration::new()?.uninstall().await
@@ -69,7 +62,6 @@ pub async fn uninstall(components: InstallComponents, ctx: Arc<Context>) -> Resu
         for folder in folders {
             for binary_name in &all_binary_names {
                 let binary_path = folder.join(binary_name);
-                #[cfg(target_os = "macos")]
                 if pty_names.contains(binary_name) {
                     // A common short name may belong to another tool. Only
                     // remove links into our bundle, including stale links.
@@ -99,7 +91,6 @@ pub async fn uninstall(components: InstallComponents, ctx: Arc<Context>) -> Resu
 
     let daemon_result = Ok(());
 
-    #[cfg(target_os = "macos")]
     if components.contains(InstallComponents::INPUT_METHOD) {
         use fastab_integrations::Error;
         use fastab_integrations::input_method::{InputMethod, InputMethodError};
@@ -155,7 +146,6 @@ pub async fn install(components: InstallComponents, env: &Env) -> Result<(), Err
         SshIntegration::new()?.install().await?;
     }
 
-    #[cfg(target_os = "macos")]
     if components.contains(InstallComponents::INPUT_METHOD) {
         use fastab_integrations::input_method::InputMethod;
         InputMethod::default().install().await?;

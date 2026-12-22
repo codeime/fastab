@@ -610,7 +610,6 @@ mod tests {
 
     fn focus_event() -> Event {
         Event::PlatformBoundEvent(crate::platform::PlatformBoundEvent::ExternalWindowFocusChanged {
-            #[cfg(target_os = "macos")]
             app: macos_utils::window_server::ApplicationSpecifier {
                 pid: 1,
                 bundle_id: "test.terminal".into(),

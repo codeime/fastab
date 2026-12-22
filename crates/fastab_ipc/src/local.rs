@@ -2,11 +2,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use fastab_proto::local::{
-    self, BundleMetadataCommand, BundleMetadataResponse, CommandResponse, DebugModeCommand, DevtoolsCommand,
-    DumpStateCommand, DumpStateResponse, InputMethodAction, InputMethodCommand, LogLevelCommand, LogLevelResponse,
-    LoginCommand, LogoutCommand, OpenUiElementCommand, PromptAccessibilityCommand, QuitCommand, RestartCommand,
-    RestartSettingsListenerCommand, UiElement, UpdateCommand, command, command_response, devtools_command,
-    dump_state_command,
+    self, CommandResponse, DebugModeCommand, DevtoolsCommand, DumpStateCommand, DumpStateResponse, LogLevelCommand,
+    LogLevelResponse, OpenUiElementCommand, PromptAccessibilityCommand, QuitCommand, RestartSettingsListenerCommand,
+    UiElement, UpdateCommand, command, command_response, devtools_command, dump_state_command,
 };
 use fastab_util::directories;
 
@@ -81,26 +79,6 @@ fn decode_dump_state_response(resp: Option<CommandResponse>) -> Result<DumpState
     }
 }
 
-pub async fn bundle_metadata_command() -> Result<BundleMetadataResponse> {
-    let command = command::Command::BundleMetadata(BundleMetadataCommand {});
-    let resp: Option<local::CommandResponse> = send_recv_command_to_socket(command).await?;
-
-    match resp {
-        Some(CommandResponse {
-            response: Some(command_response::Response::BundleMetadata(resp)),
-            ..
-        }) => Ok(resp),
-        _ => Err(RecvError::InvalidMessageType.into()),
-    }
-}
-
-pub async fn input_method_command(action: InputMethodAction) -> Result<()> {
-    let command = command::Command::InputMethod(InputMethodCommand {
-        actions: Some(action.into()),
-    });
-    send_command_to_socket(command).await
-}
-
 pub async fn prompt_accessibility_command() -> Result<()> {
     let command = command::Command::PromptAccessibility(PromptAccessibilityCommand {});
     send_command_to_socket(command).await
@@ -111,23 +89,8 @@ pub async fn update_command(force: bool) -> Result<Option<CommandResponse>> {
     send_recv_command_to_socket_with_timeout(command, std::time::Duration::from_secs(120)).await
 }
 
-pub async fn restart_command() -> Result<()> {
-    let command = command::Command::Restart(RestartCommand {});
-    send_command_to_socket(command).await
-}
-
 pub async fn quit_command() -> Result<()> {
     let command = command::Command::Quit(QuitCommand {});
-    send_command_to_socket(command).await
-}
-
-pub async fn login_command() -> Result<()> {
-    let command = command::Command::Login(LoginCommand {});
-    send_command_to_socket(command).await
-}
-
-pub async fn logout_command() -> Result<()> {
-    let command = command::Command::Logout(LogoutCommand {});
     send_command_to_socket(command).await
 }
 

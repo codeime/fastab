@@ -14,7 +14,6 @@ pub type ExitSender = oneshot::Sender<std::io::Result<portable_pty::ExitStatus>>
 /// Sends the shell's exit status on `exited` once it has exited. Call inside
 /// the tokio runtime.
 pub fn watch(shell: Shell, exited: ExitSender) {
-    #[cfg(target_os = "macos")]
     let Some((shell, exited)) = kqueue::watch(shell, exited) else {
         return;
     };
@@ -25,7 +24,6 @@ fn wait_on_thread(mut shell: Shell, exited: ExitSender) {
     std::thread::spawn(move || exited.send(shell.wait()));
 }
 
-#[cfg(target_os = "macos")]
 mod kqueue {
     use fastab_util::process_exit::ExitWatch;
     use tracing::warn;

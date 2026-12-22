@@ -136,30 +136,6 @@ impl AsyncWrite for MessageSink {
 }
 
 async fn get_forwarded_stream() -> Result<ForwardedConnection> {
-    #[cfg(target_os = "linux")]
-    if fastab_util::system_info::in_wsl() {
-        use std::process::Stdio;
-
-        use anyhow::Context as AnyhowContext;
-
-        let mut child = tokio::process::Command::new("fig.exe")
-            .args(["_", "stream-from-socket"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-
-        let stdin = child.stdin.take().context("Failed to open stdin")?;
-        let stdout = child.stdout.take().context("Failed to open stdout")?;
-
-        return Ok(ForwardedConnection {
-            reader: MessageSource::ChildStdout(stdout),
-            writer: MessageSink::ChildStdin(stdin),
-            child: Some(child),
-        });
-    }
-
     let socket = directories::remote_socket_path()?;
     let stream = fastab_ipc::socket_connect_timeout(&socket, CONNECTION_TIMEOUT).await?;
     let (reader, writer) = tokio::io::split(stream);
@@ -177,7 +153,6 @@ pub(crate) struct SocketFile(std::path::PathBuf);
 
 impl SocketFile {
     fn new(path: std::path::PathBuf) -> Self {
-        #[cfg(unix)]
         unlink_on_termination(&path);
         Self(path)
     }
@@ -189,10 +164,8 @@ impl Drop for SocketFile {
     }
 }
 
-#[cfg(unix)]
 static TERMINATION_UNLINK_PATH: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
 
-#[cfg(unix)]
 extern "C" fn unlink_and_reraise(signo: std::ffi::c_int) {
     use nix::sys::signal::{SigHandler, Signal, raise, signal};
     // Async-signal-safe only: unlink, restore the default action, re-raise.
@@ -205,7 +178,6 @@ extern "C" fn unlink_and_reraise(signo: std::ffi::c_int) {
     }
 }
 
-#[cfg(unix)]
 fn unlink_on_termination(path: &std::path::Path) {
     use std::os::unix::ffi::OsStrExt;
 
@@ -253,7 +225,6 @@ pub(crate) async fn spawn_figterm_ipc(
             error!(%err, "Failed to create {PTY_BINARY_NAME} socket directory");
         }
 
-        #[cfg(unix)]
         {
             use std::fs::Permissions;
             use std::os::unix::fs::PermissionsExt;

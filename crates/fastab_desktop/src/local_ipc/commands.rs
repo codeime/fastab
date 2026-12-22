@@ -42,11 +42,9 @@ pub async fn diagnostic(_: DiagnosticsCommand, figterm_state: &FigtermState) -> 
 
     let response = DiagnosticsResponse {
         autocomplete_active: Some(true),
-        #[cfg(target_os = "macos")]
         path_to_bundle: macos_utils::bundle::get_bundle_path()
             .and_then(|path| path.to_str().map(|s| s.to_owned()))
             .unwrap_or_default(),
-        #[cfg(target_os = "macos")]
         accessibility: if macos_utils::accessibility::accessibility_is_enabled() {
             "true".into()
         } else {
@@ -235,7 +233,6 @@ mod tests {
 
     use super::*;
 
-    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn bundle_metadata_reports_the_running_process_without_packaged_metadata() {
         let context = Context::new();

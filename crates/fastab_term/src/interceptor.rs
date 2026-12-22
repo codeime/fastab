@@ -151,12 +151,6 @@ impl KeyInterceptor {
         Ok(())
     }
 
-    pub fn set_intercept_global(&mut self, intercept_global: bool) {
-        trace!("Setting intercept global to {intercept_global}");
-        self.intercept_global = intercept_global;
-        self.intercepts_owner = Some(RequestOrigin::Local);
-    }
-
     pub fn set_intercept(&mut self, intercept: bool) {
         trace!("Setting intercept to {intercept}");
         self.intercept = intercept;

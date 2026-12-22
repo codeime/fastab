@@ -508,11 +508,6 @@ pub(super) fn parse_json(source: &str) -> Result<JsonValue, AdapterError> {
     serde_json::from_str(source).map_err(|_error| throw("SyntaxError"))
 }
 
-#[allow(dead_code)]
-pub(super) fn index_of_sep(value: &str, needle: &str) -> i64 {
-    js_index_of(value, needle)
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;

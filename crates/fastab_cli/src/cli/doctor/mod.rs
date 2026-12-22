@@ -20,7 +20,6 @@ use crossterm::style::Stylize;
 use crossterm::terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode};
 use crossterm::{cursor, execute};
 use eyre::{ContextCompat, Result, WrapErr};
-#[cfg(target_os = "macos")]
 use fastab_integrations::input_method::InputMethodError;
 use fastab_integrations::shell::{ShellExt, ShellIntegration};
 use fastab_integrations::ssh::SshIntegration;
@@ -32,7 +31,6 @@ use fastab_settings::JsonStore;
 use fastab_util::directories::{remote_socket_path, settings_path};
 use fastab_util::env_var::{PROCESS_LAUNCHED_BY_Q, Q_PARENT, QTERM_SESSION_ID};
 use fastab_util::macos::BUNDLE_CONTENTS_INFO_PLIST_PATH;
-use fastab_util::system_info::SupportLevel;
 use fastab_util::terminal::in_special_terminal;
 use fastab_util::{
     APP_BUNDLE_ID, APP_BUNDLE_NAME, CLI_BINARY_NAME, CLI_CRATE_NAME, PRODUCT_NAME, PTY_BINARY_NAME, RUNTIME_DIR_NAME,
@@ -340,7 +338,6 @@ impl DoctorCheck for FigBinCheck {
     }
 }
 
-#[cfg(unix)]
 macro_rules! path_check {
     ($name:ident, $path:expr) => {
         struct $name;
@@ -361,7 +358,6 @@ macro_rules! path_check {
     };
 }
 
-#[cfg(unix)]
 path_check!(LocalBinPathCheck, ".local/bin");
 
 struct AppRunningCheck;
@@ -535,27 +531,6 @@ impl DoctorCheck for FigIntegrationsCheck {
                 fix: None,
                 error: None,
             });
-        }
-
-        #[cfg(target_os = "windows")]
-        if let Some(exe) = fastab_util::get_parent_process_exe() {
-            if exe.ends_with("cmd.exe") {
-                return Err(DoctorError::Error {
-                    reason: "CMD isn't supported yet, please use Git Bash or WSL instead".into(),
-                    info: vec![],
-                    fix: None,
-                    error: None,
-                });
-            }
-
-            if exe.ends_with("powershell.exe") {
-                return Err(DoctorError::Error {
-                    reason: "Powershell isn't supported yet, please use Git Bash or WSL instead".into(),
-                    info: vec![],
-                    fix: None,
-                    error: None,
-                });
-            }
         }
 
         if std::env::var_os("__PWSH_LOGIN_CHECKED").is_some() {
@@ -947,7 +922,6 @@ impl DoctorCheck<Option<Shell>> for DotfileCheck {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub fn dscl_read(value: impl AsRef<OsStr>) -> Result<String> {
     let username_command = Command::new("id").arg("-un").output().context("Could not get id")?;
 
@@ -964,10 +938,8 @@ pub fn dscl_read(value: impl AsRef<OsStr>) -> Result<String> {
     Ok(String::from_utf8_lossy(&result.stdout).trim().into())
 }
 
-#[cfg(target_os = "macos")]
 struct ShellCompatibilityCheck;
 
-#[cfg(target_os = "macos")]
 #[async_trait]
 impl DoctorCheck<DiagnosticsResponse> for ShellCompatibilityCheck {
     fn name(&self) -> Cow<'static, str> {
@@ -1308,7 +1280,6 @@ impl DoctorCheck<SupportedTerminalCheckContext> for SupportedTerminalCheck {
                         format!("{CLI_BINARY_NAME} issue").magenta()
                     ).into(),
                     info: vec![
-                        #[cfg(target_os = "macos")]
                         format!(
                             "__CFBundleIdentifier: {}",
                             std::env::var("__CFBundleIdentifier").unwrap_or_else(|_| "<not-set>".into())
@@ -1479,25 +1450,16 @@ impl DoctorCheck for SystemVersionCheck {
 
     async fn check(&self, _: &()) -> Result<(), DoctorError> {
         let os_version = fastab_util::system_info::os_version().wrap_err("Could not get OS Version")?;
-        match os_version.support_level() {
-            SupportLevel::Supported => Ok(()),
-            SupportLevel::SupportedWithCaveat { info } => Err(DoctorError::Warning(info)),
-            SupportLevel::InDevelopment { info } => Err(DoctorError::Warning(
-                format!(
-                    "Support for {os_version} is in development. It may not work properly on your system.\n{}",
-                    info.unwrap_or_default()
-                )
-                .into(),
-            )),
-            SupportLevel::Unsupported => Err(doctor_error!("{os_version} is not supported")),
+        if os_version.is_supported() {
+            Ok(())
+        } else {
+            Err(doctor_error!("{os_version} is not supported"))
         }
     }
 }
 
-#[cfg(target_os = "macos")]
 struct ImeStatusCheck;
 
-#[cfg(target_os = "macos")]
 #[async_trait]
 impl DoctorCheck<SupportedTerminalCheckContext> for ImeStatusCheck {
     fn name(&self) -> Cow<'static, str> {
@@ -1587,86 +1549,13 @@ impl DoctorCheck for DesktopCompatibilityCheck {
         DoctorCheckType::NormalCheck
     }
 
-    #[cfg(target_os = "linux")]
-    async fn check(&self, _: &()) -> Result<(), DoctorError> {
-        use fastab_os_shim::Context;
-        use fastab_util::system_info::linux::{
-            DesktopEnvironment, DisplayServer, get_desktop_environment, get_display_server,
-        };
-
-        let ctx = Context::new();
-        let (display_server, desktop_environment) = (get_display_server(&ctx)?, get_desktop_environment(&ctx)?);
-
-        match (display_server, desktop_environment) {
-            (DisplayServer::X11, DesktopEnvironment::Gnome | DesktopEnvironment::Plasma | DesktopEnvironment::I3) => {
-                Ok(())
-            },
-            (DisplayServer::Wayland, DesktopEnvironment::Gnome) => Err(doctor_warning!(
-                "Support for GNOME on Wayland is in development. It may not work properly on your system."
-            )),
-            (display_server, desktop_environment) => Err(doctor_warning!(
-                "Unknown desktop configuration {desktop_environment:?} on {display_server:?}"
-            )),
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
     async fn check(&self, _: &()) -> Result<(), DoctorError> {
         Ok(())
     }
 }
 
-struct WindowsConsoleCheck;
-
-#[async_trait]
-impl DoctorCheck for WindowsConsoleCheck {
-    fn name(&self) -> Cow<'static, str> {
-        "Windows Console Check".into()
-    }
-
-    async fn get_type(&self, _: &(), _: Platform) -> DoctorCheckType {
-        DoctorCheckType::NormalCheck
-    }
-
-    async fn check(&self, _: &()) -> Result<(), DoctorError> {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::io::AsRawHandle;
-
-            use winapi::um::consoleapi::GetConsoleMode;
-
-            let mut mode = 0;
-            let stdin_ok = unsafe { GetConsoleMode(std::io::stdin().as_raw_handle() as *mut _, &mut mode) };
-            let stdout_ok = unsafe { GetConsoleMode(std::io::stdout().as_raw_handle() as *mut _, &mut mode) };
-
-            if stdin_ok != 1 || stdout_ok != 1 {
-                return Err(
-                    DoctorError::Error {
-                        reason: "Windows Console APIs are not supported in this terminal".into(),
-                        info: vec![
-                            "The pseudoterminal layer only supports the new Windows Console API.".into(),
-                            "MinTTY and other TTY implementations may not work properly.".into(),
-                            "".into(),
-                            "You can try the following fixes to get completions working:".into(),
-                            "- If using Git for Windows, reinstall and choose \"Use default console window\" instead of MinTTY".into(),
-                            "- If using Git for Windows and you really want to use MinTTY, reinstall and check \"Enable experimental support for pseudo consoles\"".into(),
-                            "- Use your shell with a supported terminal emulator like Windows Terminal.".into(),
-                            "- Launch your terminal emulator with winpty (e.g. winpty mintty). NOTE: this can lead to some UI bugs.".into()
-                        ],
-                        fix: None,
-                        error: None,
-                    }
-                );
-            }
-        }
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "macos")]
 struct ToolboxInstalledCheck;
 
-#[cfg(target_os = "macos")]
 #[async_trait]
 impl DoctorCheck for ToolboxInstalledCheck {
     fn name(&self) -> Cow<'static, str> {
@@ -1819,7 +1708,6 @@ struct CheckConfiguration {
 
 // Doctor
 pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
-    #[cfg(unix)]
     {
         use nix::unistd::geteuid;
         if geteuid().is_root() {
@@ -1889,10 +1777,7 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
             format!("Let's make sure {PRODUCT_NAME} is set up correctly..."),
             vec![
                 &FigBinCheck,
-                #[cfg(unix)]
                 &LocalBinPathCheck,
-                #[cfg(target_os = "windows")]
-                &WindowsConsoleCheck,
                 &SettingsCorruptionCheck,
                 &SshdConfigCheck,
                 &FigIntegrationsCheck,
@@ -1903,24 +1788,17 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
         )
         .await?;
 
-        if fastab_util::manifest::is_full() {
-            run_checks(
-                "Let's make sure the app is running...".into(),
-                vec![&AppRunningCheck, &DesktopSocketCheck],
-                config,
-                &mut spinner,
-            )
-            .await?;
-        }
+        run_checks(
+            "Let's make sure the app is running...".into(),
+            vec![&AppRunningCheck, &DesktopSocketCheck],
+            config,
+            &mut spinner,
+        )
+        .await?;
 
         run_checks(
             "Let's see if the app is in a working state...".into(),
-            vec![
-                #[cfg(unix)]
-                &PtySocketCheck,
-                &AutocompleteDevModeCheck,
-                &PluginDevModeCheck,
-            ],
+            vec![&PtySocketCheck, &AutocompleteDevModeCheck, &PluginDevModeCheck],
             config,
             &mut spinner,
         )
@@ -1932,7 +1810,6 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
                 &SystemVersionCheck,
                 &BashVersionCheck,
                 &FishVersionCheck,
-                #[cfg(target_os = "macos")]
                 &ToolboxInstalledCheck,
             ],
             config,
@@ -1941,11 +1818,6 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
         .await
         .ok();
 
-        if fastab_util::manifest::is_minimal() {
-            return Ok(());
-        }
-
-        #[cfg(target_os = "macos")]
         {
             run_checks_with_context(
                 format!("Let's check {}...", format!("{CLI_BINARY_NAME} diagnostic").bold()),
@@ -1973,7 +1845,6 @@ pub async fn doctor_cli(all: bool, strict: bool) -> Result<ExitCode> {
                 // TODO: re-enable on macos once IME/terminal integrations are sorted
                 // #[cfg(not(target_os = "macos"))]
                 // &HyperIntegrationCheck,
-                #[cfg(target_os = "macos")]
                 &ImeStatusCheck,
             ],
             get_terminal_context,

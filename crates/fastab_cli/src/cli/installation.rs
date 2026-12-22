@@ -21,7 +21,6 @@ pub async fn install_cli(
 ) -> Result<ExitCode> {
     let env = Env::new();
 
-    #[cfg(unix)]
     {
         use nix::unistd::geteuid;
         if geteuid().is_root() && !global {
@@ -95,27 +94,26 @@ pub async fn install_cli(
     }
 
     if install_components.contains(InstallComponents::INPUT_METHOD) && !no_confirm && !global {
-        cfg_if::cfg_if! {
-            if #[cfg(target_os = "macos")] {
-                if !dialoguer::console::user_attended() {
-                    eyre::bail!("You must run with --no-confirm if unattended");
-                }
+        if !dialoguer::console::user_attended() {
+            eyre::bail!("You must run with --no-confirm if unattended");
+        }
 
-                println!();
-                println!("To enable support for some terminals like Kitty, Alacritty, and Wezterm,");
-                println!("you must enable our Input Method integration.");
-                println!();
-                println!("To enable the integration, select \"yes\" below and then click Ok in the popup.");
-                println!();
+        println!();
+        println!("To enable support for some terminals like Kitty, Alacritty, and Wezterm,");
+        println!("you must enable our Input Method integration.");
+        println!();
+        println!("To enable the integration, select \"yes\" below and then click Ok in the popup.");
+        println!();
 
-                match choose("Do you want to enable support for input method backed terminals?", &["Yes", "No"])? {
-                    Some(0) => {
-                        install(InstallComponents::INPUT_METHOD, &env).await?;
-                    }
-                    Some(_) => {}
-                    None => bail!("No option selected"),
-                }
-            }
+        match choose(
+            "Do you want to enable support for input method backed terminals?",
+            &["Yes", "No"],
+        )? {
+            Some(0) => {
+                install(InstallComponents::INPUT_METHOD, &env).await?;
+            },
+            Some(_) => {},
+            None => bail!("No option selected"),
         }
     }
 

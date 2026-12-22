@@ -53,15 +53,7 @@ fn working_directory(path: Option<&str>, shell_state: &ShellState) -> PathBuf {
                 .and_then(map_dir)
         })
         .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| {
-            cfg_if::cfg_if! {
-                if #[cfg(windows)] {
-                    PathBuf::from("C:\\")
-                } else if #[cfg(unix)] {
-                    PathBuf::from("/")
-                }
-            }
-        })
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn create_command(
@@ -80,12 +72,8 @@ fn create_command(
             .map_or_else(|_| Command::new(executable.as_ref()), Command::new)
     };
 
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(windows::Win32::System::Threading::DETACHED_PROCESS.0);
-
     cmd.current_dir(working_directory);
 
-    #[cfg(unix)]
     {
         let pre_exec_fn = || {
             // Remove controlling terminal.
@@ -238,7 +226,7 @@ pub(crate) async fn process_figterm_request(
     figterm_request: FigtermRequest,
     _main_loop_tx: Sender<MainLoopEvent>,
     term: &Term<EventHandler>,
-    pty_master: &mut Box<dyn AsyncMasterPty + Send + Sync>,
+    pty_master: &mut (dyn AsyncMasterPty + Send),
     key_interceptor: &mut KeyInterceptor,
     origin: RequestOrigin,
     defer_inserts: Option<&mut VecDeque<DeferredInsert>>,
@@ -394,7 +382,7 @@ pub(crate) async fn process_figterm_message(
     reply: LocalReply,
     term: &Term<EventHandler>,
     _history_sender: &HistorySender,
-    pty_master: &mut Box<dyn AsyncMasterPty + Send + Sync>,
+    pty_master: &mut (dyn AsyncMasterPty + Send),
     key_interceptor: &mut KeyInterceptor,
     _session_id: &str,
     defer_inserts: Option<&mut VecDeque<DeferredInsert>>,
@@ -466,7 +454,7 @@ pub(crate) async fn process_remote_message(
     response_tx: GenerationSender,
     mut incoming_permit: incoming::IncomingPermit,
     term: &Term<EventHandler>,
-    pty_master: &mut Box<dyn AsyncMasterPty + Send + Sync>,
+    pty_master: &mut (dyn AsyncMasterPty + Send),
     key_interceptor: &mut KeyInterceptor,
     defer_inserts: Option<&mut VecDeque<DeferredInsert>>,
 ) -> Result<()> {
@@ -660,7 +648,6 @@ mod tests {
         assert_eq!(reconcile_insertion_buffer("cd a", "ls b"), "");
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn incoming_insert_writes_every_byte_across_real_socket_short_writes() {
         use alacritty_terminal::term::SizeInfo;
@@ -678,6 +665,10 @@ mod tests {
 
             async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
                 self.0.write(&buf[..buf.len().min(257)]).await
+            }
+
+            async fn read_or_write(&mut self, _: &mut [u8], _: &[u8]) -> std::io::Result<crate::pty::PtyTransfer> {
+                unreachable!("this test only writes")
             }
 
             fn resize(&self, _: portable_pty::PtySize) -> Result<()> {
@@ -703,7 +694,7 @@ mod tests {
             1,
             "short-insert-fixture".into(),
         );
-        let mut master: Box<dyn AsyncMasterPty + Send + Sync> = Box::new(ShortWriter(server));
+        let mut master = ShortWriter(server);
         let (control, _controls) = flume::bounded(16);
         let expected = "x".repeat(128 * 1024);
         let request = FigtermRequest::InsertText(InsertTextRequest {

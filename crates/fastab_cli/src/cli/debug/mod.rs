@@ -61,10 +61,8 @@ pub enum AccessibilityAction {
     Status,
 }
 
-#[cfg(target_os = "macos")]
 use fastab_integrations::{Integration, input_method::InputMethod};
 
-#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq, ValueEnum)]
 pub enum TISAction {
     Enable,
@@ -73,12 +71,10 @@ pub enum TISAction {
     Deselect,
 }
 
-#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
 use super::diagnostics::get_diagnostics;
 
-#[cfg(target_os = "macos")]
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq)]
 pub enum InputMethodDebugAction {
     Install {
@@ -114,7 +110,6 @@ pub enum DebugSubcommand {
         files: Vec<String>,
     },
     /// Input method debugger
-    #[cfg(target_os = "macos")]
     InputMethod {
         #[command(subcommand)]
         action: Option<InputMethodDebugAction>,
@@ -124,7 +119,6 @@ pub enum DebugSubcommand {
     /// Sample desktop process
     Sample,
     /// Debug application codesigning
-    #[cfg(target_os = "macos")]
     VerifyCodesign,
     /// Accessibility
     Accessibility {
@@ -265,7 +259,6 @@ impl DebugSubcommand {
                     .spawn()?
                     .wait()?;
             },
-            #[cfg(target_os = "macos")]
             DebugSubcommand::InputMethod { action } => {
                 let action = match action {
                     Some(action) => action,
@@ -412,7 +405,6 @@ impl DebugSubcommand {
                     format!("{CLI_BINARY_NAME} issue").magenta()
                 );
             },
-            #[cfg(target_os = "macos")]
             DebugSubcommand::VerifyCodesign => {
                 Command::new("codesign")
                     .arg("-vvvv")
@@ -468,14 +460,8 @@ impl DebugSubcommand {
                             .wait()?;
                     },
                     Some(AccessibilityAction::Status) | None => {
-                        cfg_if::cfg_if! {
-                            if #[cfg(target_os = "macos")] {
-                                let diagnostic = get_diagnostics().await?;
-                                println!("Accessibility Enabled: {}", diagnostic.accessibility);
-                            } else {
-                                println!("Unable to get accessibility status on this platform");
-                            }
-                        }
+                        let diagnostic = get_diagnostics().await?;
+                        println!("Accessibility Enabled: {}", diagnostic.accessibility);
                     },
                 }
             },

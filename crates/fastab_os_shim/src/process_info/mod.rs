@@ -7,9 +7,7 @@ pub use pid::{FakePid, Pid, RawPid};
 
 use crate::{Context, Shim};
 
-#[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
 pub use macos::*;
 
 /// Represents the interface to accessing info about the currently running process tree.

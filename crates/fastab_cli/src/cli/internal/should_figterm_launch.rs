@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::io::{Write, stdout};
 use std::process::ExitCode;
 
@@ -13,7 +12,6 @@ const INSIDE_EMACS: &str = "INSIDE_EMACS";
 const TERM_PROGRAM: &str = "TERM_PROGRAM";
 const WARP_TERMINAL: &str = "WarpTerminal";
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 struct ProcessInfo {
     pid: Box<fastab_os_shim::process_info::Pid>,
@@ -23,14 +21,12 @@ struct ProcessInfo {
     is_special: bool,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 enum Status {
     Launch(Cow<'static, str>),
     DontLaunch(Cow<'static, str>),
     Process(ProcessInfo),
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Status {
     fn exit_status(self, quiet: bool) -> Result<ProcessInfo, u8> {
         match self {
@@ -163,7 +159,6 @@ fn grandparent_status(ctx: &Context, parent_pid: fastab_os_shim::process_info::P
     })
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn should_launch(ctx: &Context, quiet: bool) -> u8 {
     use fastab_os_shim::Os;
 
@@ -204,19 +199,16 @@ fn should_launch(ctx: &Context, quiet: bool) -> u8 {
     u8::from(!(grandparent_info.is_valid && parent_info.is_valid))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn should_figterm_launch_exit_status(ctx: &Context, quiet: bool) -> u8 {
     should_figterm_launch_exit_status_inner(ctx, quiet, true)
 }
 
 /// Variant for `ftab init`, which has already verified that the desktop app is
 /// running and shell integration is not disabled in settings.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn should_figterm_launch_exit_status_after_preflight(ctx: &Context, quiet: bool) -> u8 {
     should_figterm_launch_exit_status_inner(ctx, quiet, false)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn should_figterm_launch_exit_status_inner(ctx: &Context, quiet: bool, check_desktop_and_settings: bool) -> u8 {
     use fastab_util::env_var::{PROCESS_LAUNCHED_BY_Q, Q_PARENT, Q_TERM};
 
@@ -327,35 +319,11 @@ fn should_figterm_launch_exit_status_inner(ctx: &Context, quiet: bool, check_des
         return 1;
     }
 
-    if fastab_util::system_info::in_wsl() {
-        if !quiet {
-            writeln!(stdout(), "🟡 Falling back to old mechanism since in WSL").ok();
-        }
-        2
-    } else {
-        should_launch(ctx, quiet)
-    }
+    should_launch(ctx, quiet)
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn should_figterm_launch(ctx: &Context) -> ExitCode {
     ExitCode::from(should_figterm_launch_exit_status(ctx, false))
-}
-
-#[cfg(target_os = "windows")]
-pub fn should_qterm_launch() -> ExitCode {
-    use std::os::windows::io::AsRawHandle;
-
-    use winapi::um::consoleapi::GetConsoleMode;
-
-    let mut mode = 0;
-    let stdin_ok = unsafe { GetConsoleMode(std::io::stdin().as_raw_handle() as *mut _, &mut mode) };
-    ExitCode::from(if stdin_ok == 1 { 2 } else { 1 });
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn should_qterm_launch() -> ExitCode {
-    ExitCode::from(2);
 }
 
 #[cfg(test)]

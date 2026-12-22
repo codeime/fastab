@@ -113,10 +113,6 @@ impl Shell {
         }
     }
 
-    pub fn get_data_path(&self) -> Result<PathBuf, directories::DirectoryError> {
-        Ok(directories::fig_data_dir()?.join("shell").join(format!("{self}.json")))
-    }
-
     pub fn as_str(&self) -> &'static str {
         match self {
             Shell::Bash => "bash",
@@ -124,22 +120,6 @@ impl Shell {
             Shell::Fish => "fish",
             Shell::Nu => "nu",
         }
-    }
-
-    pub fn is_bash(&self) -> bool {
-        matches!(self, Shell::Bash)
-    }
-
-    pub fn is_zsh(&self) -> bool {
-        matches!(self, Shell::Zsh)
-    }
-
-    pub fn is_fish(&self) -> bool {
-        matches!(self, Shell::Fish)
-    }
-
-    pub fn is_nu(&self) -> bool {
-        matches!(self, Shell::Nu)
     }
 }
 
@@ -191,7 +171,6 @@ mod tests {
     use super::*;
     use crate::build::SKIP_FISH_TESTS;
 
-    #[cfg(not(windows))]
     #[tokio::test]
     async fn test_shell_version() {
         let tests = [
@@ -214,7 +193,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn fish_version_probe_rejects_a_nonzero_exit_status() {
         let output = std::process::Command::new("sh")

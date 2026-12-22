@@ -437,16 +437,10 @@ fn icon_path(cwd: &str, name: &str) -> PathBuf {
 }
 
 fn native_pixels(path: &Path) -> Option<Vec<u8>> {
-    #[cfg(target_os = "macos")]
     {
         // Each synchronous leaf drains its own autorelease pool; only owned
         // bytes leave AppKit, never an NSImage or graphics context.
         macos_utils::image::pixels_for_path(path, ICON_PIXELS)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
-        None
     }
 }
 

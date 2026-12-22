@@ -1,9 +1,6 @@
-#[cfg(target_os = "macos")]
 pub mod macos;
 
-#[cfg(target_os = "macos")]
 use macos as os;
-#[cfg(target_os = "macos")]
 pub use os::uninstall_terminal_integrations;
 use thiserror::Error;
 

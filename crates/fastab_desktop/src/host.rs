@@ -4,11 +4,9 @@
 use std::sync::Arc;
 
 use fastab_engine::{EngineClient, default_specs_dir};
-#[cfg(target_os = "macos")]
 use fastab_integrations::input_method::InputMethod;
 use fastab_overlay::{App, Entity};
 use muda::MenuEvent;
-#[cfg(target_os = "macos")]
 use tracing::warn;
 use tracing::{debug, error, info, trace};
 use tray_icon::TrayIcon;
@@ -23,7 +21,6 @@ use crate::settings_session::SessionEvent;
 use crate::tray::{self, get_context_menu};
 use fastab_remote_ipc::figterm::FigtermState;
 
-#[cfg(target_os = "macos")]
 /// Only the IME sends `BottomLeft`, and it serves IME terminals alone. An older
 /// IME's frame carries no source, so one queued before focus moved to an
 /// AX-caret terminal or to another app would place the list over the wrong
@@ -42,7 +39,6 @@ fn accept_local_caret_position(
     ) || (!prefers_ax && ime_terminal != Some(false))
 }
 
-#[cfg(target_os = "macos")]
 /// A caret queued before focus moved to another window of the same app, or to
 /// another app, names the client it came from. `window_is_focused` decides a
 /// reported window against the tracked one; an unknown frontmost app or a
@@ -192,7 +188,6 @@ impl DesktopHost {
                 host.host_sync_payload_bytes = events.sync_payload_bytes;
                 host.ipc_remote_connections = fastab_remote_ipc::remote::active_connections();
                 host.ipc_local_connections = crate::local_ipc::active_connections();
-                #[cfg(target_os = "macos")]
                 {
                     host.host_ax_events = crate::platform::PlatformStateImpl::pending_ax_events();
                 }
@@ -232,11 +227,9 @@ impl DesktopHost {
                 }
             },
             Event::PlatformBoundEvent(native_event) => {
-                #[cfg(target_os = "macos")]
                 self.platform_state
                     .inner()
                     .set_caret_demand(self.overlay.wants_caret(cx));
-                #[cfg(target_os = "macos")]
                 if let crate::platform::PlatformBoundEvent::ExternalWindowFocusChanged { app, window } = &native_event {
                     // AX discovery may have blocked since this event was produced.
                     // Reject a superseded app/window before clearing its caret.
@@ -255,7 +248,6 @@ impl DesktopHost {
                     }
                     invalidate_overlay_input_focus(&self.proxy, &mut self.overlay, sequence, cx);
                 }
-                #[cfg(target_os = "macos")]
                 if let crate::platform::PlatformBoundEvent::FocusedElementChanged { app, element } = &native_event {
                     if (crate::platform::prefers_ax_caret_for_app(app)
                         || crate::platform::hide_overlay_on_element_change(&app.bundle_id))
@@ -382,7 +374,6 @@ impl DesktopHost {
             WindowId::Settings => self.dispatch_settings_event(window_event),
             WindowId::Popup => match window_event {
                 WindowEvent::Hide => self.overlay.hide(cx),
-                #[cfg(target_os = "macos")]
                 WindowEvent::TerminalEnabled {
                     app,
                     cache_identity,
@@ -400,9 +391,6 @@ impl DesktopHost {
                     }
                 },
                 WindowEvent::CaretPositionHook { position, source } => {
-                    #[cfg(not(target_os = "macos"))]
-                    let _ = source;
-                    #[cfg(target_os = "macos")]
                     {
                         let frontmost = macos_utils::window_server::frontmost_application();
                         let prefers_ax = frontmost
@@ -427,7 +415,6 @@ impl DesktopHost {
                     }
                     self.overlay.apply_position(position, &self.platform_state, cx);
                 },
-                #[cfg(target_os = "macos")]
                 WindowEvent::TerminalCaret {
                     app,
                     cache_identity,
@@ -534,7 +521,6 @@ pub fn run(host: Entity<DesktopHost>, event_rx: crate::event_loop::EventLoopRece
 pub type Setup =
     Box<dyn FnOnce(&mut App) -> anyhow::Result<(Entity<DesktopHost>, crate::event_loop::EventLoopReceiver)>>;
 
-#[cfg(target_os = "macos")]
 fn should_show_settings_after_launch(
     deferred_normal_launch: bool,
     launched_as_login_item: bool,
@@ -571,7 +557,6 @@ impl DesktopHost {
     /// The UI loop is running and takes events.
     fn started(&self) {
         info!("{} has started", fastab_util::PRODUCT_NAME);
-        #[cfg(target_os = "macos")]
         {
             let proxy = self.proxy.clone();
             // Only a previously chosen IME is restored, and its repair runs away
@@ -630,7 +615,6 @@ pub fn spawn_engine() -> anyhow::Result<EngineClient> {
 mod tests {
     use super::should_show_settings_after_launch;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn ax_terminal_rejects_queued_ime_carets_but_preserves_top_left_hooks() {
         use crate::geometry::{Point, Size};
@@ -652,7 +636,6 @@ mod tests {
         assert!(accept(Origin::BottomLeft, false, None));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_queued_ime_caret_from_another_window_or_app_is_rejected() {
         use crate::event::CaretSource;
