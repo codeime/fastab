@@ -2,10 +2,6 @@ name: CI
 
 on:
   workflow_dispatch:
-  schedule:
-    # Daily at 20:00 UTC (04:00 Beijing time): runs dist smoke, perf baselines,
-    # and binary size reports automatically while keeping the ci-dist cache warm.
-    - cron: "0 20 * * *"
   pull_request:
     types: [opened, synchronize, reopened]
   push:
@@ -23,7 +19,6 @@ jobs:
   # pushes/PRs while keeping full runs on workflow_dispatch or base-less pushes.
   changes:
     name: Detect changes
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -93,7 +88,7 @@ jobs:
   javascript:
     name: JavaScript
     needs: changes
-    if: github.event_name != 'schedule' && needs.changes.outputs.javascript == 'true'
+    if: needs.changes.outputs.javascript == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -179,7 +174,7 @@ jobs:
   js-baselines:
     name: JS Hook Baselines
     needs: changes
-    if: github.event_name != 'schedule' && needs.changes.outputs.javascript == 'true'
+    if: needs.changes.outputs.javascript == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -228,7 +223,7 @@ jobs:
   js-packages:
     name: JS Packages & Website
     needs: changes
-    if: github.event_name != 'schedule' && needs.changes.outputs.javascript == 'true'
+    if: needs.changes.outputs.javascript == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -269,11 +264,11 @@ jobs:
         run: pnpm -C website build
 
   # A measurement, not a gate: per-crate attribution of the shipped binaries,
-  # so size work starts from numbers. Runs automatically on the nightly schedule
-  # (and on demand via workflow_dispatch) instead of every push to main.
+  # so size work starts from numbers. Runs only on demand
+  # (workflow_dispatch).
   binary-size:
     name: Binary size
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 60
     continue-on-error: true
@@ -309,7 +304,7 @@ jobs:
   swift:
     name: Swift
     needs: changes
-    if: github.event_name != 'schedule' && needs.changes.outputs.swift == 'true'
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -366,7 +361,7 @@ jobs:
   rust:
     name: Rust
     needs: changes
-    if: github.event_name != 'schedule' && needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true'
     # Same image as release.yml. From 2026-11-02 macos-15 arm64 jobs sat in
     # the queue until GitHub cancelled them unstarted, five runs in a row.
     # Keep per-run FASTAB_BUILD_* env vars out of this job so `fastab_util`
@@ -521,12 +516,12 @@ jobs:
         if: needs.changes.outputs.engine == 'true'
         run: cargo run --locked -p fastab_engine --example resource-replay -- --self-check
 
-  # Fat LTO + codegen-units=1 + perf measurements run automatically every night
-  # (keeping the shared `ci-dist` cache warm for release.yml DMG builds) and on
-  # demand via workflow_dispatch, so everyday pushes to main finish in ~5-6 min.
+  # Fat LTO + codegen-units=1 + perf measurements run only on demand
+  # (workflow_dispatch), so everyday pushes to main finish in ~5-6 min. A run also
+  # refreshes the shared `ci-dist` cache that release.yml DMG builds use.
   release-smoke:
     name: Release smoke & perf
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
